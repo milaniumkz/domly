@@ -1,3 +1,4 @@
+import '../../ui/admin_push_broadcast.dart';
 import '../../utils/admin_complaint_data.dart';
 import '../../ui/admin_dashboard_metrics.dart';
 import '../../ui/admin_cleaner_workload.dart';
@@ -1022,8 +1023,15 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           builder: _payouts,
         ),
         _AdminSection(
+          key: 'push_campaigns',
+          title: 'Пуш-уведомления',
+          subtitle: 'Рассылки клиентам, уборщицам или всем пользователям.',
+          icon: Icons.campaign_outlined,
+          builder: () => const AdminPushBroadcast(),
+        ),
+        _AdminSection(
           key: 'admin_notifications',
-          title: 'Уведомления',
+          title: 'Входящие уведомления',
           subtitle: 'Все push-события для администраторов.',
           icon: Icons.notifications_active_outlined,
           builder: _adminNotifications,
