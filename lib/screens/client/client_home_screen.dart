@@ -149,7 +149,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
   }) async {
     // A sheet owns its subscriptions. The home page remains mounted beneath it;
     // single-subscription streams cannot be reused here or on a later opening.
-    final pickerAddress = {'addressId': await _data.selectedCustomerApartmentId()};
+    final pickerAddress = {'addressId': AppScope.of(context).authController.isAuthenticated
+        ? await _data.selectedCustomerApartmentId() : null};
     if (!mounted) return;
     final pickerPackages = _data.customerPackagesStream();
     final pickerSubscriptions = _data.customerSubscriptionsStream();

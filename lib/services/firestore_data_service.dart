@@ -481,7 +481,13 @@ class FirestoreDataService {
     );
   }
 
-  Future<String?> selectedCustomerApartmentId() => _backendPrimaryAddressId();
+  Future<String?> selectedCustomerApartmentId() async {
+    if (_isDebugCustomer)
+      return _debugCustomerProfile()['addressId']?.toString();
+    if (_isTemporaryCustomerSession)
+      return _temporaryCustomerProfile()['addressId']?.toString();
+    return _backendPrimaryAddressId();
+  }
 
   Future<String?> _backendPrimaryAddressId() async {
     final addresses = await BackendApiService.instance.getList('/addresses');
