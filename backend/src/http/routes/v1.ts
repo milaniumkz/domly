@@ -1838,7 +1838,7 @@ export function buildV1Router(deps: {
     )).rows;
     if(req.user!.role==='cleaner')await personalizeTeamOrders(deps.db,orders,req.user!.id);
     if (req.user!.role === 'customer') {
-      const purchases = (await deps.db.query(`SELECT pay.id, pay.customer_id, pay.customer_package_id,
+      const purchases = (await deps.db.query(`SELECT pay.id, pay.customer_id, pay.customer_package_id, cp.address_id,
         pay.status AS latest_payment_status, CASE WHEN pay.status='paid' THEN 'pending_assignment' ELSE 'pending_payment' END AS status,
         pay.amount AS total_amount, pay.amount AS payable_amount, pay.created_at, pay.updated_at,
         pkg.name_ru AS package_name_ru, cp.total_cleanings, ca.city, ca.street, ca.house, ca.apartment, ca.area,

@@ -91,6 +91,10 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
           const wallet=wallets.json.data.find((p:any)=>p.id===id);
           assert.equal(wallet.address_id,addresses[i]);assert.equal(wallet.available_cleanings,i+1);
         }
+        for(const id of packages)await db.query("INSERT INTO payments(customer_id,customer_package_id,provider,status,amount) VALUES($1,$2,'manual','pending',100)",[customer,id]);
+        const purchases=await request('/orders','GET',undefined,true);
+        assert.equal(purchases.status,200);
+        for(const [i,id] of packages.entries())assert.equal(purchases.json.data.find((o:any)=>o.customer_package_id===id).address_id,addresses[i]);
         // The selected apartment must not redirect another apartment's plan submission.
         assert.equal((await request('/quality-checks/from-file','POST',{actualArea:89,addressId:secondAddress},true)).status,400);
         await db.query("INSERT INTO files(id,owner_id,bucket,object_key,public_url,mime_type,size_bytes) VALUES($1,$2,'test',$3,'https://example.com/plan','image/jpeg',20)",[plan,customer,plan]);
@@ -108,6 +112,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE target_id=ANY($1::text[]))',[checks]);
         await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[checks]);
         await db.query('DELETE FROM quality_check_requests WHERE address_id=ANY($1::uuid[])',[addresses]);
+        await db.query('DELETE FROM payments WHERE customer_package_id=ANY($1::uuid[])',[packages]);
         await db.query('DELETE FROM customer_packages WHERE id=ANY($1::uuid[])',[packages]);
         await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
         await db.query('DELETE FROM customer_addresses WHERE id=ANY($1::uuid[])',[addresses]);
