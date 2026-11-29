@@ -1,0 +1,42 @@
+name: Verify push audience preview read-only after release
+'on':
+  push:
+    branches:
+    - support/greeting-audit-20261126
+    paths:
+    - .github/workflows/verify-admin-push-once.yml
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+    - name: Verify deployed preview under READ ONLY transaction; do not create notifications
+      env:
+        VPS_HOST: ${{ secrets.VPS_HOST }}
+        VPS_USER: ${{ secrets.VPS_USER }}
+        DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+      run: "set -euo pipefail\numask 077\nmkdir -p ~/.ssh\nprintf '%s' \"${{ secrets.VPS_SSH_PRIVATE_KEY_B64\
+        \ }}\" | base64 -d > ~/.ssh/deploy_key\nprintf '%s\\n' \"${{ secrets.VPS_KNOWN_HOSTS\
+        \ }}\" > ~/.ssh/known_hosts\nssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes\
+        \ \"$VPS_USER@$VPS_HOST\" \"cd '$DEPLOY_PATH/current'; docker compose -p domly-backend\
+        \ exec -T api node\" <<'JS'\nconst {Database}=require('/app/dist/infrastructure/db/Database');\n\
+        (async()=>{\n if(process.env.APP_RELEASE!=='3fb7cb1caf1954b7cfeddf68875a936da3b79ee1')throw\
+        \ Error('release_mismatch');\n const {previewPushCampaign}=require('/app/dist/modules/adminPushCampaigns');\n\
+        \ const db=new Database(process.env.DATABASE_URL);\n try{await db.atomic(async()=>{\n\
+        \  await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');\n\
+        \  const schema=(await db.query(\"SELECT to_regclass('public.admin_push_campaigns')\
+        \ IS NOT NULL AS ready\")).rows[0].ready;\n  if(!schema)throw Error('campaign_schema_missing');\n\
+        \  const before=(await db.query(\"SELECT COUNT(*)::int n FROM notifications\
+        \ WHERE dedupe_key LIKE 'admin-push:%'\")).rows[0].n;\n  const previews=[];\n\
+        \  for(const audience of ['customer','cleaner','all']){\n   const result=await\
+        \ previewPushCampaign(db,{audience,title:'\u041F\u0440\u0435\u0434\u043F\u0440\
+        \u043E\u0441\u043C\u043E\u0442\u0440',body:'\u041F\u0440\u043E\u0432\u0435\
+        \u0440\u043A\u0430 \u0431\u0435\u0437 \u043E\u0442\u043F\u0440\u0430\u0432\
+        \u043A\u0438'});\n   previews.push({audience:result.audience,recipients:result.recipients});\n\
+        \  }\n  const after=(await db.query(\"SELECT COUNT(*)::int n FROM notifications\
+        \ WHERE dedupe_key LIKE 'admin-push:%'\")).rows[0].n;\n  console.log(JSON.stringify({readOnly:true,campaignSchemaReady:schema,previews,notificationsUnchanged:before===after}));\n\
+        \ });}finally{await db.close();}\n})().catch(e=>{console.error('PUSH_PREVIEW_VERIFICATION_FAILED',e.code||e.message||e.name);process.exitCode=1;});\n\
+        JS\n"
