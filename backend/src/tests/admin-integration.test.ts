@@ -57,6 +57,58 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
 
     await db.query("INSERT INTO files(id,owner_id,bucket,object_key,public_url) VALUES($1,$2,'test',$3,'https://example.com/document')",[file,cleaner,file]);
     await db.query("INSERT INTO cleaner_documents(cleaner_id,type,file_id) VALUES($1,'selfieUrl',$2)",[cleaner,file]);
+    await t.test('admin push campaigns isolate audiences, require review and enqueue once under concurrent retries',async()=>{
+      const users=[randomUUID(),randomUUID(),randomUUID(),randomUUID()],prefix='push-test-'+randomUUID();
+      const text={title:'Заголовок рассылки',body:'Текст отдельно от заголовка.'};
+      try{
+        for(const [i,id] of users.entries())await db.query("INSERT INTO app_users(id,phone,role,status,deleted_at) VALUES($1,$2,$3,$4,$5)",[id,'push-'+id,i===1?'cleaner':'customer',i===3?'blocked':'approved',i===2?new Date():null]);
+        const before=Number((await db.query('SELECT COUNT(*)::int n FROM notifications')).rows[0].n);
+        assert.equal((await request('/admin/push-campaigns','GET',undefined,true)).status,403);
+        const cleanerAttempt=await fetch(base+'/admin/push-campaigns',{method:'POST',headers:{Authorization:'Bearer '+signAccessToken({id:cleaner,role:'cleaner',phone:'fixture'}),'Content-Type':'application/json'},body:JSON.stringify({...text,audience:'all',requestKey:prefix,expectedRecipients:1})});
+        assert.equal(cleanerAttempt.status,403);
+        assert.equal((await request('/admin/push-campaigns/preview','POST',{...text,audience:'customer'},true)).status,403);
+        assert.equal((await request('/admin/push-campaigns','POST',{...text,audience:'customer',requestKey:prefix,expectedRecipients:1},true)).status,403);
+        for(const audience of ['', 'admin', 'arbitrary'])assert.equal((await request('/admin/push-campaigns/preview','POST',{...text,audience})).status,400);
+        for(const invalid of [{title:'',body:'x'},{title:'x',body:''},{title:'x\ny',body:'z'},{title:'x',body:'я'.repeat(1500)},{title:{value:'x'},body:'z'}])assert.equal((await request('/admin/push-campaigns/preview','POST',{...invalid,audience:'customer'})).status,400);
+        const preview=await request('/admin/push-campaigns/preview','POST',{...text,audience:'customer'});
+        assert.equal(preview.status,200);
+        const expected=Number((await db.query("SELECT COUNT(*)::int n FROM app_users WHERE role='customer' AND deleted_at IS NULL")).rows[0].n);
+        assert.equal(preview.json.data.recipients,expected);
+        assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM notifications')).rows[0].n),before);
+        const body={...text,audience:'customer',requestKey:prefix+'-customer',expectedRecipients:expected};
+        const replies=await Promise.all([request('/admin/push-campaigns','POST',body),request('/admin/push-campaigns','POST',body)]);
+        for(const reply of replies)assert.ok([200,201].includes(reply.status),JSON.stringify(reply.json));
+        const campaign=replies[0].json.data;
+        assert.equal(campaign.id,replies[1].json.data.id);assert.equal(campaign.recipient_count,expected);
+        const rows=(await db.query("SELECT n.*,u.role FROM notifications n JOIN app_users u ON u.id=n.user_id WHERE n.dedupe_key=$1",['admin-push:'+campaign.id])).rows;
+        assert.equal(rows.length,expected);assert.ok(rows.every(r=>r.role==='customer'&&r.title_ru===text.title&&r.body_ru===text.body&&r.target_type==='info'));
+        assert.ok(rows.some(r=>r.user_id===users[3]));assert.ok(!rows.some(r=>r.user_id===users[2]));
+        assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM notification_deliveries WHERE notification_id=ANY($1::uuid[])',[rows.map(r=>r.id)])).rows[0].n),expected);
+        assert.equal((await request('/admin/push-campaigns','POST',{...body,body:'Другой текст'})).status,409);
+        const totalBefore=Number((await db.query('SELECT COUNT(*)::int n FROM notifications')).rows[0].n);
+        assert.equal((await request('/admin/push-campaigns','POST',{...body,requestKey:prefix+'-stale',expectedRecipients:expected+1})).status,409);
+        assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM notifications')).rows[0].n),totalBefore);
+        assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM admin_push_campaigns WHERE request_key=$1',[prefix+'-stale'])).rows[0].n),0);
+        for(const audience of ['cleaner','all']){
+          const checked=await request('/admin/push-campaigns/preview','POST',{...text,audience});
+          const sent=await request('/admin/push-campaigns','POST',{...text,audience,requestKey:prefix+'-'+audience,expectedRecipients:checked.json.data.recipients});
+          assert.equal(sent.status,201,JSON.stringify(sent.json));
+          const targets=(await db.query("SELECT u.role,u.deleted_at FROM notifications n JOIN app_users u ON u.id=n.user_id WHERE n.dedupe_key=$1",['admin-push:'+sent.json.data.id])).rows;
+          assert.ok(targets.every(r=>!r.deleted_at));
+          if(audience==='cleaner')assert.ok(targets.every(r=>r.role==='cleaner'));
+          else assert.ok(targets.some(r=>r.role==='superadmin'));
+        }
+        await db.query('UPDATE notification_deliveries SET delivered_at=NOW() WHERE notification_id=$1',[rows[0].id]);
+        const history=await request('/admin/push-campaigns?limit=100');assert.equal(history.status,200);
+        const result=history.json.data.find((r:any)=>r.id===campaign.id);
+        assert.equal(result.processed,1);assert.equal(result.pending,expected-1);assert.equal(result.title,text.title);assert.equal(result.body,text.body);
+        assert.equal(Number((await db.query("SELECT COUNT(*)::int n FROM audit_logs WHERE action='notification.broadcast_created' AND entity_id=$1 AND actor_id=$2",[campaign.id,admin])).rows[0].n),1);
+      }finally{
+        await db.query("DELETE FROM notifications n USING admin_push_campaigns c WHERE n.dedupe_key='admin-push:'||c.id::text AND c.created_by=$1 AND c.request_key LIKE $2",[admin,prefix+'%']);
+        await db.query('DELETE FROM admin_push_campaigns WHERE created_by=$1 AND request_key LIKE $2',[admin,prefix+'%']);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[users]);
+      }
+    });
     await t.test('server supplies editable 10am drafts without saving or approving a shift',async()=>{
       const before=Number((await db.query('SELECT COUNT(*)::int n FROM cleaner_work_schedule_requests WHERE cleaner_id=$1',[cleaner])).rows[0].n);
       const data=await readWorkingSchedule(db,cleaner);

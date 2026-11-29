@@ -2077,3 +2077,18 @@ FROM reviews r WHERE n.target_type='review' AND n.target_id=r.id::text
 -- Temporary expiry campaigns are reversible; each completed pause extends deadlines once.
 INSERT INTO app_settings(key,value) VALUES('packageExpiryPromotion','{"intervals":[]}'::jsonb) ON CONFLICT(key) DO NOTHING;
 ALTER TABLE customer_packages ADD COLUMN IF NOT EXISTS expiry_pause_offsets JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- Administrator-created push broadcasts: immutable content and request-key deduplication.
+CREATE TABLE IF NOT EXISTS admin_push_campaigns (
+ id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+ created_by UUID REFERENCES app_users(id) ON DELETE SET NULL,
+ request_key TEXT NOT NULL,
+ audience TEXT NOT NULL CHECK(audience IN ('customer','cleaner','all')),
+ title TEXT NOT NULL,
+ body TEXT NOT NULL,
+ recipient_count INTEGER NOT NULL DEFAULT 0 CHECK(recipient_count>=0),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ UNIQUE(created_by,request_key)
+);
+CREATE INDEX IF NOT EXISTS idx_admin_push_campaigns_created ON admin_push_campaigns(created_at DESC,id);
+CREATE INDEX IF NOT EXISTS idx_notifications_campaign_dedupe ON notifications(dedupe_key) WHERE dedupe_key IS NOT NULL;
