@@ -57,6 +57,68 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
 
     await db.query("INSERT INTO files(id,owner_id,bucket,object_key,public_url) VALUES($1,$2,'test',$3,'https://example.com/document')",[file,cleaner,file]);
     await db.query("INSERT INTO cleaner_documents(cleaner_id,type,file_id) VALUES($1,'selfieUrl',$2)",[cleaner,file]);
+    await t.test('apartments in one building keep independent selection, packages and area documents',async()=>{
+      const addresses:string[]=[],packages=[randomUUID(),randomUUID()],pkg=randomUUID(),plan=randomUUID();
+      try {
+        for(const [apartment,area] of [['103',67],['104',89]] as const){
+          const created=await request('/addresses','POST',{city:'Астана',street:'Тестовая',house:'43',apartment,area},true);
+          assert.equal(created.status,201);addresses.push(created.json.data.id);
+        }
+        const firstAddress=addresses[0],secondAddress=addresses[1];
+        assert.equal((await request('/addresses','POST',{city:'Астана',street:'тестовая',house:'43',apartment:'103',area:67},true)).status,409);
+        await db.query('UPDATE customer_addresses SET verified_area=67 WHERE id=$1',[firstAddress]);
+        let listed=await request('/addresses','GET',undefined,true);
+        assert.equal(listed.json.data[0].id,secondAddress);
+        assert.equal(listed.json.data.filter((a:any)=>a.is_primary).length,1);
+        assert.equal(listed.json.data.find((a:any)=>a.id===secondAddress).verified_area,null);
+        const foreign=randomUUID();
+        assert.equal((await request(`/addresses/${foreign}/select`,'POST',{},true)).status,404);
+        const outsider=signAccessToken({id:cleaner,role:'customer',phone:'fixture'});
+        const denied=await fetch(base+`/addresses/${firstAddress}/select`,{method:'POST',headers:{Authorization:'Bearer '+outsider,'Content-Type':'application/json'},body:'{}'});
+        assert.equal(denied.status,404);
+        const switches=await Promise.all(addresses.map(id=>request(`/addresses/${id}/select`,'POST',{},true)));
+        assert.ok(switches.every(r=>r.status===200));
+        assert.equal((await request('/addresses','GET',undefined,true)).json.data.filter((a:any)=>a.is_primary).length,1);
+        assert.equal((await request(`/addresses/${firstAddress}/select`,'POST',{},true)).status,200);
+        listed=await request('/addresses','GET',undefined,true);
+        assert.equal(listed.json.data[0].id,firstAddress);
+        assert.equal(listed.json.data.find((a:any)=>a.id===secondAddress).apartment,'104');
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'Квартиры',4,100)",[pkg]);
+        for(const [i,id] of packages.entries())await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,4,$5,'pending_payment')",[id,customer,pkg,addresses[i],i+1]);
+        const wallets=await request('/packages/my','GET',undefined,true);
+        assert.equal(wallets.status,200);
+        for(const [i,id] of packages.entries()){
+          const wallet=wallets.json.data.find((p:any)=>p.id===id);
+          assert.equal(wallet.address_id,addresses[i]);assert.equal(wallet.available_cleanings,i+1);
+        }
+        for(const id of packages)await db.query("INSERT INTO payments(customer_id,customer_package_id,provider,status,amount) VALUES($1,$2,'manual','pending',100)",[customer,id]);
+        const purchases=await request('/orders','GET',undefined,true);
+        assert.equal(purchases.status,200);
+        for(const [i,id] of packages.entries())assert.equal(purchases.json.data.find((o:any)=>o.customer_package_id===id).address_id,addresses[i]);
+        // The selected apartment must not redirect another apartment's plan submission.
+        assert.equal((await request('/quality-checks/from-file','POST',{actualArea:89,addressId:secondAddress},true)).status,400);
+        await db.query("INSERT INTO files(id,owner_id,bucket,object_key,public_url,mime_type,size_bytes) VALUES($1,$2,'test',$3,'https://example.com/plan','image/jpeg',20)",[plan,customer,plan]);
+        const check=await request('/quality-checks/from-file','POST',{actualArea:89,addressId:secondAddress,fileId:plan},true);
+        assert.equal(check.status,201);
+        const row=check.json.data.request ?? check.json.data;
+        assert.equal(row.address_id,secondAddress);
+        listed=await request('/addresses','GET',undefined,true);
+        assert.equal(listed.json.data[0].id,firstAddress);
+        assert.equal(listed.json.data.find((a:any)=>a.id===firstAddress).verified_area,'67.00');
+        assert.equal(listed.json.data.find((a:any)=>a.id===secondAddress).verified_area,null);
+        assert.equal(listed.json.data.find((a:any)=>a.id===secondAddress).area_proof_submitted,true);
+      } finally {
+        const checks=(await db.query('SELECT id FROM quality_check_requests WHERE address_id=ANY($1::uuid[])',[addresses])).rows.map(r=>r.id);
+        await db.query('DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE target_id=ANY($1::text[]))',[checks]);
+        await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[checks]);
+        await db.query('DELETE FROM quality_check_requests WHERE address_id=ANY($1::uuid[])',[addresses]);
+        await db.query('DELETE FROM payments WHERE customer_package_id=ANY($1::uuid[])',[packages]);
+        await db.query('DELETE FROM customer_packages WHERE id=ANY($1::uuid[])',[packages]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+        await db.query('DELETE FROM customer_addresses WHERE id=ANY($1::uuid[])',[addresses]);
+        await db.query('DELETE FROM files WHERE id=$1',[plan]);
+      }
+    });
     await t.test('admin push campaigns isolate audiences, require review and enqueue once under concurrent retries',async()=>{
       const users=[randomUUID(),randomUUID(),randomUUID(),randomUUID()],prefix='push-test-'+randomUUID();
       const text={title:'Заголовок рассылки',body:'Текст отдельно от заголовка.'};

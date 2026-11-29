@@ -175,6 +175,7 @@ export const openApiSpec = {
         requestBody: jsonBody({ city: 'Астана', street: 'Кабанбай батыра', house: '29/2', apartment: '12', area: 70 }),
       },
     },
+    '/addresses/{id}/select': {post: {...secured('Выбрать квартиру для главной и новых покупок; пакеты и проверки других квартир сохраняются'),parameters:[path('id')],responses:okError()}},
     '/addresses/{id}': {
       patch: {
         ...secured('Обновить адрес пользователя'),

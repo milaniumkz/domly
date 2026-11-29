@@ -374,6 +374,14 @@
     ]
   },
   {
+    "key": "t_1545ae442c0fdc2b",
+    "source": "{area} м² · {status}",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
     "key": "t_c13022ccad3b0530",
     "source": "{count} уборки в месяц",
     "locations": [
@@ -2888,13 +2896,6 @@
     ]
   },
   {
-    "key": "t_d23beadf7fa7a4bb",
-    "source": "Для каждого адреса будет свой сценарий: ожидание подключения или оформление уборки.",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
-    ]
-  },
-  {
     "key": "t_735fbb4d797719e9",
     "source": "Для новых допуслуг нужен номер KASPI.KZ.",
     "locations": [
@@ -2951,13 +2952,6 @@
     ]
   },
   {
-    "key": "t_f95357d6cffeb33c",
-    "source": "До подключения осталось: {p0} · Сейчас {p1} из {p2}",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
-    ]
-  },
-  {
     "key": "t_ad5c894771e1f6f8",
     "source": "До следующего статуса осталось {p0} уборки",
     "locations": [
@@ -3007,6 +3001,13 @@
     "source": "Добавить ещё фото",
     "locations": [
       "lib/screens/common/complaint_screen.dart"
+    ]
+  },
+  {
+    "key": "t_8000c24184bf2cfd",
+    "source": "Добавить квартиру",
+    "locations": [
+      "lib/ui/customer_apartments_card.dart"
     ]
   },
   {
@@ -3142,13 +3143,6 @@
     "source": "Дом добавлен в очередь на подключение.",
     "locations": [
       "lib/screens/client/house_waitlist_screen.dart"
-    ]
-  },
-  {
-    "key": "t_fe27bc2a7d306b63",
-    "source": "Дом ожидает подключения",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
     ]
   },
   {
@@ -4614,6 +4608,13 @@
     ]
   },
   {
+    "key": "t_9d809f884b63cdec",
+    "source": "Изменить",
+    "locations": [
+      "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
     "key": "t_9621cc690df00b89",
     "source": "Изменить дату",
     "locations": [
@@ -5161,6 +5162,20 @@
     "source": "Квартира для заказа",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
+    ]
+  },
+  {
+    "key": "t_5eb2f6fe946141a3",
+    "source": "Квартира для уборки",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c6e8a59428dbf8c2",
+    "source": "Квартира не найдена. Обновите профиль.",
+    "locations": [
+      "lib/services/firestore_data_service.dart"
     ]
   },
   {
@@ -5835,6 +5850,13 @@
     ]
   },
   {
+    "key": "t_26bd1db7ce67e957",
+    "source": "Мои квартиры",
+    "locations": [
+      "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
     "key": "t_1b81415a8103dada",
     "source": "Мои пакеты",
     "locations": [
@@ -6438,6 +6460,15 @@
     "source": "Не подтверждена",
     "locations": [
       "lib/utils/customer_home_state.dart"
+    ]
+  },
+  {
+    "key": "t_bbf1fabee3c1d467",
+    "source": "Не удалось выбрать квартиру",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/screens/client/package_selection_screen.dart",
+      "lib/screens/client/profile_screen.dart"
     ]
   },
   {
@@ -8843,6 +8874,13 @@
     ]
   },
   {
+    "key": "t_86e1d04b5ec3a1a6",
+    "source": "Пакеты и остаток уборок показываются отдельно для выбранной квартиры.",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
     "key": "t_9fb889f04cf45367",
     "source": "Пакеты пока не загружены",
     "locations": [
@@ -9038,6 +9076,14 @@
     ]
   },
   {
+    "key": "t_e4dfec9159b0e54b",
+    "source": "Площадь не подтверждена",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
     "key": "t_82f2d2158948cabd",
     "source": "Площадь подтверждается отдельно",
     "locations": [
@@ -9048,7 +9094,9 @@
     "key": "t_6f06c2a8fd9dfd39",
     "source": "Площадь подтверждена",
     "locations": [
-      "lib/screens/client/area_confirmation_screen.dart"
+      "lib/screens/client/area_confirmation_screen.dart",
+      "lib/screens/client/client_home_screen.dart",
+      "lib/ui/customer_apartments_card.dart"
     ]
   },
   {
@@ -9357,7 +9405,8 @@
     "source": "Подтвердить площадь",
     "locations": [
       "lib/screens/client/area_confirmation_screen.dart",
-      "lib/screens/client/profile_screen.dart"
+      "lib/screens/client/profile_screen.dart",
+      "lib/ui/customer_apartments_card.dart"
     ]
   },
   {
@@ -11179,13 +11228,6 @@
     "source": "Сначала нажмите \"Начать\" у нужного заказа, затем добавьте фотоотчет.",
     "locations": [
       "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_526ae8ab6e743b44",
-    "source": "Собираем заявки от соседей",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
     ]
   },
   {
@@ -13667,7 +13709,8 @@
       "lib/screens/client/profile_screen.dart",
       "lib/services/firestore_data_service.dart",
       "lib/utils/address_display.dart",
-      "lib/utils/cleaner_order_data.dart"
+      "lib/utils/cleaner_order_data.dart",
+      "lib/utils/customer_apartments.dart"
     ]
   },
   {

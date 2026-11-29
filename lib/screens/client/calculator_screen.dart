@@ -1734,6 +1734,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           rooms: 0,
           bathrooms: 0,
           area: _area.ceil(),
+          addressId: profile['addressId']?.toString(),
           address: (profile['address'] ?? '').toString(),
           residentialComplex: (profile['residentialComplex'] ?? '').toString(),
           entrance: (profile['entrance'] ?? '').toString(),

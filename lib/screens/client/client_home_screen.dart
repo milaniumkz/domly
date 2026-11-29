@@ -1,3 +1,4 @@
+import '../../utils/customer_apartments.dart';
 import '../../ui/customer_package_balances.dart';
 import '../../utils/package_availability.dart';
 import '../../ui/home_cleaning_pager.dart';
@@ -148,6 +149,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
   }) async {
     // A sheet owns its subscriptions. The home page remains mounted beneath it;
     // single-subscription streams cannot be reused here or on a later opening.
+    final pickerAddress = {'addressId': AppScope.of(context).authController.isAuthenticated
+        ? await _data.selectedCustomerApartmentId() : null};
+    if (!mounted) return;
     final pickerPackages = _data.customerPackagesStream();
     final pickerSubscriptions = _data.customerSubscriptionsStream();
     final pickerOrders = _data.customerOrdersStream();
@@ -333,7 +337,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               builder: (context, orders) =>
                                   subscriptions.hasData && orders.hasData
                                       ? _prelaunchBookingButton(
-                                          subscriptions.data!, orders.data!,
+                                          forSelectedApartment(subscriptions.data!, pickerAddress), forSelectedApartment(orders.data!, pickerAddress),
                                           bookings: pickerPrelaunch)
                                       : const SizedBox.shrink(),
                             ),
@@ -412,142 +416,12 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
     if (addresses.isEmpty) {
       return null;
     }
-    final selectedHouseId = (profile['houseId'] ?? '').toString().trim();
-    final selectedAddress = (profile['address'] ?? '').toString().trim();
+    final id = selectedApartmentId(profile);
     for (final item in addresses) {
-      final itemHouseId = (item['houseId'] ?? '').toString().trim();
-      final itemAddress = (item['address'] ?? '').toString().trim();
-      if (selectedHouseId.isNotEmpty && itemHouseId == selectedHouseId) {
-        return item;
-      }
-      if (selectedHouseId.isEmpty &&
-          selectedAddress.isNotEmpty &&
-          itemAddress == selectedAddress) {
-        return item;
-      }
+      if (id.isNotEmpty && item['addressId'] == id) return item;
+      if (id.isEmpty && item['isPrimary'] == true) return item;
     }
     return addresses.first;
-  }
-
-  List<Map<String, dynamic>> _pendingConnectionAddresses(
-    Map<String, dynamic> profile,
-  ) {
-    return _profileAddresses(
-      profile,
-    ).where((address) => !_isAddressConnected(address)).toList();
-  }
-
-  Map<String, dynamic>? _selectedPendingConnectionAddress(
-    Map<String, dynamic> profile,
-    List<Map<String, dynamic>> addresses,
-  ) {
-    if (addresses.isEmpty) {
-      return null;
-    }
-    final selected = _selectedAddressFromProfile(profile);
-    if (selected == null) {
-      return addresses.first;
-    }
-    final selectedHouseId = (selected['houseId'] ?? '').toString().trim();
-    final selectedAddress = (selected['address'] ?? '').toString().trim();
-    for (final item in addresses) {
-      final itemHouseId = (item['houseId'] ?? '').toString().trim();
-      final itemAddress = (item['address'] ?? '').toString().trim();
-      if (selectedHouseId.isNotEmpty && itemHouseId == selectedHouseId) {
-        return item;
-      }
-      if (selectedHouseId.isEmpty &&
-          selectedAddress.isNotEmpty &&
-          itemAddress == selectedAddress) {
-        return item;
-      }
-    }
-    return addresses.first;
-  }
-
-  bool _isAddressConnected(Map<String, dynamic> address) {
-    if (address['canOrder'] == true || address['isConnected'] == true) {
-      return true;
-    }
-    final status = ((address['houseStatus'] ??
-                address['status'] ??
-                address['connectionStatus'] ??
-                '')
-            .toString()
-            .trim()
-            .toUpperCase())
-        .replaceAll('-', '_');
-    if (status == 'ACTIVE' ||
-        status == 'CONNECTED' ||
-        status == 'APPROVED' ||
-        status == 'AVAILABLE') {
-      return true;
-    }
-    if (status == 'INACTIVE' ||
-        status == 'IN_PROGRESS' ||
-        status == 'PENDING' ||
-        status == 'WAITING' ||
-        status == 'WAITLIST' ||
-        status == 'NOT_CONNECTED' ||
-        status == 'REQUESTED') {
-      return false;
-    }
-    final threshold = _addressInt(address, const [
-      'threshold',
-      'requiredUsers',
-      'activationThreshold',
-      'targetUsers',
-    ]);
-    final current = _addressInt(address, const [
-      'currentUsers',
-      'current_users',
-      'waitlistCount',
-      'requestsCount',
-      'usersCount',
-      'total_users',
-    ]);
-    if (threshold <= 0) {
-      return true;
-    }
-    return current >= threshold;
-  }
-
-  int _addressInt(Map<String, dynamic> address, List<String> keys) {
-    for (final key in keys) {
-      final value = address[key];
-      if (value is num) {
-        return value.toInt();
-      }
-      if (value is String) {
-        final parsed = int.tryParse(value.trim());
-        if (parsed != null) {
-          return parsed;
-        }
-      }
-    }
-    return 0;
-  }
-
-  String _addressConnectionProgressText(Map<String, dynamic> address) {
-    final threshold = _addressInt(address, const [
-      'threshold',
-      'requiredUsers',
-      'activationThreshold',
-      'targetUsers',
-    ]);
-    final current = _addressInt(address, const [
-      'currentUsers',
-      'current_users',
-      'waitlistCount',
-      'requestsCount',
-      'usersCount',
-      'total_users',
-    ]);
-    if (threshold <= 0) {
-      return 'Собираем заявки от соседей';
-    }
-    final remaining = math.max(threshold - current, 0);
-    return 'До подключения осталось: $remaining · Сейчас $current из $threshold';
   }
 
   String _addressStatusLabel(String rawStatus) {
@@ -574,51 +448,17 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
     }
   }
 
-  String _addressTitle(Map<String, dynamic> address) {
-    final complex = (address['residentialComplex'] ?? '').toString().trim();
-    final line = (address['address'] ?? '').toString().trim();
-    if (complex.isNotEmpty && line.isNotEmpty && complex != line) {
-      return '$complex, $line';
-    }
-    return complex.isNotEmpty ? complex : line;
-  }
-
   Future<void> _switchCustomerAddress(
     Map<String, dynamic> profile,
     Map<String, dynamic> address,
   ) async {
-    final addresses = _profileAddresses(profile);
-    final selectedHouseId = (address['houseId'] ?? '').toString().trim();
-    final selectedAddress = (address['address'] ?? '').toString().trim();
-    final updatedAddresses = addresses.map((item) {
-      final next = Map<String, dynamic>.from(item);
-      final itemHouseId = (item['houseId'] ?? '').toString().trim();
-      final itemAddress = (item['address'] ?? '').toString().trim();
-      final isSelected = selectedHouseId.isNotEmpty
-          ? itemHouseId == selectedHouseId
-          : itemAddress == selectedAddress;
-      next['isPrimary'] = isSelected;
-      return next;
-    }).toList();
-    await _data.updateCustomerProfile({
-      'address': selectedAddress,
-      'residentialComplex':
-          (address['residentialComplex'] ?? '').toString().trim(),
-      'addressPlaceId': (address['addressPlaceId'] ?? '').toString().trim(),
-      'addressLat': address['addressLat'],
-      'addressLng': address['addressLng'],
-      'houseId': selectedHouseId,
-      'houseStatus': (address['houseStatus'] ?? '').toString().trim(),
-      'entrance': (address['entrance'] ?? '').toString().trim(),
-      'apartment': (address['apartment'] ?? '').toString().trim(),
-      'area': address['area'] ?? profile['area'],
-      'addresses': updatedAddresses,
-    });
+    final id = (address['addressId'] ?? address['id'] ?? '').toString();
+    await _data.selectCustomerApartment(id);
   }
 
   Widget _addressSwitcherCard(Map<String, dynamic> profile) {
-    final addresses = _pendingConnectionAddresses(profile);
-    final selected = _selectedPendingConnectionAddress(profile, addresses);
+    final addresses = _profileAddresses(profile);
+    final selected = _selectedAddressFromProfile(profile);
     if (selected == null || addresses.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -664,7 +504,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Дом ожидает подключения'.tr(),
+                        'Квартира для уборки'.tr(),
                         style: TextStyle(
                           fontSize: 11,
                           color: DomlyPalette.foreground(DomlyColors.muted),
@@ -672,7 +512,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        _addressTitle(selected),
+                        apartmentLabel(selected),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -684,7 +524,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        (_addressConnectionProgressText(selected)).tr(),
+                        '{area} м² · {status}'.tr(params: {
+                          'area': '${selected['area'] ?? 0}',
+                          'status': (selected['areaVerified'] == true ? 'Площадь подтверждена' : 'Площадь не подтверждена').tr(),
+                        }),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -780,7 +623,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               ),
                               SizedBox(height: 4),
                               Text(
-                                'Для каждого адреса будет свой сценарий: ожидание подключения или оформление уборки.'
+                                'Пакеты и остаток уборок показываются отдельно для выбранной квартиры.'
                                     .tr(),
                                 style: TextStyle(
                                   fontSize: 12,
@@ -808,9 +651,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                           TranslationScope.watch(context);
                           final item = addresses[index];
                           final isSelected =
-                              _addressTitle(item) == _addressTitle(selected) &&
-                                  (item['houseId'] ?? '').toString() ==
-                                      (selected['houseId'] ?? '').toString();
+                              item['addressId'] == selected['addressId'];
                           final status = (item['houseStatus'] ?? '').toString();
                           return Material(
                             color: DomlyPalette.surface(isSelected
@@ -824,7 +665,12 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                 if (isSelected) {
                                   return;
                                 }
-                                await _switchCustomerAddress(profile, item);
+                                try {
+                                  await _switchCustomerAddress(profile, item);
+                                } catch (_) {
+                                  if (mounted) showDomlySnackBar(this.context, title: 'Не удалось выбрать квартиру', type: DomlySnackBarType.error);
+                                  return;
+                                }
                                 if (!mounted) {
                                   return;
                                 }
@@ -850,7 +696,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            _addressTitle(item),
+                                            apartmentLabel(item),
                                             style: TextStyle(
                                               fontSize: 15,
                                               fontWeight: FontWeight.w700,
@@ -944,8 +790,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                 ),
               );
             }
-            final subscriptions =
-                subscriptionsSnap.data ?? <Map<String, dynamic>>[];
+            final subscriptions = forSelectedApartment(
+                subscriptionsSnap.data ?? <Map<String, dynamic>>[], profile);
 
             return StreamBuilder<List<Map<String, dynamic>>>(
               stream: _customerScheduleSlots,
@@ -994,7 +840,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                     );
                   }
                   final slots = List<Map<String, dynamic>>.from(
-                    slotsSnap.data ?? [],
+                    forSelectedApartment(slotsSnap.data ?? [], profile),
                   );
                   slots.sort(
                     (a, b) => _slotMoment(a).compareTo(_slotMoment(b)),
@@ -1041,7 +887,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                       builder: (context, ordersSnap) {
                         TranslationScope.watch(context);
                         final orders = List<Map<String, dynamic>>.from(
-                          ordersSnap.data ?? const [],
+                          forSelectedApartment(ordersSnap.data ?? const [], profile),
                         );
                         final orderIdsWithSelectedSlots = slots
                             .map(
@@ -1570,7 +1416,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               child: SizedBox(height: 16),
                             ),
                           if (isAuthenticated &&
-                              _pendingConnectionAddresses(profile).isNotEmpty)
+                              _profileAddresses(profile).isNotEmpty)
                             SliverPadding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 24,
@@ -1580,7 +1426,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               ),
                             ),
                           if (isAuthenticated &&
-                              _pendingConnectionAddresses(profile).isNotEmpty)
+                              _profileAddresses(profile).isNotEmpty)
                             const SliverToBoxAdapter(
                               child: SizedBox(height: 18),
                             ),
@@ -2108,9 +1954,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                   const SizedBox(height: 14),
                                   const _PromoBannersSection(),
                                   const SizedBox(height: 12),
-                                  if (_pendingConnectionAddresses(profile)
-                                      .isNotEmpty)
+                                  if (_profileAddresses(profile).isNotEmpty) ...[
                                     _addressSwitcherCard(profile),
+                                    const SizedBox(height: 12),
+                                  ],
                                   HomeCleaningPager(
                                     index: page, count: cleanings.length,
                                     onChanged: changePage,
