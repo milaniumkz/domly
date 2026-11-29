@@ -1,0 +1,46 @@
+name: Read-only apartment linkage totals
+on:
+  push:
+    branches: [support/greeting-audit-20261126]
+    paths: [.github/workflows/audit-apartment-links-once.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Read aggregate linkage counts without client data
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+          SSH_KEY_B64: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s' "$SSH_KEY_B64" | base64 -d > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node" <<'JS'
+          const {Database}=require('/app/dist/infrastructure/db/Database');
+          (async()=>{
+            if(process.env.APP_RELEASE!=='3fb7cb1caf1954b7cfeddf68875a936da3b79ee1')throw Error('release_mismatch');
+            const db=new Database(process.env.DATABASE_URL);
+            try { await db.atomic(async()=>{
+              await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+              const packages=(await db.query(`SELECT COUNT(*)::int total,
+                COUNT(*) FILTER (WHERE cp.address_id IS NULL)::int unbound,
+                COUNT(*) FILTER (WHERE cp.address_id IS NULL AND cp.status='active')::int active_unbound,
+                COUNT(*) FILTER (WHERE cp.address_id IS NOT NULL AND a.user_id<>cp.customer_id)::int owner_mismatch
+                FROM customer_packages cp JOIN app_users u ON u.id=cp.customer_id
+                LEFT JOIN customer_addresses a ON a.id=cp.address_id WHERE u.deleted_at IS NULL`)).rows[0];
+              const orders=(await db.query(`SELECT COUNT(*)::int total,
+                COUNT(*) FILTER(WHERE o.address_id IS NULL)::int unbound
+                FROM service_orders o JOIN app_users u ON u.id=o.customer_id WHERE u.deleted_at IS NULL`)).rows[0];
+              console.log(JSON.stringify({readOnly:true,packages,orders}));
+            }); } finally {await db.close();}
+          })().catch(e=>{console.error('APARTMENT_LINK_AUDIT_FAILED',e.code||e.message||e.name);process.exitCode=1;});
+          JS
