@@ -1,0 +1,36 @@
+name: Verify payment diagnosis temporary selectors removed
+'on':
+  push:
+    branches:
+    - support/greeting-audit-20261126
+    paths:
+    - .github/workflows/payment-diag-cleanup-once.yml
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+    - name: Remove only diagnosis-owned temporary directories and verify absence
+      env:
+        VPS_HOST: ${{ secrets.VPS_HOST }}
+        VPS_USER: ${{ secrets.VPS_USER }}
+        DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+      run: 'set -euo pipefail
+
+        umask 077
+
+        mkdir -p ~/.ssh
+
+        printf ''%s'' "${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}" | base64 -d > ~/.ssh/deploy_key
+
+        printf ''%s\n'' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+        ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" ''set
+        -e; rm -rf -- /tmp/domly-payment-selector-L0IlwI /tmp/domly-payment-selector-03933t;
+        test ! -e /tmp/domly-payment-selector-L0IlwI; test ! -e /tmp/domly-payment-selector-03933t;
+        echo EPHEMERAL_SELECTOR_FILES_REMOVED=true''
+
+        '
