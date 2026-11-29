@@ -474,6 +474,15 @@ class FirestoreDataService {
     };
   }
 
+  Future<void> selectCustomerApartment(String addressId) async {
+    await BackendApiService.instance.postMap(
+      '/addresses/$addressId/select',
+      body: {},
+    );
+  }
+
+  Future<String?> selectedCustomerApartmentId() => _backendPrimaryAddressId();
+
   Future<String?> _backendPrimaryAddressId() async {
     final addresses = await BackendApiService.instance.getList('/addresses');
     if (addresses.isEmpty) return null;
@@ -3443,7 +3452,7 @@ class FirestoreDataService {
     await UiPreferences.instance.update(data);
   }
 
-  Future<void> updateCustomerProfile(Map<String, dynamic> data) async {
+  Future<String?> updateCustomerProfile(Map<String, dynamic> data) async {
     final normalizedData = <String, dynamic>{...data};
     final rawHouseStatus = normalizedData['houseStatus']?.toString().trim();
     if (rawHouseStatus != null && rawHouseStatus.isNotEmpty) {
@@ -3481,7 +3490,7 @@ class FirestoreDataService {
         }, SetOptions(merge: true));
       } catch (_) {}
       _notifyDebugStateChanged();
-      return;
+      return null;
     }
     if (_isTemporaryCustomerSession) {
       final merged = <String, dynamic>{
@@ -3496,14 +3505,16 @@ class FirestoreDataService {
       if (!_debugStateChanges.isClosed) {
         _debugStateChanges.add(null);
       }
-      return;
+      return null;
     }
-    await _updateCustomerProfileBackend(normalizedData);
+    return _updateCustomerProfileBackend(normalizedData);
   }
 
-  Future<void> _updateCustomerProfileBackend(Map<String, dynamic> data) async {
-    final fullName =
-        (data['fullName'] ?? data['name'] ?? data['fio'] ?? '').toString();
+  Future<String?> _updateCustomerProfileBackend(
+    Map<String, dynamic> data,
+  ) async {
+    final fullName = (data['fullName'] ?? data['name'] ?? data['fio'] ?? '')
+        .toString();
     await BackendApiService.instance.patchMap(
       '/me',
       body: {
@@ -3517,22 +3528,43 @@ class FirestoreDataService {
     final address = rawAddresses is List && rawAddresses.isNotEmpty
         ? Map<String, dynamic>.from(rawAddresses.first as Map)
         : data;
-    final streetLine = (address['street'] ??
-            address['address'] ??
-            address['addressLine'] ??
-            '')
-        .toString()
-        .trim();
-    final parsed = streetAndHouse(
-        {...address, if (address['address'] == null) 'address': streetLine});
-    final hasAddress = streetLine.isNotEmpty ||
+    final streetLine =
+        (address['street'] ??
+                address['address'] ??
+                address['addressLine'] ??
+                '')
+            .toString()
+            .trim();
+    final parsed = streetAndHouse({
+      ...address,
+      if (address['address'] == null) 'address': streetLine,
+    });
+    final hasAddress =
+        streetLine.isNotEmpty ||
         address['city'] != null ||
         address['area'] != null ||
         data['area'] != null;
-    if (!hasAddress) return;
+    if (!hasAddress) return null;
 
     final existing = await BackendApiService.instance.getList('/addresses');
-    final primary = existing.isEmpty ? null : existing.first;
+    final targetId =
+        (data['addressId'] ?? address['addressId'] ?? address['id'] ?? '')
+            .toString();
+    final primary = data['addApartment'] == true
+        ? null
+        : targetId.isNotEmpty
+        ? existing.cast<Map<String, dynamic>?>().firstWhere(
+            (item) => item?['id'] == targetId,
+            orElse: () => null,
+          )
+        : existing.isEmpty
+        ? null
+        : existing.first;
+    if (targetId.isNotEmpty &&
+        primary == null &&
+        data['addApartment'] != true) {
+      throw StateError('Квартира не найдена. Обновите профиль.');
+    }
     final payload = <String, dynamic>{
       'city': address['city'] ?? data['city'] ?? 'Астана',
       'settlement': address['settlement'],
@@ -3546,11 +3578,13 @@ class FirestoreDataService {
       'intercom': address['intercom'] ?? data['intercom'],
       'accessComment': address['accessComment'] ?? data['accessComment'],
       'area': address['area'] ?? data['area'] ?? data['apartmentArea'],
-      'latitude': address['latitude'] ??
+      'latitude':
+          address['latitude'] ??
           address['addressLat'] ??
           data['latitude'] ??
           data['addressLat'],
-      'longitude': address['longitude'] ??
+      'longitude':
+          address['longitude'] ??
           address['addressLng'] ??
           data['longitude'] ??
           data['addressLng'],
@@ -3561,12 +3595,17 @@ class FirestoreDataService {
     }
 
     if (primary == null) {
-      await BackendApiService.instance.postMap('/addresses', body: payload);
+      final saved = await BackendApiService.instance.postMap(
+        '/addresses',
+        body: payload,
+      );
+      return saved['id']?.toString();
     } else {
-      await BackendApiService.instance.patchMap(
+      final saved = await BackendApiService.instance.patchMap(
         '/addresses/${primary['id']}',
         body: payload,
       );
+      return saved['id']?.toString();
     }
   }
 
@@ -8907,6 +8946,7 @@ class FirestoreDataService {
     required int bathrooms,
     required int area,
     String? address,
+    String? addressId,
     String? residentialComplex,
     String? entrance,
     String? apartment,
@@ -9128,7 +9168,8 @@ class FirestoreDataService {
       if (normalizedSubscriptionId.isEmpty &&
           normalizedPackageId.isNotEmpty &&
           normalizedPackageId != 'addons_only') {
-        final addressId = await _backendPrimaryAddressId();
+        final purchaseAddressId = (addressId ?? '').trim().isNotEmpty
+            ? addressId!.trim() : await _backendPrimaryAddressId();
         final result = await BackendApiService.instance.postMap(
           '/packages/purchase',
           body: {
@@ -9139,8 +9180,8 @@ class FirestoreDataService {
             'addonsDetailed': addonsDetailed,
             'useBonus': bonusToSpend > 0,
             'requestedBonus': bonusToSpend,
-            if (addressId != null && addressId.isNotEmpty)
-              'addressId': addressId,
+            if (purchaseAddressId != null && purchaseAddressId.isNotEmpty)
+              'addressId': purchaseAddressId,
             'provider': 'manual',
           },
         );

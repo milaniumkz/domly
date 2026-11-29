@@ -732,7 +732,15 @@ export function buildV1Router(deps: {
 
   router.post('/addresses', auth(['customer']), asyncHandler(async (req, res) => {
     const address = addressPayload(req.body ?? {});
-    const row = first((await deps.db.query(
+    const row = await deps.db.transaction(async tx => {
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE', [req.user!.id]);
+      const duplicate = first((await tx.query(`SELECT id FROM customer_addresses WHERE user_id=$1
+        AND lower(trim(city))=lower(trim($2)) AND lower(trim(street))=lower(trim($3))
+        AND lower(trim(house))=lower(trim($4)) AND lower(trim(COALESCE(apartment,'')))=lower(trim(COALESCE($5::text,'')))`,
+        [req.user!.id, address.city, address.street, address.house, address.apartment])).rows);
+      if (duplicate) throw new ApiError(409, 'apartment_exists', 'Эта квартира уже добавлена. Выберите её в профиле.');
+      await tx.query('UPDATE customer_addresses SET is_primary=FALSE WHERE user_id=$1', [req.user!.id]);
+      return first((await tx.query(
       `INSERT INTO customer_addresses
        (user_id, city, settlement, street, house, apartment, entrance, floor, intercom, access_comment, area, latitude, longitude, residential_complex, is_primary)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,TRUE)
@@ -754,6 +762,7 @@ export function buildV1Router(deps: {
         address.residentialComplex,
       ],
     )).rows);
+    });
     ok(res, row, 201);
   }));
 
@@ -762,6 +771,18 @@ export function buildV1Router(deps: {
       `SELECT a.*, (lower(regexp_replace(a.city,'[[:space:].-]','','g')) IN ('астана','astana','нурсултан','nursultan')) AS service_available, EXISTS (SELECT 1 FROM quality_check_requests q WHERE q.address_id=a.id AND q.document_file_id IS NOT NULL AND q.status IN ('pending','approved')) AS area_proof_submitted FROM customer_addresses a WHERE user_id=$1 ORDER BY is_primary DESC, created_at DESC`,
       [req.user!.id],
     )).rows);
+  }));
+
+  // Selection is account-wide so all clients use the same apartment for new purchases.
+  router.post('/addresses/:id/select', auth(['customer']), asyncHandler(async (req, res) => {
+    const selected = await deps.db.transaction(async tx => {
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE', [req.user!.id]);
+      const address = first((await tx.query('SELECT id FROM customer_addresses WHERE id=$1 AND user_id=$2', [req.params.id, req.user!.id])).rows);
+      if (!address) throw new ApiError(404, 'not_found', 'Квартира не найдена.');
+      await tx.query('UPDATE customer_addresses SET is_primary=(id=$2::uuid) WHERE user_id=$1', [req.user!.id, req.params.id]);
+      return address;
+    });
+    ok(res, selected);
   }));
 
   router.patch('/addresses/:id', auth(['customer']), asyncHandler(async (req, res) => {
