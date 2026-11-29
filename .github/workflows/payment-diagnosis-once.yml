@@ -1,0 +1,80 @@
+name: Owner-authorized encrypted single-account payment diagnosis
+'on':
+  push:
+    branches:
+    - support/greeting-audit-20261126
+    paths:
+    - .github/workflows/payment-diagnosis-once.yml
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+    - name: Read only selected account; encrypt report before leaving API container
+      env:
+        VPS_HOST: ${{ secrets.VPS_HOST }}
+        VPS_USER: ${{ secrets.VPS_USER }}
+        DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+      run: 'set -euo pipefail
+
+        umask 077
+
+        mkdir -p ~/.ssh
+
+        printf ''%s'' "${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}" | base64 -d > ~/.ssh/deploy_key
+
+        printf ''%s\n'' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+        remote_dir=/tmp/domly-payment-selector-L0IlwI
+
+        [[ "$remote_dir" =~ ^/tmp/domly-payment-selector-[A-Za-z0-9]+$ ]]
+
+        trap ''ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST"
+        "rm -rf -- $remote_dir" >/dev/null 2>&1 || true'' EXIT
+
+        printf ''%s'' ''DcOI0mQOf/xO2OHfk6bwTAErVm2sCZGGXWwecFgDPxpHw3QC+T3CuSCR5k4M1XOxlEiROe1Nj6I7ki2xzCgRNldhO3HVFt+LRWMuNltJZ79f4/9nCTJbSBFJIFRGw/9Sa/1dwKUCIT1TrAYQpuS3B02oGWBIkKREgxm37iwE12vrtHuHuIr/wGUeBZv5g/I9ysQX5kKvg9Dc1qmcFlVKjr16YFo+GhrICHdT4t0d261gi5JEe51ZLm5teo4ct0ORxsLwFXQ29/eA2iwB0YFPrms5BsmqddfI4tesWGKG7tDN9yAW/EhxY6OrgFu0oAnMMvOJryBXB8Uitx6AIQZkyG+AGBo3r5la4R/vfm6veU46qPz7MkQPzC9eMbKY0z7ZUKqAgQshnu3D+pAQ+xDSwa3wKVBqHGAOzROVYeYSLWzys8+24kDke1zIz/suyV9iLacYAPRH4TW86rAeAzza2XbI7ZjT+AEfERjeFqXNHWqgL26mMeaJOsNTEXTw+mIx''
+        | base64 -d > selector.enc
+
+        scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes selector.enc scripts/server/diagnose_payment_once.cjs
+        "$VPS_USER@$VPS_HOST:$remote_dir/"
+
+        ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "bash
+        -s -- ''$DEPLOY_PATH'' ''$remote_dir''" <<''REMOTE''
+
+        set -euo pipefail
+
+        umask 077
+
+        deploy_path=$1
+
+        key_dir=$2
+
+        selector_json=$(openssl pkeyutl -decrypt -inkey "$key_dir/private.pem" -pkeyopt
+        rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$key_dir/selector.enc")
+
+        cd "$deploy_path/current"
+
+        docker compose -p domly-backend exec -T -e PAYMENT_DIAG_SELECTOR_ONCE="$selector_json"
+        -e LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF6cmZ2YlBDQko5Q2laNWljaGJ4WApZOXB3OWJlUWs4YzIzYjVCOGpZbHFROWZsZnBacEpIdTUyTG1Gb3NCd3FDWHRxVnFMcFJCZm5IOWcrS0NBTVluCmU1UVhaMkk4Z29SWFNUcm9vMVpKaWhZY0NscUl0WUo1eFp2anF3TFBSY1RJd3JIcFlQbXEzR2pxUU5wKzdnaVkKYlpwQXRKZlU5YVJncWZmQ1pYM1ozWjBhSjVoQnZIY240eUpKTzRjUUNUSzZLWGpkczUzc0FqTXFMK0g4a3B3MApycTRqdGxSRzZOSnhKYTdWeXkrZmVxdUdJWjVDVENtR2VWS080c3dBWG5tS2grdW9zYzJCQStFYmNRVEQycXJOCmF6MjMvQ0lsaUFnQmt3cHRmK2xKQlVpNmlTdlFLR0dwY0FUUThlM09seXdmQ2hSRjF0ek9rYzA0MElWN0U1UlEKRmtLY3RZUzN6Rkp2enJoVFo5elBDNlFHR2swaUF3T29mUURKSTA3NjhJRyt5OG9ibWxLOW1SMTFwTnM0c1VmTgpMRC8xcFBtNHo0Vm1UZlRBWFhRZXZWejdGSCtqdHU0UDJSMnBIcmxtcEZ3TW1KVU5DMmlLNkRZbldST05VVnBXCjVGUzlydnRKN1pyV0RKb0RyQlNRR2NNREVRMEp3WHdYMEJ2d1NITnFXL1AvQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==_KEY_B64=''LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF6cmZ2YlBDQko5Q2laNWljaGJ4WApZOXB3OWJlUWs4YzIzYjVCOGpZbHFROWZsZnBacEpIdTUyTG1Gb3NCd3FDWHRxVnFMcFJCZm5IOWcrS0NBTVluCmU1UVhaMkk4Z29SWFNUcm9vMVpKaWhZY0NscUl0WUo1eFp2anF3TFBSY1RJd3JIcFlQbXEzR2pxUU5wKzdnaVkKYlpwQXRKZlU5YVJncWZmQ1pYM1ozWjBhSjVoQnZIY240eUpKTzRjUUNUSzZLWGpkczUzc0FqTXFMK0g4a3B3MApycTRqdGxSRzZOSnhKYTdWeXkrZmVxdUdJWjVDVENtR2VWS080c3dBWG5tS2grdW9zYzJCQStFYmNRVEQycXJOCmF6MjMvQ0lsaUFnQmt3cHRmK2xKQlVpNmlTdlFLR0dwY0FUUThlM09seXdmQ2hSRjF0ek9rYzA0MElWN0U1UlEKRmtLY3RZUzN6Rkp2enJoVFo5elBDNlFHR2swaUF3T29mUURKSTA3NjhJRyt5OG9ibWxLOW1SMTFwTnM0c1VmTgpMRC8xcFBtNHo0Vm1UZlRBWFhRZXZWejdGSCtqdHU0UDJSMnBIcmxtcEZ3TW1KVU5DMmlLNkRZbldST05VVnBXCjVGUzlydnRKN1pyV0RKb0RyQlNRR2NNREVRMEp3WHdYMEJ2d1NITnFXL1AvQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==''
+        api node < "$key_dir/diagnose_payment_once.cjs" > "$key_dir/report.enc.json"
+
+        unset selector_json
+
+        REMOTE
+
+        mkdir -m 700 -p encrypted-report
+
+        scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST:$remote_dir/report.enc.json"
+        encrypted-report/
+
+        '
+    - uses: actions/upload-artifact@v4
+      with:
+        name: payment-diagnosis-encrypted
+        path: encrypted-report/
+        retention-days: 1
+        if-no-files-found: error
