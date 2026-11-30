@@ -6,6 +6,7 @@ const min=t=>Number(String(t).slice(0,2))*60+Number(String(t).slice(3,5)),tm=m=>
 const iso=d=>d.toISOString().slice(0,10),dt=s=>new Date(s+'T12:00:00Z'),add=(s,n)=>iso(new Date(dt(s).getTime()+n*86400000));
 const today=()=>iso(new Date(Date.now()+5*3600000));
 let selectedIso=today(),state={day:0,view:'week',mobileView:'week',section:'plan',search:'',requests:[],drag:null},loading=false,hasSnapshot=false,error='',generation=0,activeMutation=false,onlyWorking=false;
+const referenceMediaRules=[];
 const pending=new Map();let sequence=0,frame=new URLSearchParams(location.search).get('frame');
 function host(action,extra={}){parent.postMessage(JSON.stringify({channel:'domly-planner',frame,action,...extra}),location.origin);}
 function api(method,path,body,query){const requestId=++sequence;return new Promise((resolve,reject)=>{const timeout=setTimeout(()=>{pending.delete(requestId);reject(Error('Сервер не ответил. Повторите запрос.'));},45000);pending.set(requestId,{resolve,reject,timeout});host('api',{requestId,method,path,body,query});});}
@@ -69,8 +70,8 @@ function rejectRequest(k){const r=requests[k];modal('Отклонить граф
 async function saveRejection(k){if(activeMutation)return;activeMutation=true;document.getElementById('reject-save').disabled=true;try{await api('POST',`/admin/work-schedules/${requests[k].id}/review`,{decision:'rejected',comment:document.getElementById('reject-reason').value.trim()});closeModal(true);await reload();showToast('График отклонён. Уборщица получит уведомление.');}catch(e){showToast(e.message);}finally{activeMutation=false;if(document.getElementById('reject-save'))document.getElementById('reject-save').disabled=false;}}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!activeMutation)closeModal();});
 setInterval(()=>{if(!loading&&!activeMutation&&!document.querySelector('.overlay'))reload();},30000);
-window.addEventListener('resize',()=>{if(!document.querySelector('.overlay')&&!loading)render();});
-loading=true;host('ready');render();
+window.addEventListener('resize',()=>{syncReferenceMedia();if(!document.querySelector('.overlay')&&!loading)render();});
+syncReferenceMedia();loading=true;host('ready');render();
 
 function closeModal(force=false){if(activeMutation&&!force)return;document.getElementById('modal-root').innerHTML='';document.body.style.overflow='';}
 let swapId;
@@ -86,3 +87,14 @@ function openAdminMenu(){modal('Администратор','Управлени�
 function archivedRequests(rows){return rows.filter(r=>r.status!=='pending'||String(r.week_start).slice(0,10)<weekStart(today()));}
 
 function visiblePeople(){return people.filter(p=>p.name.toLowerCase().includes(state.search.trim().toLowerCase())&&(!onlyWorking||p.days[state.day]));}
+
+// The reference media queries describe the whole app window, including its sidebar.
+// Evaluating them against an embedded document would switch laptops to phone mode.
+
+function syncReferenceMedia(){
+ let hostWindow=window;
+ try{if(parent!==window&&parent.location.origin===location.origin)hostWindow=parent;}catch(_){/* Standalone cross-origin previews have no host privileges. */}
+ if(!referenceMediaRules.length){for(const sheet of Array.from(document.styleSheets||[])){try{for(const rule of Array.from(sheet.cssRules||[])){if(rule.type===4)referenceMediaRules.push({rule,query:rule.conditionText});}}catch(_){/* Ignore unrelated cross-origin stylesheets. */}}}
+ for(const item of referenceMediaRules){item.rule.media.mediaText=hostWindow.matchMedia(item.query).matches?'all':'not all';}
+ document.body.classList?.toggle('host-drawer',hostWindow!==window&&hostWindow.innerWidth>900&&hostWindow.innerWidth<1100);
+}
