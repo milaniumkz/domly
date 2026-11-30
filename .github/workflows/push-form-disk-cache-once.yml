@@ -1,0 +1,30 @@
+name: Inspect disk and prune unused build cache for approved deployment
+on:
+  push:
+    branches: [fix/admin-push-form-web-20261130]
+    paths: [.github/workflows/push-form-disk-cache-once.yml]
+permissions:
+  contents: read
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - name: Inspect disk and remove only old unused Docker builder cache
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "set -eu; df -h '$DEPLOY_PATH'; df -i '$DEPLOY_PATH'; docker system df; du -sh '$DEPLOY_PATH/releases' '$DEPLOY_PATH/backups' /var/lib/docker/buildkit /var/lib/docker/overlay2 2>/dev/null || true; docker builder prune -a --force --filter until=24h; df -h '$DEPLOY_PATH'; docker system df"
