@@ -1,3 +1,4 @@
+import '../../utils/cleaning_start.dart';
 import '../../ui/cleaner_work_schedule.dart';
 import '../../theme/domly_palette.dart';
 import '../../utils/backend_compat.dart';
@@ -997,8 +998,8 @@ class _CleanerDashboardScreenState extends State<CleanerDashboardScreen> {
               SizedBox(
                 width: double.infinity,
                 child: DomlyPrimaryButton(
-                  label: 'Фотоотчет',
-                  onPressed: () => _startJob(job),
+                  label: cleanerStartActionLabel(job),
+                  onPressed: awaitingCustomerCleaningStart(job) ? null : () => _startJob(job),
                 ),
               ),
             ],
@@ -1041,8 +1042,15 @@ class _CleanerDashboardScreenState extends State<CleanerDashboardScreen> {
       );
       return;
     }
-    final status = (job['status'] ?? '').toString().trim().toLowerCase();
-    if (status != 'in_progress') {
+    if (awaitingCustomerCleaningStart(job)) {
+      showDomlySnackBar(
+        context,
+        title: 'Ждём подтверждения клиента',
+        type: DomlySnackBarType.info,
+      );
+      return;
+    }
+    if (!cleaningHasStarted(job)) {
       try {
         await _data.advanceOrderStatus(
           orderId: orderId,
@@ -1060,6 +1068,16 @@ class _CleanerDashboardScreenState extends State<CleanerDashboardScreen> {
         );
         return;
       }
+      if (mounted) {
+        showDomlySnackBar(
+          context,
+          title: 'Запрос отправлен клиенту',
+          subtitle:
+              'Фотоотчёт и завершение будут доступны после подтверждения старта.',
+          type: DomlySnackBarType.info,
+        );
+      }
+      return;
     }
     if (!mounted) {
       return;
