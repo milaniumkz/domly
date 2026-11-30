@@ -1919,9 +1919,9 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const schedule=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,'2039-01-31','[]','approved') RETURNING id",[worker])).rows[0];
         await db.query("INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,'2039-02-03','10:00','18:00',$2),($1,'2039-02-04','10:00','18:00',$2)",[worker,schedule.id]);
         const local=new Date(Date.now()+5*3600000);
-        if(local.getUTCHours()*60+local.getUTCMinutes()>8*60){
+        if(local.getUTCHours()*60+local.getUTCMinutes()>10*60){
           const date=new Date(Date.now()+29*3600000).toISOString().slice(0,10);
-          const time=String(Math.max(8,Math.min(18,local.getUTCHours()-1))).padStart(2,'0')+':00';
+          const time=String(Math.max(10,Math.min(18,local.getUTCHours()-1))).padStart(2,'0')+':00';
           const early=await request('/orders','POST',{customerPackageId:purchase,date,startTime:time},true);
           assert.equal(early.status,400,JSON.stringify(early.json));assert.equal(early.json.code,'renovation_booking_24_hours');
         }

@@ -2645,6 +2645,13 @@
     ]
   },
   {
+    "key": "t_0d73ac688ec2ea25",
+    "source": "Да, уборка началась",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
+    ]
+  },
+  {
     "key": "t_9c714cf25e2c2da3",
     "source": "Далее",
     "locations": [
@@ -3818,6 +3825,14 @@
     ]
   },
   {
+    "key": "t_a01246acbd476225",
+    "source": "Ждём подтверждения клиента",
+    "locations": [
+      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
+      "lib/utils/cleaning_start.dart"
+    ]
+  },
+  {
     "key": "t_4c3938bbe42c476d",
     "source": "Желаемая дата",
     "locations": [
@@ -4067,6 +4082,13 @@
     "source": "Заказ уйдет другим уборщицам с той же датой и временем. Отменить можно только за 12 часов до начала.",
     "locations": [
       "lib/screens/cleaner/cleaner_orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_2534ee051544a077",
+    "source": "Заказ №{number}",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
     ]
   },
   {
@@ -4340,6 +4362,7 @@
     "key": "t_e7118115c291ec5a",
     "source": "Запрос отправлен клиенту",
     "locations": [
+      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart"
     ]
   },
@@ -6254,7 +6277,8 @@
     "key": "t_bc20cb680aa47094",
     "source": "Начать уборку",
     "locations": [
-      "lib/screens/cleaner/cleaner_orders_screen.dart"
+      "lib/screens/cleaner/cleaner_orders_screen.dart",
+      "lib/utils/cleaning_start.dart"
     ]
   },
   {
@@ -7262,6 +7286,13 @@
     ]
   },
   {
+    "key": "t_52866a97046a067c",
+    "source": "Нет, ещё не началась",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
+    ]
+  },
+  {
     "key": "t_c4637e7957f5a72b",
     "source": "Низкий гонг",
     "locations": [
@@ -8117,7 +8148,8 @@
     "source": "Ответ отправлен",
     "locations": [
       "lib/screens/client/orders_screen.dart",
-      "lib/screens/common/notifications_screen.dart"
+      "lib/screens/common/notifications_screen.dart",
+      "lib/ui/customer_cleaning_start_prompt.dart"
     ]
   },
   {
@@ -8565,6 +8597,13 @@
       "lib/screens/client/calculator_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/client/package_selection_screen.dart"
+    ]
+  },
+  {
+    "key": "t_6f04562e97313f05",
+    "source": "Отправляем ответ...",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
     ]
   },
   {
@@ -9348,6 +9387,13 @@
     "source": "Подробнее о пакете",
     "locations": [
       "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
+    "key": "t_aa4341850d3073ad",
+    "source": "Подтвердите начало уборки",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
     ]
   },
   {
@@ -12225,6 +12271,13 @@
     ]
   },
   {
+    "key": "t_85c88320bc94d740",
+    "source": "Уборщица отправила запрос. Уборка уже началась?",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
+    ]
+  },
+  {
     "key": "t_c5043f3b5348a81e",
     "source": "Уборщица увидит отказ.",
     "locations": [
@@ -12691,8 +12744,8 @@
     "key": "t_0191f834f74bce47",
     "source": "Фотоотчет",
     "locations": [
-      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
-      "lib/services/firestore_data_service.dart"
+      "lib/services/firestore_data_service.dart",
+      "lib/utils/cleaning_start.dart"
     ]
   },
   {
@@ -12727,6 +12780,7 @@
     "key": "t_6cc79aa5c9c4e7c8",
     "source": "Фотоотчёт и завершение будут доступны после подтверждения старта.",
     "locations": [
+      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart"
     ]
   },

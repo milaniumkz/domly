@@ -1,3 +1,4 @@
+import '../../utils/cleaning_start.dart';
 import '../../ui/order_addon_price.dart';
 import '../../models/order_addon_item.dart';
 import '../../theme/domly_palette.dart';
@@ -2376,15 +2377,8 @@ class _OrdersScreenState extends State<OrdersScreen>
         normalized == 'cleaning';
   }
 
-  bool _isAwaitingStartConfirmation(Map<String, dynamic> slot) {
-    final status = (slot['status'] ?? slot['orderStatus'] ?? '')
-        .toString()
-        .trim()
-        .toLowerCase();
-    return status == 'start_pending' &&
-        slot['startRequiresCustomerConfirmation'] == true &&
-        slot['cleaningStartConfirmed'] != true;
-  }
+  bool _isAwaitingStartConfirmation(Map<String, dynamic> slot) =>
+      awaitingCustomerCleaningStart(slot);
 
   Future<void> _confirmCleaningStart(
     Map<String, dynamic> slot,

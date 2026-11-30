@@ -1,3 +1,5 @@
+import '../../utils/cleaning_start.dart';
+import '../../ui/customer_cleaning_start_prompt.dart';
 import '../../utils/customer_apartments.dart';
 import '../../ui/customer_package_balances.dart';
 import '../../utils/package_availability.dart';
@@ -1011,6 +1013,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                     child: SafeArea(
                       child: CustomScrollView(
                         slivers: [
+                          for (final pendingStart in slots.where(awaitingCustomerCleaningStart))
+                            SliverPadding(padding: const EdgeInsets.all(24), sliver: SliverToBoxAdapter(child: _cleaningStartPrompt(pendingStart))),
                           SliverToBoxAdapter(
                             child: DomlyHeader(
                               padding: const EdgeInsets.fromLTRB(
@@ -1958,6 +1962,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                     _addressSwitcherCard(profile),
                                     const SizedBox(height: 12),
                                   ],
+                                  for (final pendingStart in orders.where(awaitingCustomerCleaningStart)) ...[
+                                    _cleaningStartPrompt(pendingStart),
+                                    const SizedBox(height: 12),
+                                  ],
                                   HomeCleaningPager(
                                     index: page, count: cleanings.length,
                                     onChanged: changePage,
@@ -2006,6 +2014,20 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                   const SizedBox(height: 12),
                                   const _CompanyPromotionsSection(),
                                 ])))))));
+  }
+
+  Widget _cleaningStartPrompt(Map<String, dynamic> order) {
+    final id = (order['orderId'] ?? order['id'] ?? '').toString();
+    return CustomerCleaningStartPrompt(
+      key: ValueKey('cleaning-start-$id'),
+      orderLabel: 'Заказ №{number}'.tr(
+        params: {'number': '${order['number'] ?? order['numericId'] ?? '—'}'},
+      ),
+      address: (order['address'] ?? '').toString(),
+      schedule: '${cleaningDateLabel(order)} · ${order['time'] ?? ''}',
+      onAnswer: (confirmed) =>
+          _data.confirmCleaningStart(orderId: id, confirmed: confirmed),
+    );
   }
 
   Widget _referenceHeader(String name) => Column(
