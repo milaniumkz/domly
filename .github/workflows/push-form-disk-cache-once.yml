@@ -1,4 +1,4 @@
-name: Restart database dependencies after recovered disk space
+name: Apply authorized two-copy retention and clean old server APKs
 on:
   push:
     branches: [fix/admin-push-form-web-20261130]
@@ -14,7 +14,8 @@ jobs:
     environment: production
     timeout-minutes: 10
     steps:
-      - name: Recover existing database container without modifying its volume
+      - uses: actions/checkout@v4
+      - name: Install tested two-copy policy and apply to server backups and APKs
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
@@ -27,25 +28,16 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/backup_retention.py "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/backup_retention.py"
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<'REMOTE'
           set -euo pipefail
+          umask 077
+          chmod 700 "$DEPLOY_PATH/shared/backup_retention.py"
+          /usr/bin/python3 "$DEPLOY_PATH/shared/backup_retention.py" --root "$DEPLOY_PATH" --keep 2 --minimum-age 0 --apk-root "$DEPLOY_PATH" --apk-root /var/www --apply
+          printf "*/15 * * * * root /usr/bin/python3 '%s/shared/backup_retention.py' --root '%s' --keep 2 --apk-root '%s' --apk-root /var/www --apply > '%s/shared/backup-retention-last.log' 2>&1\n" "$DEPLOY_PATH" "$DEPLOY_PATH" "$DEPLOY_PATH" "$DEPLOY_PATH" > /etc/cron.d/domly-backup-retention
+          chmod 644 /etc/cron.d/domly-backup-retention
           df -h "$DEPLOY_PATH"
-          docker ps -a --filter label=com.docker.compose.project=domly-backend --format '{{.Names}} {{.Status}}'
-          pg=$(docker ps -aq --filter label=com.docker.compose.project=domly-backend --filter label=com.docker.compose.service=postgres | head -n 1)
-          if [ -n "$pg" ]; then
-            docker logs --tail 100 "$pg" 2>&1 | grep -E 'FATAL|PANIC|No space|database system|ready to accept|recovery|checkpoint record' | tail -n 20 || true
-          fi
-          cd "$DEPLOY_PATH/current"
-          docker restart domly-backend-postgres-1
-          docker compose -p domly-backend up -d postgres redis minio
-          for attempt in $(seq 1 12); do
-            pg=$(docker ps -q --filter label=com.docker.compose.project=domly-backend --filter label=com.docker.compose.service=postgres | head -n 1)
-            if [ -n "$pg" ] && docker exec "$pg" pg_isready -U domly -d domly; then break; fi
-            sleep 5
-          done
-          docker compose -p domly-backend restart api worker
-          sleep 5
-          docker ps -a --filter label=com.docker.compose.project=domly-backend --format '{{.Names}} {{.Status}}'
+          du -sh "$DEPLOY_PATH/backups"
           printf 'health_http='
           curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/health || true
           printf 'ready_http='
