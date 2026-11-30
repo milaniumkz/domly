@@ -57,6 +57,48 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
 
     await db.query("INSERT INTO files(id,owner_id,bucket,object_key,public_url) VALUES($1,$2,'test',$3,'https://example.com/document')",[file,cleaner,file]);
     await db.query("INSERT INTO cleaner_documents(cleaner_id,type,file_id) VALUES($1,'selfieUrl',$2)",[cleaner,file]);
+    await t.test('dispatch preview, exceptions, conflicts, notifications and weekly shifts preserve data',async()=>{
+      const workers=[randomUUID(),randomUUID()],orders=[randomUUID(),randomUUID(),randomUUID()];
+      try{
+        for(const w of workers){
+          await db.query("INSERT INTO app_users(id,phone,full_name,role,status) VALUES($1,$2,'Диспетчерский тест','cleaner','approved')",[w,'dispatch-'+w]);
+          await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[w]);
+          for(const date of ['2048-06-01','2048-06-02'])await approvedFixtureShift(w,date,'10:00','18:00');
+        }
+        for(const [i,id] of orders.entries())await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$2,$3,'2048-06-01',$4,$5,60,100,'assigned')",[id,customer,workers[i===2?1:0],i===1?'14:00':'10:00',i===1?'15:00':'11:00']);
+        const path='/admin/calendar/orders/'+orders[0]+'/dispatch';
+        const body={date:'2048-06-02',time:'10:30',fromCleanerId:workers[0],toCleanerId:workers[1]};
+        assert.equal((await request(path,'POST',{...body,preview:true},true)).status,403);
+        const preview=await request(path,'POST',{...body,preview:true});assert.equal(preview.status,200);assert.deepEqual(preview.json.data.warnings,[]);
+        assert.equal((await db.query('SELECT scheduled_date::text AS day FROM service_orders WHERE id=$1',[orders[0]])).rows[0].day,'2048-06-01');
+        const moved=await request(path,'POST',{...body,expectedUpdatedAt:preview.json.data.revision});assert.equal(moved.status,200,JSON.stringify(moved.json));
+        assert.equal((await request(path,'POST',{...body,expectedUpdatedAt:preview.json.data.revision})).status,409);
+        const overlap=await request('/admin/calendar/orders/'+orders[1]+'/dispatch','POST',{...body,override:true,reason:'Исключение администратора'});assert.equal(overlap.status,409);assert.equal(overlap.json.code,'dispatch_overlap');
+        const exception={...body,date:'2048-06-03',time:'10:00',fromCleanerId:workers[1]};
+        const warning=await request(path,'POST',{...exception,preview:true});assert.ok(warning.json.data.warnings.length);
+        assert.equal((await request(path,'POST',exception)).status,409);
+        assert.equal((await request(path,'POST',{...exception,override:true,reason:'По согласованию с уборщицей'})).status,200);
+        const shiftPath='/admin/calendar/cleaners/'+workers[0]+'/shift';
+        const shift={date:'2048-06-01',working:false,startTime:'10:00',endTime:'18:00'};
+        const check=await request(shiftPath,'POST',{...shift,preview:true});assert.equal(check.status,200);assert.ok(check.json.data.warnings.length);
+        assert.equal((await request(shiftPath,'POST',{...shift,expectedRevision:check.json.data.revision})).status,409);
+        const save=await request(shiftPath,'POST',{...shift,expectedRevision:check.json.data.revision,override:true,reason:'Уборщица взяла выходной'});assert.equal(save.status,200,JSON.stringify(save.json));
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1 AND work_date='2048-06-01'",[workers[0]])).rows[0].n,0);
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1 AND work_date='2048-06-02'",[workers[0]])).rows[0].n,1);
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM service_orders WHERE id=ANY($1::uuid[])',[orders])).rows[0].n,3);
+        assert.equal((await request(shiftPath,'POST',{...shift,expectedRevision:check.json.data.revision,override:true,reason:'Повторное сохранение'})).status,409);
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_logs WHERE actor_id=$1 AND action='order.dispatch_changed' AND entity_id=$2",[admin,orders[0]])).rows[0].n,2);
+        assert.ok((await db.query("SELECT count(*)::int AS n FROM notifications WHERE user_id=$1 AND target_id=$2",[customer,orders[0]])).rows[0].n>=2);
+        assert.equal((await request('/admin/dashboard/reviewed-accounts','POST',{ids:[workers[0]]},true)).status,403);
+        assert.equal((await request('/admin/dashboard/reviewed-accounts','POST',{ids:[workers[0]]})).status,200);
+        assert.ok((await request('/admin/dashboard/reviewed-accounts')).json.data.ids.includes(workers[0]));
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM app_settings WHERE key LIKE 'adminReviewedAccounts:%'")).rows[0].n,0);
+
+      }finally{
+        await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[orders]);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
+      }
+    });
     await t.test('apartments in one building keep independent selection, packages and area documents',async()=>{
       const addresses:string[]=[],packages=[randomUUID(),randomUUID()],pkg=randomUUID(),plan=randomUUID();
       try {
@@ -213,6 +255,10 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(failed.status,409);
         assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[0]])).rows[0].cleaner_id,workers[1]);
         assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[1]])).rows[0].cleaner_id,workers[2]);
+        const exceptional=await request('/admin/calendar/swap','POST',{override:true,reason:'Согласовано с обеими уборщицами',moves:[{orderId:orders[0],fromCleanerId:workers[1],toCleanerId:workers[2]},{orderId:orders[1],fromCleanerId:workers[2],toCleanerId:workers[1]}]});
+        assert.equal(exceptional.status,200,JSON.stringify(exceptional.json));
+        const restored=await request('/admin/calendar/swap','POST',{moves:[{orderId:orders[0],fromCleanerId:workers[2],toCleanerId:workers[1]},{orderId:orders[1],fromCleanerId:workers[1],toCleanerId:workers[2]}]});
+        assert.equal(restored.status,200,JSON.stringify(restored.json));
         await db.query('DELETE FROM service_orders WHERE id=$1',[orders[2]]);
         await db.query("UPDATE service_orders SET area=400,required_cleaners=2,status='assigned' WHERE id=$1",[orders[0]]);
         await db.query("INSERT INTO order_team_members(order_id,cleaner_id,slot_number,allocated_area,status) VALUES($1,$2,0,200,'accepted'),($1,$3,1,200,'accepted')",[orders[0],workers[1],workers[0]]);

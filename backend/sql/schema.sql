@@ -2092,3 +2092,29 @@ CREATE TABLE IF NOT EXISTS admin_push_campaigns (
 );
 CREATE INDEX IF NOT EXISTS idx_admin_push_campaigns_created ON admin_push_campaigns(created_at DESC,id);
 CREATE INDEX IF NOT EXISTS idx_notifications_campaign_dedupe ON notifications(dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+-- Half-hour booking choices, published through runtime settings to installed apps.
+-- Keep custom late slots; change the default once, without resetting later admin edits.
+DO $$
+BEGIN
+ INSERT INTO app_settings(key,value) VALUES('bookingHalfHourChoicesV1','true'::jsonb) ON CONFLICT DO NOTHING;
+ IF FOUND THEN
+  INSERT INTO app_settings(key,value)
+  VALUES('slotStartTimes',(SELECT jsonb_agg(to_char(t,'HH24:MI') ORDER BY t)
+   FROM generate_series(TIMESTAMP '2000-01-01 10:00',TIMESTAMP '2000-01-01 18:00',INTERVAL '30 minutes') t))
+  ON CONFLICT(key) DO UPDATE SET value=(
+   SELECT jsonb_agg(clock ORDER BY clock) FROM (
+    SELECT DISTINCT clock FROM jsonb_array_elements_text(EXCLUDED.value || app_settings.value) clock
+    WHERE clock ~ '^(1[0-9]|2[0-3]):[0-5][0-9]$'
+   ) choices);
+ END IF;
+END $$;
+
+-- Administrator-only acknowledgements; excluded from public application settings.
+CREATE TABLE IF NOT EXISTS admin_notice_reviews (
+ admin_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+ notice_kind TEXT NOT NULL,
+ entity_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+ reviewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ PRIMARY KEY(admin_id,notice_kind,entity_id)
+);

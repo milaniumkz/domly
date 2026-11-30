@@ -1,3 +1,4 @@
+import {dispatchInput} from '../modules/adminDispatch';
 import {durationAfterAddonChange} from '../modules/cleaningDuration';
 import {workingScheduleWeeks,normalizeWorkSchedule,workWeekDates} from '../modules/workingSchedule';
 import {cleaningDurationMinutes} from '../modules/cleaningDuration';
@@ -1384,4 +1385,10 @@ test('admin calendar defaults follow Astana month boundaries, not server UTC',as
  const {calendarRange}=await import('../http/routes/adminCalendar');
  assert.deepEqual(calendarRange({},Date.parse('2026-11-30T20:30:00Z')),{from:'2026-12-01',to:'2026-12-31',today:'2026-12-01'});
  assert.deepEqual(calendarRange({},Date.parse('2026-12-31T20:30:00Z')),{from:'2027-01-01',to:'2027-01-31',today:'2027-01-01'});
+});
+
+test('dispatch accepts half hours and rejects invalid and rolled-over dates',()=>{
+ assert.equal(dispatchInput({date:'2030-12-01',time:'10:30'}).time,'10:30');
+ for(const [date,time] of [['2030-02-30','10:00'],['no date','10:00'],['2030-12-01','10:15'],['2030-12-01','24:00']])assert.throws(()=>dispatchInput({date,time}));
+ assert.throws(()=>dispatchInput({date:'2030-12-01',time:'10:00',reason:'a'.repeat(2001)}));
 });

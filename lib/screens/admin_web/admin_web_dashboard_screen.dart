@@ -1,3 +1,4 @@
+import '../../ui/admin_reviewed_accounts_notice.dart';
 import '../../ui/admin_push_broadcast.dart';
 import '../../utils/admin_complaint_data.dart';
 import '../../ui/admin_dashboard_metrics.dart';
@@ -1244,24 +1245,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           StreamBuilder<List<Map<String, dynamic>>>(
             stream: _data.adminCustomersStream(),
             builder: (context, snapshot) {
-              final flagged = (snapshot.data ?? const <Map<String, dynamic>>[])
-                  .where((customer) => customer['deletedWithPayments'] == true)
-                  .length;
-              if (flagged == 0) return const SizedBox.shrink();
-              return Card(
-                  color: const Color(0xFFFEE2E2),
-                  child: ListTile(
-                    leading: const Icon(Icons.warning_amber_rounded,
-                        color: Color(0xFFB91C1C)),
-                    title: Text('Удалённые аккаунты с оплатами: $flagged'.tr(),
-                        style: const TextStyle(
-                            color: Color(0xFFB91C1C),
-                            fontWeight: FontWeight.w700)),
-                    subtitle: Text(
-                        'Проверьте пакеты и возможность восстановления клиента.'
-                            .tr()),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => setState(() {
+              return AdminReviewedAccountsNotice(
+                  customers: snapshot.data ?? const <Map<String, dynamic>>[],
+                  onOpen: () => setState(() {
                       _selectedIndex = _sectionIndexByKey('customers');
                       _customerStatusFilter = 'Удалён с оплатами';
                       _searchQuery = '';
@@ -1269,7 +1255,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                       _filterEndDate = null;
                       _customerHouseFilter = 'Все';
                     }),
-                  ));
+                  );
             },
           ),
           Text('Оперативная сводка', style: Theme.of(context).textTheme.titleLarge),

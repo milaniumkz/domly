@@ -1,4 +1,5 @@
-import 'admin_weekly_workload.dart';
+import '../utils/admin_calendar_data.dart';
+import 'admin_dispatch_planner.dart';
 import 'admin_responsive_layout.dart';
 import 'admin_filter_panel.dart';
 import 'package:flutter/material.dart';
@@ -79,7 +80,8 @@ class _AdminWorkSchedulesState extends State<AdminWorkSchedules> {
         setState(() {
           _revision++;
           _stream = _data.adminWorkingSchedulesStream(
-              status: _status == 'all' ? null : _status);
+            status: _status == 'all' ? null : _status,
+          );
         });
     } catch (error) {
       if (mounted)
@@ -140,10 +142,11 @@ class _AdminWorkSchedulesState extends State<AdminWorkSchedules> {
                       _requests(context),
                     ],
                   );
-                  final week = AdminWeeklyWorkload(
+                  final week = AdminDispatchPlanner(
+                    embedded: true,
                     revision: _revision,
                     search: widget.search,
-                    onOpenOrder: widget.onOpenOrder,
+                    onOpenOrder: widget.onOpenOrder ?? (_) async {},
                   );
                   if (box.maxWidth >= 1100)
                     return Row(
@@ -179,10 +182,23 @@ class _AdminWorkSchedulesState extends State<AdminWorkSchedules> {
         final rows = snapshot.data!
             .where(
               (r) =>
-                  query.isEmpty ||
-                  '${r['cleaner_name']} ${r['cleaner_phone']} ${r['week_start']}'
-                      .toLowerCase()
-                      .contains(query),
+                  (_status != 'pending' ||
+                      ('${r['week_start']}'
+                              .split('T')
+                              .first
+                              .compareTo(
+                                adminCalendarDay(
+                                  DateTime.now()
+                                      .toUtc()
+                                      .add(const Duration(hours: 5))
+                                      .subtract(const Duration(days: 6)),
+                                ),
+                              )) >=
+                          0) &&
+                  (query.isEmpty ||
+                      '${r['cleaner_name']} ${r['cleaner_phone']} ${r['week_start']}'
+                          .toLowerCase()
+                          .contains(query)),
             )
             .toList();
         if (rows.isEmpty)
