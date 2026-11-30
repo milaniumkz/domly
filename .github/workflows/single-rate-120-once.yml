@@ -1,10 +1,4 @@
 name: Set owner-authorized single-cleaning rate to 120
-true:
-  push:
-    branches:
-    - fix/admin-push-form-web-20261130
-    paths:
-    - .github/workflows/push-form-disk-cache-once.yml
 permissions:
   contents: read
 concurrency:
