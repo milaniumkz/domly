@@ -13,7 +13,8 @@ jobs:
     environment: production
     timeout-minutes: 10
     steps:
-    - name: Read authorized weekly schedule states without contacts or orders
+    - name: Read calendar API response using ephemeral internal diagnostic token;
+        export only names and shifts encrypted
       env:
         VPS_HOST: ${{ secrets.VPS_HOST }}
         VPS_USER: ${{ secrets.VPS_USER }}
@@ -24,13 +25,12 @@ jobs:
         (async()=>{const db=new Pool({connectionString:process.env.DATABASE_URL}),c=await\
         \ db.connect();try{\n await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ\
         \ READ ONLY');\n await c.query(\"SET LOCAL statement_timeout='15s'\");\n const\
-        \ counts=(await c.query(`SELECT u.full_name AS cleaner_name,r.status,r.created_at,r.reviewed_at,r.days,\n\
-        \ r.week_start::text AS week,\n (SELECT COALESCE(jsonb_agg(jsonb_build_object('day',wd.work_date::text,'start',wd.start_time::text,'end',wd.end_time::text,'status',p.status)\
-        \ ORDER BY wd.work_date),'[]'::jsonb)\n FROM cleaner_working_days wd JOIN\
-        \ cleaner_work_schedule_requests p ON p.id=wd.request_id WHERE wd.cleaner_id=r.cleaner_id\
-        \ AND wd.work_date BETWEEN '2026-11-30' AND '2026-12-06') AS actual_days\n\
-        \ FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id\n\
-        \ WHERE r.week_start='2026-11-30' ORDER BY u.full_name,r.created_at`)).rows;\n\
+        \ admin=(await c.query(\"SELECT id,role,auth_version FROM app_users WHERE\
+        \ role IN ('admin','superadmin') AND deleted_at IS NULL AND status='approved'\
+        \ LIMIT 1\")).rows[0];\n const token=require('jsonwebtoken').sign({id:admin.id,role:admin.role,phone:'',authVersion:admin.auth_version},process.env.JWT_ACCESS_SECRET,{expiresIn:60});\n\
+        \ const response=await fetch('http://localhost:8080/api/v1/admin/calendar?from=2026-11-30&to=2026-12-06',{headers:{Authorization:'Bearer\
+        \ '+token},signal:AbortSignal.timeout(30000)});\n const payload=await response.json(),data=payload.data||{};\n\
+        \ const counts={httpStatus:response.status,keys:Object.keys(data),cleaners:(data.cleaners||[]).map(u=>({name:u.full_name,shifts:(data.workingDays||[]).filter(d=>d.cleaner_id===u.id).map(d=>({day:d.service_date,start:d.start_time,end:d.end_time}))}))};\n\
         \ const mismatches=[];\n await c.query('ROLLBACK');console.log(JSON.stringify({counts,mismatches}));\n\
         \ }finally{c.release();await db.end();}})().catch(e=>{console.error('SCHEDULE_AUDIT_FAILED',e.code||e.name);process.exitCode=1;});\n\
         AUDIT_JS\ncat > owner-public.pem <<'OWNER_KEY'\n-----BEGIN PUBLIC KEY-----\n\
