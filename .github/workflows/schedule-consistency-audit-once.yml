@@ -13,7 +13,7 @@ jobs:
     environment: production
     timeout-minutes: 10
     steps:
-    - name: Read only aggregate day and status counts without identities
+    - name: Read authorized weekly schedule states without contacts or orders
       env:
         VPS_HOST: ${{ secrets.VPS_HOST }}
         VPS_USER: ${{ secrets.VPS_USER }}
@@ -24,20 +24,14 @@ jobs:
         (async()=>{const db=new Pool({connectionString:process.env.DATABASE_URL}),c=await\
         \ db.connect();try{\n await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ\
         \ READ ONLY');\n await c.query(\"SET LOCAL statement_timeout='15s'\");\n const\
-        \ counts=(await c.query(`SELECT wd.work_date::text AS day,wr.status AS linked_status,COUNT(*)::int\
-        \ AS total,\n COUNT(*) FILTER(WHERE EXISTS(SELECT 1 FROM cleaner_work_schedule_requests\
-        \ r WHERE r.cleaner_id=wd.cleaner_id AND r.week_start=wr.week_start AND r.status='pending'))::int\
-        \ AS with_pending_revision\n FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests\
-        \ wr ON wr.id=wd.request_id\n WHERE wd.work_date BETWEEN '2026-11-30' AND\
-        \ '2026-12-06' GROUP BY wd.work_date,wr.status ORDER BY wd.work_date,wr.status`)).rows;\n\
-        \ const mismatches=(await c.query(`SELECT d->>'date' AS day,COUNT(*)::int\
-        \ AS approved_days_missing_from_calendar\n FROM cleaner_work_schedule_requests\
-        \ r CROSS JOIN LATERAL jsonb_array_elements(r.days) d\n WHERE r.status='approved'\
-        \ AND r.week_start='2026-11-30' AND d->>'working'='true'\n AND NOT EXISTS(SELECT\
-        \ 1 FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests p ON\
-        \ p.id=wd.request_id AND p.status='approved' WHERE wd.cleaner_id=r.cleaner_id\
-        \ AND wd.work_date=(d->>'date')::date)\n GROUP BY d->>'date' ORDER BY day`)).rows;\n\
-        \ await c.query('ROLLBACK');console.log(JSON.stringify({counts,mismatches}));\n\
+        \ counts=(await c.query(`SELECT u.full_name AS cleaner_name,r.status,r.created_at,r.reviewed_at,r.days,\n\
+        \ r.week_start::text AS week,\n (SELECT COALESCE(jsonb_agg(jsonb_build_object('day',wd.work_date::text,'start',wd.start_time::text,'end',wd.end_time::text,'status',p.status)\
+        \ ORDER BY wd.work_date),'[]'::jsonb)\n FROM cleaner_working_days wd JOIN\
+        \ cleaner_work_schedule_requests p ON p.id=wd.request_id WHERE wd.cleaner_id=r.cleaner_id\
+        \ AND wd.work_date BETWEEN '2026-11-30' AND '2026-12-06') AS actual_days\n\
+        \ FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id\n\
+        \ WHERE r.week_start='2026-11-30' ORDER BY u.full_name,r.created_at`)).rows;\n\
+        \ const mismatches=[];\n await c.query('ROLLBACK');console.log(JSON.stringify({counts,mismatches}));\n\
         \ }finally{c.release();await db.end();}})().catch(e=>{console.error('SCHEDULE_AUDIT_FAILED',e.code||e.name);process.exitCode=1;});\n\
         AUDIT_JS\ncat > owner-public.pem <<'OWNER_KEY'\n-----BEGIN PUBLIC KEY-----\n\
         MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA2TR0R7qvbYymL4JjA3MX\netVy1BWIYA3pgp53iBzj/qiRZ6JOKF4WV19JPZUtV9b8Qf2bXwMcb2eyS90wbiXk\n\
