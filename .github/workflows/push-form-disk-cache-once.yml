@@ -1,4 +1,4 @@
-name: Inspect disk and prune unused build cache for approved deployment
+name: Recover disk by lossless verified backup compression
 on:
   push:
     branches: [fix/admin-push-form-web-20261130]
@@ -14,7 +14,7 @@ jobs:
     environment: production
     timeout-minutes: 10
     steps:
-      - name: Inspect disk and remove only old unused Docker builder cache
+      - name: Compress old SQL backups only after byte-for-byte verification
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
@@ -27,4 +27,35 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "set -eu; df -h '$DEPLOY_PATH'; df -i '$DEPLOY_PATH'; docker system df; du -sh '$DEPLOY_PATH/releases' '$DEPLOY_PATH/backups' /var/lib/docker/buildkit /var/lib/docker/overlay2 2>/dev/null || true; docker builder prune -a --force --filter until=24h; df -h '$DEPLOY_PATH'; docker system df"
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          df -h "$DEPLOY_PATH"
+          find "$DEPLOY_PATH/backups" -mindepth 2 -maxdepth 2 -type f -name postgres.sql -mtime +0 -printf '%s\n' | awk '{n++;s+=$1} END{printf "old_sql_count=%d old_sql_bytes=%.0f\n",n,s}'
+          count=0
+          released=0
+          while IFS= read -r -d '' sql; do
+            available=$(df -Pk "$DEPLOY_PATH" | awk 'NR==2 {print $4}')
+            if [ "$available" -ge 8388608 ]; then break; fi
+            if [ -e "$sql.gz" ]; then continue; fi
+            tmp="$sql.gz.compressing"
+            if [ -e "$tmp" ]; then continue; fi
+            trap 'rm -f -- "$tmp"' EXIT
+            original_size=$(stat -c %s -- "$sql")
+            gzip -6 -c -- "$sql" > "$tmp"
+            gzip -t -- "$tmp"
+            cmp -s -- "$sql" <(gzip -dc -- "$tmp")
+            compressed_size=$(stat -c %s -- "$tmp")
+            mv -- "$tmp" "$sql.gz"
+            rm -- "$sql"
+            trap - EXIT
+            count=$((count+1))
+            released=$((released+original_size-compressed_size))
+            printf 'verified_archives=%s released_bytes=%s\n' "$count" "$released"
+          done < <(find "$DEPLOY_PATH/backups" -mindepth 2 -maxdepth 2 -type f -name postgres.sql -mtime +0 -print0 | sort -z)
+          df -h "$DEPLOY_PATH"
+          printf 'health_http='
+          curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/health || true
+          printf 'ready_http='
+          curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ready || true
+          REMOTE
