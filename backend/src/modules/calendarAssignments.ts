@@ -34,7 +34,7 @@ export async function calendarTransferCandidates(db:Database,orderId:string,from
 }
 
 /** Remove both outgoing allocations inside one transaction before validating the final swap. */
-export async function moveCalendarAssignments(db:Database,notifications:NotificationService,actorId:string,moves:Move[]){
+export async function moveCalendarAssignments(db:Database,notifications:NotificationService,actorId:string,moves:Move[],options:{override?:boolean;reason?:string}={}){
  if(!Array.isArray(moves)||![1,2].includes(moves.length))throw new ApiError(400,'invalid_assignment','Выберите передачу или обмен двух заказов.');
  moves.forEach(validateMove);
  if(moves.length===2&&(moves[0].orderId===moves[1].orderId||moves[0].fromCleanerId!==moves[1].toCleanerId||moves[1].fromCleanerId!==moves[0].toCleanerId))
@@ -52,7 +52,14 @@ export async function moveCalendarAssignments(db:Database,notifications:Notifica
   for(const item of items){
    const o=item.order,m=item.move;
    const allowed=(await db.query(`SELECT domly_cleaner_slot_allowed($1::uuid,$2::date,$3::time,$4::time,$5::int,$6::numeric,$7::uuid) AS allowed`,[m.toCleanerId,o.service_date,o.start_time,o.end_time,o.estimated_duration_minutes,item.area,o.id])).rows[0]?.allowed;
-   if(!allowed)throw new ApiError(409,'cleaner_unavailable','Передача невозможна: проверьте график, другие заказы, перерыв между уборками и лимит 250 м² за день.');
+   if(!allowed){
+    const overlap=(await db.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND id<>$2 AND status NOT IN ('cancelled','draft')
+     AND scheduled_date+start_time<cleaning_end_at($3::date,$4::time,$5::time,$6::int)
+     AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$3::date+$4::time LIMIT 1`,[m.toCleanerId,o.id,o.service_date,o.start_time,o.end_time,o.estimated_duration_minutes])).rows[0];
+    if(overlap)throw new ApiError(409,'dispatch_overlap','Обмен создаёт пересечение заказов. Выберите другой заказ.');
+    if(options.override!==true||typeof options.reason!=='string'||options.reason.trim().length<5||options.reason.length>2000)
+     throw new ApiError(409,'cleaner_unavailable','Передача нарушает график, перерыв на дорогу или лимит 250 м². Для исключения подтвердите предупреждение и укажите причину.');
+   }
    if(item.member){
     await db.query("UPDATE order_team_members SET cleaner_id=$2,accepted_at=NOW(),updated_at=NOW() WHERE id=$1",[item.member.id,m.toCleanerId]);
     await db.query("UPDATE service_orders SET cleaner_id=(SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND slot_number=0),updated_at=NOW() WHERE id=$1 AND status='assigned'",[o.id]);
@@ -60,9 +67,9 @@ export async function moveCalendarAssignments(db:Database,notifications:Notifica
    await db.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND cleaner_id=ANY($2::uuid[]) AND status='offered'",[o.id,[m.fromCleanerId,m.toCleanerId]]);
    await db.query('DELETE FROM chat_participants cp USING chats c WHERE cp.chat_id=c.id AND c.order_id=$1 AND cp.user_id=$2',[o.id,m.fromCleanerId]);
    await db.query('INSERT INTO chat_participants(chat_id,user_id) SELECT id,$2 FROM chats WHERE order_id=$1 ON CONFLICT DO NOTHING',[o.id,m.toCleanerId]);
-   const comment=moves.length===2?'Администратор обменял заказы уборщиц':'Администратор передал заказ другой уборщице';
+   const comment=(moves.length===2?'Администратор обменял заказы уборщиц':'Администратор передал заказ другой уборщице')+(options.override?' · Исключение: '+options.reason:'');
    await db.query('INSERT INTO order_status_history(order_id,old_status,new_status,actor_id,comment) VALUES($1,$2,$2,$3,$4)',[o.id,o.status,actorId,comment]);
-   await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,$2,'order',$3,$4::jsonb)",[actorId,moves.length===2?'order.cleaners_swapped':'order.transferred',o.id,JSON.stringify(m)]);
+   await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,$2,'order',$3,$4::jsonb)",[actorId,moves.length===2?'order.cleaners_swapped':'order.transferred',o.id,JSON.stringify({...m,override:options.override===true,reason:options.reason??null})]);
    for(const [userId,title,body] of [[m.fromCleanerId,'Заказ передан','Ваш заказ передан другой уборщице.'],[m.toCleanerId,'Вам передан заказ','Администратор назначил вам заказ. Проверьте дату и время.'],[o.customer_id,'Изменился исполнитель','На вашу уборку назначена другая уборщица. Дата и время сохранены.']])
     await notifications.create({userId,titleRu:title,bodyRu:`${body} Заказ №${o.numeric_id}, ${o.service_date}, ${String(o.start_time).slice(0,5)}.`,targetType:'order',targetId:o.id});
   }

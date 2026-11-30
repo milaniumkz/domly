@@ -1,3 +1,4 @@
+import {dispatchOrder,dispatchShift} from '../../modules/adminDispatch';
 import {calendarTransferCandidates,moveCalendarAssignments} from '../../modules/calendarAssignments';
 import {NotificationService} from '../../modules/domainServices';
 import {cleanerAreaNorm,cleanerDailyAreaMaximum} from '../../modules/cleanerCapacity';
@@ -60,10 +61,28 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
   ok(res,await calendarTransferCandidates(db,String(req.params.id),String(req.query.fromCleanerId??'')));
  }));
  router.post('/admin/calendar/transfer',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
-  ok(res,await moveCalendarAssignments(db,notifications,req.user!.id,[req.body]));
+  ok(res,await moveCalendarAssignments(db,notifications,req.user!.id,[req.body],req.body));
  }));
  router.post('/admin/calendar/swap',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
-  ok(res,await moveCalendarAssignments(db,notifications,req.user!.id,req.body.moves));
+  ok(res,await moveCalendarAssignments(db,notifications,req.user!.id,req.body.moves,req.body));
+ }));
+ router.post('/admin/calendar/orders/:id/dispatch',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
+  ok(res,await dispatchOrder(db,notifications,req.user!.id,String(req.params.id),req.body));
+ }));
+ router.post('/admin/calendar/cleaners/:id/shift',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
+  ok(res,await dispatchShift(db,notifications,req.user!.id,String(req.params.id),req.body));
+ }));
+ router.get('/admin/dashboard/reviewed-accounts',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
+  const rows=(await db.query("SELECT entity_id FROM admin_notice_reviews WHERE admin_id=$1 AND notice_kind='deleted_account_payments'",[req.user!.id])).rows;
+  ok(res,{ids:rows.map(r=>r.entity_id)});
+ }));
+ router.post('/admin/dashboard/reviewed-accounts',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
+  const ids=req.body.ids;
+  if(!Array.isArray(ids)||ids.length>1000||ids.some(id=>typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id)))throw new ApiError(400,'invalid_ids','Выберите уведомления для просмотра.');
+  await db.query(`INSERT INTO admin_notice_reviews(admin_id,notice_kind,entity_id)
+   SELECT $1,'deleted_account_payments',id FROM app_users WHERE id=ANY($2::uuid[])
+   ON CONFLICT DO NOTHING`,[req.user!.id,ids]);
+  ok(res,{changed:true});
  }));
  return router;
 }

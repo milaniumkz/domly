@@ -19,7 +19,14 @@ class _AdminCalendarAssignmentDialogState
   List<Map<String, dynamic>> _cleaners = [];
   List<AdminCalendarVisit> _visits = [];
   String? _cleaner, _order, _error;
-  bool _loading = true, _saving = false;
+  bool _loading = true, _saving = false, _override = false;
+  final _reason = TextEditingController();
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
   late String _day;
   @override
   void initState() {
@@ -101,6 +108,8 @@ class _AdminCalendarAssignmentDialogState
           widget.swap ? '/admin/calendar/swap' : '/admin/calendar/transfer',
           body: widget.swap
               ? {
+                  'override': _override,
+                  'reason': _reason.text.trim(),
                   'moves': [
                     move,
                     {
@@ -200,7 +209,23 @@ class _AdminCalendarAssignmentDialogState
                             color: Theme.of(context).colorScheme.error)),
                     TextButton(
                         onPressed: _saving ? null : _load,
-                        child: const Text('Обновить список'))
+                        child: const Text('Обновить список')),
+                    CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                            'Подтверждаю исключение из графика, перерыва или лимита площади'),
+                        value: _override,
+                        onChanged: _saving
+                            ? null
+                            : (v) => setState(() => _override = v ?? false)),
+                    if (_override)
+                      TextField(
+                          controller: _reason,
+                          maxLength: 2000,
+                          maxLines: 3,
+                          decoration: const InputDecoration(
+                              labelText:
+                                  'Причина исключения (не менее 5 символов)'))
                   ]
                 ]))),
         actions: [
