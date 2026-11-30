@@ -815,6 +815,12 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner> {
               runSpacing: 8,
               children: [
                 SegmentedButton<AdminPlannerPeriod>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                      padding: WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: 8)),
+                      textStyle:
+                          WidgetStatePropertyAll(TextStyle(fontSize: 13))),
                   segments: [
                     ButtonSegment(
                       value: AdminPlannerPeriod.day,
