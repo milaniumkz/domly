@@ -54,7 +54,7 @@ def plan(root, keep=2, minimum_age=3600, apk_roots=()):
     root = Path(root).resolve()
     backups = root / 'backups'
     removals = []
-    report = {'deploy_kept': [], 'scheduled_kept': [], 'old_apks': 0}
+    report = {'deploy_kept': [], 'scheduled_kept': [], 'old_apks': 0, 'apk_files_seen': 0}
     if backups.is_dir() and not backups.is_symlink():
         candidates = sorted((p for p in backups.iterdir() if DEPLOY.fullmatch(p.name)
                              and p.is_dir() and not p.is_symlink()), reverse=True)
@@ -69,8 +69,8 @@ def plan(root, keep=2, minimum_age=3600, apk_roots=()):
         report['deploy_kept'] = [p.name for p in kept]
         if len(kept) == keep:
             for folder in candidates:
-                if folder not in kept and (folder.name < kept[-1].name or
-                                          time.time() - folder.stat().st_mtime >= minimum_age):
+                # Never remove a newer unverified snapshot in favour of older copies.
+                if folder not in kept and folder.name < kept[-1].name:
                     removals.append(folder)
         scheduled = backups / 'scheduled'
         manifest = scheduled / 'manifest.jsonl'
@@ -118,6 +118,7 @@ def plan(root, keep=2, minimum_age=3600, apk_roots=()):
         if not location.is_dir() or location.is_symlink():
             continue
         for target in location.rglob('*.apk'):
+            report['apk_files_seen'] += 1
             match = APK.fullmatch(target.name)
             if not match or target.is_symlink() or not target.is_file():
                 continue

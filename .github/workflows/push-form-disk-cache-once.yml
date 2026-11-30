@@ -1,4 +1,4 @@
-name: Apply verified two-copy retention including current PostgreSQL trailers
+name: Verify final two-copy retention and server APK inventory
 on:
   push:
     branches: [fix/admin-push-form-web-20261130]
@@ -36,6 +36,7 @@ jobs:
           /usr/bin/python3 "$DEPLOY_PATH/shared/backup_retention.py" --root "$DEPLOY_PATH" --keep 2 --minimum-age 0 --apk-root "$DEPLOY_PATH" --apk-root /var/www --apply
           printf "*/15 * * * * root /usr/bin/python3 '%s/shared/backup_retention.py' --root '%s' --keep 2 --apk-root '%s' --apk-root /var/www --apply > '%s/shared/backup-retention-last.log' 2>&1\n" "$DEPLOY_PATH" "$DEPLOY_PATH" "$DEPLOY_PATH" "$DEPLOY_PATH" > /etc/cron.d/domly-backup-retention
           chmod 644 /etc/cron.d/domly-backup-retention
+          systemctl is-active cron
           df -h "$DEPLOY_PATH"
           du -sh "$DEPLOY_PATH/backups"
           printf 'health_http='
