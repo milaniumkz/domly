@@ -16,12 +16,14 @@ class AdminWorkSchedules extends StatefulWidget {
     this.initialStatus = 'pending',
     this.onStatusChanged,
     this.onOpenOrder,
+    this.onShowInOrders,
   });
   final bool filtersExpanded;
   final String initialStatus;
   final ValueChanged<String>? onStatusChanged;
   final String search;
   final Future<void> Function(Map<String, dynamic>)? onOpenOrder;
+  final void Function(Map<String, dynamic>)? onShowInOrders;
   @override
   State<AdminWorkSchedules> createState() => _AdminWorkSchedulesState();
 }
@@ -147,6 +149,7 @@ class _AdminWorkSchedulesState extends State<AdminWorkSchedules> {
                     revision: _revision,
                     search: widget.search,
                     onOpenOrder: widget.onOpenOrder ?? (_) async {},
+                    onShowInOrders: widget.onShowInOrders,
                   );
                   if (box.maxWidth >= 1100)
                     return Row(
@@ -183,10 +186,7 @@ class _AdminWorkSchedulesState extends State<AdminWorkSchedules> {
             .where(
               (r) =>
                   (_status != 'pending' ||
-                      ('${r['week_start']}'
-                              .split('T')
-                              .first
-                              .compareTo(
+                      ('${r['week_start']}'.split('T').first.compareTo(
                                 adminCalendarDay(
                                   DateTime.now()
                                       .toUtc()

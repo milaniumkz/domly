@@ -31,7 +31,8 @@ class AdminCalendarVisit {
           ? 'completed'
           : '${assignment['member_status'] ?? parentStatus}';
   bool get occupiesTime =>
-      !calendarCancelled(parentStatus) && (parentStatus != 'completed' || day.compareTo('2026-12-01')>=0);
+      !calendarCancelled(parentStatus) &&
+      (parentStatus != 'completed' || day.compareTo('2026-12-01') >= 0);
   bool get countsArea => !calendarCancelled(parentStatus);
   int get start => calendarClockMinutes(order['start_time']);
   int get duration {
@@ -70,8 +71,8 @@ class AdminCalendarSnapshot {
       final visit = AdminCalendarVisit(order, const {}),
           start = DateTime.parse(
               '${AdminCalendarVisit(order, const {}).day}T00:00:00Z');
-      final finish = start.add(
-          Duration(minutes: visit.start + math.max(1, visit.duration).toInt() - 1));
+      final finish = start.add(Duration(
+          minutes: visit.start + math.max(1, visit.duration).toInt() - 1));
       var cursor = lower != null && start.isBefore(lower) ? lower : start;
       final end = upper != null && finish.isAfter(upper)
           ? upper
@@ -125,7 +126,9 @@ class AdminCalendarSnapshot {
           .toList();
   Map<String, dynamic>? workingDay(String id, String day) {
     for (final row in maps(raw['workingDays'])) {
-      if (row['cleaner_id'] == id && row['service_date'] == day) return row;
+      if ('${row['cleaner_id']}' == id &&
+          '${row['service_date'] ?? row['work_date']}'.split('T').first == day)
+        return row;
     }
     return null;
   }
@@ -164,15 +167,15 @@ class AdminCalendarSnapshot {
 /// consume square metres. From December they also retain their scheduled interval.
 List<({int start, int end})> calendarFreeIntervals(
     Map<String, dynamic> shift, List<AdminCalendarVisit> visits, String day) {
-  final gap=day.compareTo('2026-12-01')>=0?90:0;
+  final gap = day.compareTo('2026-12-01') >= 0 ? 90 : 0;
   final start = calendarClockMinutes(shift['start_time']);
   final end = calendarClockMinutes(shift['end_time']);
   if (end <= start) return [];
   final busy = visits
       .where((v) => v.occupiesTime)
       .map((v) => (
-            start: math.max(start, v.startOn(day)-gap),
-            end: math.min(end, v.endOn(day)+gap)
+            start: math.max(start, v.startOn(day) - gap),
+            end: math.min(end, v.endOn(day) + gap)
           ))
       .where((i) => i.end > i.start)
       .toList()

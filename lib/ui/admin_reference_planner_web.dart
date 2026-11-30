@@ -62,7 +62,10 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
       ..style.height = '100%';
     ui_web.platformViewRegistry.registerViewFactory(_view, (_) => _frame);
     _messages = html.window.onMessage.listen(_receive);
+    BackendApiService.instance.dataRevision.addListener(_refresh);
   }
+
+  void _refresh() => _send({'action': 'refresh'});
 
   void _send(Map<String, dynamic> message) {
     _frame.contentWindow?.postMessage(
@@ -106,7 +109,10 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
           try {
             await widget.onOpenOrder(Map<String, dynamic>.from(data['order']));
           } finally {
-            if (mounted) _frame.style.visibility = 'visible';
+            if (mounted) {
+              _frame.style.visibility = 'visible';
+              _refresh();
+            }
           }
         }
         break;
@@ -188,6 +194,7 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
 
   @override
   void dispose() {
+    BackendApiService.instance.dataRevision.removeListener(_refresh);
     _messages?.cancel();
     super.dispose();
   }
