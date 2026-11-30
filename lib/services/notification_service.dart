@@ -4,9 +4,11 @@ import 'dart:typed_data';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../app/app_env.dart';
+import '../utils/app_logger.dart';
 import 'backend_api_service.dart';
 
 class NotificationService {
@@ -108,7 +110,7 @@ class NotificationService {
       return;
     }
 
-    await FirebaseMessaging.instance.requestPermission();
+    final settings = await FirebaseMessaging.instance.requestPermission();
 
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
     const initSettings = InitializationSettings(
@@ -142,16 +144,15 @@ class NotificationService {
       } catch (_) {}
     }
 
-    final token = await FirebaseMessaging.instance.getToken();
     final platform =
         defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
-    if (token != null) {
-      await _saveBackendDeviceToken(platform: platform, token: token);
-    }
-
     FirebaseMessaging.instance.onTokenRefresh.listen((nextToken) async {
       await _saveBackendDeviceToken(platform: platform, token: nextToken);
     });
+
+    if (settings.authorizationStatus != AuthorizationStatus.denied) {
+      unawaited(_registerNativeDeviceToken(platform));
+    }
 
     FirebaseMessaging.onMessage.listen((message) async {
       final notification = message.notification;
@@ -235,6 +236,32 @@ class NotificationService {
       return;
     }
     _tapController.add(tap);
+  }
+
+  Future<void> _registerNativeDeviceToken(String platform) async {
+    try {
+      final messaging = FirebaseMessaging.instance;
+      if (platform == 'ios') {
+        // UIScene can initialize FlutterFire after its launch observer ran.
+        const channel = MethodChannel('domly/ios_push');
+        await channel.invokeMethod<void>('registerForRemoteNotifications');
+        for (var attempt = 0; await messaging.getAPNSToken() == null; attempt++) {
+          if (attempt == 20) {
+            AppLogger.w('PUSH', 'iOS did not return an APNs token');
+            return;
+          }
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+      }
+      final token = await messaging.getToken();
+      if (token != null) {
+        await _saveBackendDeviceToken(platform: platform, token: token);
+      }
+    } on PlatformException catch (error) {
+      AppLogger.w('PUSH', 'Device registration failed: ${error.code}');
+    } catch (_) {
+      AppLogger.w('PUSH', 'Device registration failed');
+    }
   }
 
   Future<void> _saveBackendDeviceToken({
