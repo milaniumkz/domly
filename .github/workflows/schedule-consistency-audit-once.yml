@@ -1,0 +1,69 @@
+name: Read-only encrypted schedule consistency diagnosis
+'on':
+  push:
+    branches:
+    - fix/calendar-schedule-sync-20261130
+    paths:
+    - .github/workflows/schedule-consistency-audit-once.yml
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+    - name: Read only aggregate day and status counts without identities
+      env:
+        VPS_HOST: ${{ secrets.VPS_HOST }}
+        VPS_USER: ${{ secrets.VPS_USER }}
+        DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+      run: "set -euo pipefail\numask 077\nmkdir -p ~/.ssh\nprintf '%s' \"${{ secrets.VPS_SSH_PRIVATE_KEY_B64\
+        \ }}\" | base64 -d > ~/.ssh/deploy_key\nprintf '%s\\n' \"${{ secrets.VPS_KNOWN_HOSTS\
+        \ }}\" > ~/.ssh/known_hosts\ncat > audit.js <<'AUDIT_JS'\nconst {Pool}=require('pg');\n\
+        (async()=>{const db=new Pool({connectionString:process.env.DATABASE_URL}),c=await\
+        \ db.connect();try{\n await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ\
+        \ READ ONLY');\n await c.query(\"SET LOCAL statement_timeout='15s'\");\n const\
+        \ counts=(await c.query(`SELECT wd.work_date::text AS day,wr.status AS linked_status,COUNT(*)::int\
+        \ AS total,\n COUNT(*) FILTER(WHERE EXISTS(SELECT 1 FROM cleaner_work_schedule_requests\
+        \ r WHERE r.cleaner_id=wd.cleaner_id AND r.week_start=wr.week_start AND r.status='pending'))::int\
+        \ AS with_pending_revision\n FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests\
+        \ wr ON wr.id=wd.request_id\n WHERE wd.work_date BETWEEN '2026-11-30' AND\
+        \ '2026-12-06' GROUP BY wd.work_date,wr.status ORDER BY wd.work_date,wr.status`)).rows;\n\
+        \ const mismatches=(await c.query(`SELECT d->>'date' AS day,COUNT(*)::int\
+        \ AS approved_days_missing_from_calendar\n FROM cleaner_work_schedule_requests\
+        \ r CROSS JOIN LATERAL jsonb_array_elements(r.days) d\n WHERE r.status='approved'\
+        \ AND r.week_start='2026-11-30' AND d->>'working'='true'\n AND NOT EXISTS(SELECT\
+        \ 1 FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests p ON\
+        \ p.id=wd.request_id AND p.status='approved' WHERE wd.cleaner_id=r.cleaner_id\
+        \ AND wd.work_date=(d->>'date')::date)\n GROUP BY d->>'date' ORDER BY day`)).rows;\n\
+        \ await c.query('ROLLBACK');console.log(JSON.stringify({counts,mismatches}));\n\
+        \ }finally{c.release();await db.end();}})().catch(e=>{console.error('SCHEDULE_AUDIT_FAILED',e.code||e.name);process.exitCode=1;});\n\
+        AUDIT_JS\ncat > owner-public.pem <<'OWNER_KEY'\n-----BEGIN PUBLIC KEY-----\n\
+        MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA2TR0R7qvbYymL4JjA3MX\netVy1BWIYA3pgp53iBzj/qiRZ6JOKF4WV19JPZUtV9b8Qf2bXwMcb2eyS90wbiXk\n\
+        wyqZ2XlJUEG04F5j/zOawfN7+HK0RiY976u1kQT4W+IzwHcDyQ0vZEGeQY02F6Zn\nu959sCbI6lxvuiyDqauSzLCawuMsO2M/+CgZG2YAMLGODNop+JNl2udcDK3dmnIn\n\
+        SI6c8mJtM3TQSdVqdpJUpcKt+DrjoBOtw3RxgCRLNiiURRyDvIposOTOAoo28Baf\nBOlLJOai720tKpsIdQ5kLudBm04nZ9llJ1vOHqrQzsRvfEC1fR98c+1C8Fj4NPev\n\
+        u9BJhLaPnaSv/6+vF6U1IbnPOmMbNPuVafGTiGVESOf/85ndb9ZX6pFZNQl6DY0a\niRUv5hqpOMk6/SHFsmWfRXaOd3+MFBCBnaI2Y9scV0n/883liCMX6UbKugg4+gnw\n\
+        VJhB+mhbh3KvKswq/Zdr3OYhBB6El39juoLWlU6rHin7AgMBAAE=\n-----END PUBLIC KEY-----\n\
+        OWNER_KEY\nremote_dir=$(ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \"\
+        $VPS_USER@$VPS_HOST\" 'mktemp -d /tmp/domly-assignment-audit-XXXXXX')\n[[\
+        \ \"$remote_dir\" =~ ^/tmp/domly-assignment-audit-[A-Za-z0-9]+$ ]]\ntrap 'ssh\
+        \ -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \"$VPS_USER@$VPS_HOST\" \"rm\
+        \ -rf -- $remote_dir\" >/dev/null 2>&1 || true' EXIT\nscp -i ~/.ssh/deploy_key\
+        \ -o IdentitiesOnly=yes audit.js owner-public.pem \"$VPS_USER@$VPS_HOST:$remote_dir/\"\
+        \nssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \"$VPS_USER@$VPS_HOST\" \"\
+        set -euo pipefail; cd '$DEPLOY_PATH/current' && umask 077 && timeout 240 docker\
+        \ compose -p domly-backend exec -T api node - < '$remote_dir/audit.js' > '$remote_dir/report.json'\
+        \ && openssl rand -out '$remote_dir/key.bin' 32 && openssl enc -aes-256-cbc\
+        \ -salt -pbkdf2 -in '$remote_dir/report.json' -out '$remote_dir/report.enc'\
+        \ -pass file:'$remote_dir/key.bin' && openssl pkeyutl -encrypt -pubin -inkey\
+        \ '$remote_dir/owner-public.pem' -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256\
+        \ -in '$remote_dir/key.bin' -out '$remote_dir/key.enc'\"\nmkdir -m 700 -p\
+        \ encrypted-report\nscp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \"$VPS_USER@$VPS_HOST:$remote_dir/report.enc\"\
+        \ \"$VPS_USER@$VPS_HOST:$remote_dir/key.enc\" encrypted-report/\n"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: schedule-consistency-encrypted
+        path: encrypted-report/
+        retention-days: 1
+        if-no-files-found: error
