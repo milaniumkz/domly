@@ -598,41 +598,50 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
     return PackageCatalogUtils.numValue(package['price'])?.toInt() ?? 0;
   }
 
+  double _accountDiscount(String key) {
+    final percent = PackageCatalogUtils.numValue(_latestProfile[key]) ?? 0;
+    return percent.clamp(0, 100).toDouble();
+  }
+
   int _packageDisplayPrice(Map<String, dynamic> package) {
-    final fallbackPrice =
-        PackageCatalogUtils.numValue(package['price'])?.toInt() ?? 0;
-    final visits = _packageDisplayVisits(package);
-    final billingMonths = PackageCatalogUtils.billingPeriodMonths(package);
-    final discountRate = PackageCatalogUtils.discountRate(package);
+    final apartment = _selectedApartment(_latestProfile);
+    final area = PackageCatalogUtils.numValue(apartment?['area']) ?? _area ?? 0;
+    if (area <= 0) return _packageUnitAreaPrice(package);
 
-    if (PackageCatalogUtils.isSpecialPackage(package)) {
-      final base = PackageCatalogUtils.numValue(package['basePrice']) ?? 0;
-      final rate = PackageCatalogUtils.numValue(package['pricePerM2']) ??
-          (package['pricingType'] == 'fixed' ? 0 : fallbackPrice);
-      return ((base + rate * (_area ?? 0)) * (1 - discountRate)).round();
-    }
-
-    final area = _area?.ceil() ?? 0;
-    final areaUnitPrice = _packageUnitAreaPrice(package);
-    if (area > 0 && areaUnitPrice > 0) {
-      final packageSubtotal = areaUnitPrice * area * visits * billingMonths;
-      final discounted =
-          (packageSubtotal - (packageSubtotal * discountRate).round())
-              .clamp(0, packageSubtotal);
-      return discounted;
-    }
-
-    if (_baseCleaningPrice <= 0) {
-      return fallbackPrice;
-    }
-    final packageSubtotal = _baseCleaningPrice * visits * billingMonths;
-    final discounted =
-        (packageSubtotal - (packageSubtotal * discountRate).round())
-            .clamp(0, packageSubtotal);
-    return discounted;
+    final basePrice = PackageCatalogUtils.numValue(package['basePrice']) ?? 0;
+    final rate = PackageCatalogUtils.numValue(package['pricePerM2']);
+    final pricePerVisit = rate == null
+        ? _baseCleaningPrice
+        : basePrice + rate * area;
+    final subtotal = (pricePerVisit *
+            _packageDisplayVisits(package) *
+            PackageCatalogUtils.billingPeriodMonths(package))
+        .round();
+    final afterPackageDiscount =
+        subtotal -
+        (subtotal * PackageCatalogUtils.discountRate(package)).round();
+    final afterTierDiscount = afterPackageDiscount -
+        (afterPackageDiscount * _accountDiscount('tier_discount_percent') / 100)
+            .round();
+    return afterTierDiscount -
+        (afterTierDiscount * _accountDiscount('referralDiscountPercent') / 100)
+            .round();
   }
 
   String _packagePriceCaption(Map<String, dynamic> package) {
+    final caption = _packageBasePriceCaption(package);
+    if ((_area ?? 0) <= 0) return caption;
+    final tier = _accountDiscount('tier_discount_percent');
+    final referral = _accountDiscount('referralDiscountPercent');
+    return [
+      caption,
+      if (tier > 0) '−${tier.toStringAsFixed(tier % 1 == 0 ? 0 : 2)}%',
+      if (referral > 0)
+        '−${referral.toStringAsFixed(referral % 1 == 0 ? 0 : 2)}%',
+    ].join(' · ');
+  }
+
+  String _packageBasePriceCaption(Map<String, dynamic> package) {
     final areaUnitPrice = _packageUnitAreaPrice(package);
     final visits = _packageDisplayVisits(package);
     final billingMonths = PackageCatalogUtils.billingPeriodMonths(package);
@@ -1002,7 +1011,6 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
       return;
     }
 
-    var price = _packageDisplayPrice(package);
     final frequencyLabel = PackageCatalogUtils.frequencyLabel(
       package,
       quarterlyVisitsPerMonth: _quarterlyVisitsPerMonth,
@@ -1035,15 +1043,17 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
           houseStatus != 'ACTIVE') {
         throw 'Этот дом еще не активирован для заказов. Выберите активный адрес.';
       }
-      if (package['requiresConsent'] == true) {
-        final quote =
-            await BackendApiService.instance.postMap('/packages/quote', body: {
-          'packageId': package['id'],
-          'area': _area,
-        });
-        price = (quote['monthlyPrice'] as num).round();
-        if (!mounted) return;
-      }
+      final quote =
+          await BackendApiService.instance.postMap('/packages/quote', body: {
+        'packageId': package['id'],
+        'area': apartment?['area'] ?? _area,
+        'cleaningsPerMonth': PackageCatalogUtils.cleaningsPerMonth(
+          package,
+          quarterlyVisitsPerMonth: _quarterlyVisitsPerMonth,
+        ),
+      });
+      final price = (quote['monthlyPrice'] as num).round();
+      if (!mounted) return;
       final paymentSelection = isDebugAutoSubmit
           ? const DomlyPaymentSelection(
               method: DomlyPaymentMethod.kaspi,

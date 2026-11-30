@@ -2593,7 +2593,8 @@ test('purchase idempotency and legacy payment callback authentication',{skip:!pr
     }
     assert.equal((await hook(env.kaspiWebhookToken)).status,200);assert.equal((await hook(env.kaspiWebhookToken)).status,200);
     const cp=(await db.query('SELECT status,available_cleanings FROM customer_packages WHERE customer_id=$1',[customer])).rows[0];assert.equal(cp.status,'active');assert.equal(cp.available_cleanings,1);
-    const orderBody={customerPackageId:rows[0].data.customerPackage.id,date:new Date(Date.now()+29*3600000).toISOString().slice(0,10),startTime:'10:00',idempotencyKey:randomUUID()};
+    // Use the day after tomorrow in Kazakhstan so the 21:00 cutoff cannot reject the fixture.
+    const orderBody={customerPackageId:rows[0].data.customerPackage.id,date:new Date(Date.now()+(48+5)*3600000).toISOString().slice(0,10),startTime:'10:00',idempotencyKey:randomUUID()};
     for(const stage of ['notification','idempotency']) {
       const fail='fail_order_completion_'+randomUUID().replace(/-/g,'');
       const table=stage==='notification'?'notifications':'api_idempotency';
