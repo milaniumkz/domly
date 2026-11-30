@@ -8,7 +8,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
+        options: [package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, astana-baytursynova-19, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
       report_public_key_b64:
         description: Public RSA key for the encrypted reconciliation report
         required: false
@@ -78,6 +78,11 @@ jobs:
             scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/inspect_whatsapp_template.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/inspect_whatsapp_template.cjs"
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
               "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node < '$DEPLOY_PATH/shared/inspect_whatsapp_template.cjs'"
+            exit 0
+          fi
+          if [ "$ACTION" = "astana-baytursynova-19" ]; then
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e ADDRESS_OPERATION_ID='${{ github.run_id }}' api node" < scripts/server/add_astana_baytursynova_19.cjs
             exit 0
           fi
           if [ "$ACTION" = "quarterly-rate-95" ]; then
