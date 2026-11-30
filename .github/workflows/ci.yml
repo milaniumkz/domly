@@ -128,6 +128,9 @@ jobs:
         git diff --exit-code -- lib/localization/default_translation_sources.dart backend/sql/ui_text_catalog.sql tool/ui_texts/catalog.json
     - run: flutter analyze --no-fatal-infos --no-fatal-warnings
     - run: flutter test
+    - name: Push form regression in Chromium
+      if: runner.environment == 'github-hosted'
+      run: flutter test --platform chrome test/services/admin_push_broadcast_test.dart
     - run: "./scripts/build_web_domly.sh"
     - run: "./scripts/build_web_domly_pro.sh"
     - run: "./scripts/build_web_admin.sh"
