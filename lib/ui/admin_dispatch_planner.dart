@@ -31,7 +31,8 @@ class AdminDispatchPlanner extends StatefulWidget {
   State<AdminDispatchPlanner> createState() => _AdminDispatchPlannerState();
 }
 
-class _AdminDispatchPlannerState extends State<AdminDispatchPlanner> {
+class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
+    with WidgetsBindingObserver {
   static const green = Color(0xFF176750), muted = Color(0xFF70837B);
   static const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
   static const months = [
@@ -82,6 +83,8 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner> {
     final now = widget.initialDay ??
         DateTime.now().toUtc().add(const Duration(hours: 5));
     _selected = DateTime(now.year, now.month, now.day);
+    WidgetsBinding.instance.addObserver(this);
+    BackendApiService.instance.dataRevision.addListener(_refresh);
     _reload();
     _timer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!_loading) _reload();
@@ -96,8 +99,19 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    BackendApiService.instance.dataRevision.removeListener(_refresh);
     _timer?.cancel();
     super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted && !_loading) _reload();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
   }
 
   Future<void> _reload() async {
@@ -105,6 +119,9 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner> {
     setState(() {
       _loading = true;
       _error = null;
+      if (_data != null &&
+          ('${_data!.raw['from']}' != adminCalendarDay(_first) ||
+              '${_data!.raw['to']}' != adminCalendarDay(_last))) _data = null;
     });
     try {
       final raw = await (widget.load?.call(
@@ -147,7 +164,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner> {
       _selected = day;
       if (drill) _period = AdminPlannerPeriod.day;
     });
-    if (drill) _reload();
+    _reload();
   }
 
   List<Map<String, dynamic>> get _cleaners =>

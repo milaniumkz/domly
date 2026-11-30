@@ -6,7 +6,6 @@ import '../../utils/admin_complaint_data.dart';
 import '../../ui/admin_dashboard_metrics.dart';
 import '../../ui/admin_cleaner_workload.dart';
 import '../../ui/admin_responsive_layout.dart';
-import '../../ui/admin_booking_calendar.dart';
 import '../../ui/admin_customer_crm.dart';
 import '../../ui/admin_cancelled_sales.dart';
 import '../../ui/admin_filter_panel.dart';
@@ -324,7 +323,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final sections = _sections;
     final currentSection = sections[_selectedIndex];
     final isWide = MediaQuery.of(context).size.width >= 1100;
-    final referencePlanner = kIsWeb && const {'calendar','work_schedules'}.contains(currentSection.key);
+    final referencePlanner = kIsWeb && currentSection.key == 'calendar';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF6F8FB),
@@ -814,7 +813,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   Widget _buildSidebar({required bool compact}) {
     final sections = _sections;
     const firstSections = <String>[
-      'dashboard', 'orders', 'calendar', 'work_schedules', 'payments', 'quality_control',
+      'dashboard', 'orders', 'calendar', 'payments', 'quality_control',
       'area', 'customers', 'cleaners', 'verifications', 'cleaner_photos',
     ];
     final orderedIndexes = <int>[
@@ -958,7 +957,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           title: 'Календарь',
           subtitle: 'Записи клинеров, рабочие часы и площадь на каждый день.',
           icon: Icons.calendar_month_outlined,
-          builder: () => AdminBookingCalendar(
+          builder: () => AdminWorkSchedules(
+            search: _searchQuery,
+            filtersExpanded: true,
             onOpenOrder: (order) => _openOrderDetails(context, mapAdminOrder(order), orderDisplayId(order), showInOrders: true),
             onShowInOrders: (order) => setState(() {
               _calendarFocusedOrderId = '${order['id']}';
@@ -969,23 +970,6 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               _ordersTabFilter = 'Все заказы';
               _filterStartDate = _filterEndDate = null;
             })),
-        ),
-        _AdminSection(
-          key: 'work_schedules',
-          title: 'Графики работы',
-          subtitle: 'Одобрение режимов работы уборщиц на текущую и следующую недели.',
-          icon: Icons.event_available,
-          builder: () => ValueListenableBuilder<Set<String>>(
-            valueListenable: _expandedFilterSections,
-            builder: (context, expanded, _) => AdminWorkSchedules(
-              search: _searchQuery,
-              filtersExpanded: expanded.contains('work_schedules'),
-              initialStatus: _workScheduleStatusFilter,
-              onOpenOrder: (order) => _openOrderDetails(context,mapAdminOrder(order),orderDisplayId(order)),
-              onStatusChanged: (status) =>
-                  setState(() => _workScheduleStatusFilter = status),
-            ),
-          ),
         ),
         _AdminSection(
           key: 'customers',
@@ -12407,7 +12391,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       _DetailSection(title: title, rows: rows);
 
   int _sectionIndexByKey(String key) =>
-      _sections.indexWhere((section) => section.key == key);
+      _sections.indexWhere((section) => section.key == (key == 'work_schedules' ? 'calendar' : key));
 
   bool _adminOrderHasAssignedCleaner(Map<String, dynamic> data) {
     return (data['cleanerId'] ?? data['assignedCleanerId'] ?? '')
