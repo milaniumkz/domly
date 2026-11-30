@@ -54,8 +54,10 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
     });
   }
 
+  // Web bitwise shifts are 32-bit: `1 << 32` becomes zero in JavaScript.
+  // Keep the intended 2^32 bound as an exactly representable integer literal.
   String _newKey() =>
-      'push-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+      'push-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x100000000)}';
   @override
   void dispose() {
     _timer?.cancel();
