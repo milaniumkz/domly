@@ -28,8 +28,8 @@ def complete_sql(path):
             with path.open('rb') as stream:
                 stream.seek(max(0, path.stat().st_size - 8192))
                 tail = stream.read()
-        return tail.replace(b'\r\n', b'\n').rstrip().endswith(
-            b'-- PostgreSQL database dump complete\n--')
+        return re.search(rb'(?m)^-- PostgreSQL database dump complete\n--(?:\n+\\unrestrict [A-Za-z0-9]+)?\Z',
+                         tail.replace(b'\r\n', b'\n').rstrip()) is not None
     except (OSError, EOFError):
         return False
 

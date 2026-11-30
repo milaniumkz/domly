@@ -1,4 +1,4 @@
-name: Apply authorized two-copy retention and clean old server APKs
+name: Apply verified two-copy retention including current PostgreSQL trailers
 on:
   push:
     branches: [fix/admin-push-form-web-20261130]

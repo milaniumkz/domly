@@ -32,6 +32,12 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(len(report['deploy_kept']), 2)
         self.assertNotIn(a, targets)
         self.assertNotIn(b, targets)
+    def test_current_pg_dump_unrestrict_trailer_is_supported(self):
+        folder=self.deploy(1)
+        with (folder/'postgres.sql').open('ab') as stream:
+            stream.write(b'\\unrestrict Abc123\n')
+        self.assertTrue(r.complete_sql(folder/'postgres.sql'))
+
     def test_footer_followed_by_partial_data_is_not_a_complete_copy(self):
         folder = self.deploy(1)
         with (folder/'postgres.sql').open('ab') as stream:
