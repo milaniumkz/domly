@@ -9,7 +9,10 @@ async function setSingleRate(db, operationId) {
     if (!previous?.active || previous.features?.legacyId !== 'single' ||
         Number(previous.cleaning_count) !== 1 || Number(previous.months) !== 1 ||
         Number(previous.base_price) !== 0) {
-      throw new Error('Expected active per-square-metre single-cleaning package');
+      const { rows: candidates } = await tx.query(
+        "SELECT id, name_ru, active, cleaning_count, months, base_price, price_per_m2, features->>'legacyId' AS legacy_id FROM catalog_packages WHERE id=$1 OR cleaning_count=1 OR features->>'legacyId'='single' ORDER BY active DESC, name_ru", [id],
+      );
+      throw new Error('Unexpected single-cleaning catalog state: ' + JSON.stringify(candidates));
     }
 
     const pricePerM2 = 95;
