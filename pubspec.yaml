@@ -43,6 +43,9 @@ flutter:
   assets:
     - assets/logo.png
     - assets/logo_pro.png
+    - assets/admin_planner/
+    - assets/fonts/Roboto-Variable.ttf
+    - assets/fonts/Roboto-OFL.txt
 
   fonts:
     - family: DomlyCurrency

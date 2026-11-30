@@ -114,3 +114,72 @@ export async function dispatchShift(db:Database,notifications:NotificationServic
   return {changed:true,warnings};
  });
 }
+
+/** Atomic seven-day editor used by the approved reference UI. */
+export async function dispatchWeek(db:Database,notifications:NotificationService,actor:string,cleaner:string,input:any){
+ if(!uuid.test(cleaner)||!Array.isArray(input.days)||input.days.length!==7)throw new ApiError(400,'invalid_shift','Укажите семь дней недели.');
+ const seen=new Set<string>(),today=workingScheduleWeeks().today;
+ const submitted=input.days.map((d:any)=>{
+  if(typeof d.working!=='boolean')throw new ApiError(400,'invalid_shift','Укажите рабочий день или выходной.');
+  const {date}=dispatchInput({date:d.date,time:d.startTime??'10:00'});
+  if(seen.has(date))throw new ApiError(400,'invalid_shift','Даты не должны повторяться.');seen.add(date);
+  const start=String(d.startTime??'10:00'),end=String(d.endTime??'18:00');
+  if(d.working&&(!/^([01]\d|2[0-3]):(00|30)$/.test(end)||end<=start))throw new ApiError(400,'invalid_shift_time','Проверьте начало и конец смены.');
+  return {date,working:d.working,startTime:start,endTime:end};
+ }).sort((a:any,b:any)=>a.date.localeCompare(b.date));
+ const week=submitted[0].date,expected=workWeekDates(week);
+ if(new Date(week+'T12:00:00Z').getUTCDay()!==1||submitted.some((d:any,i:number)=>d.date!==expected[i]))throw new ApiError(400,'invalid_work_week','Выберите одну неделю с понедельника по воскресенье.');
+ if(expected[6]<today)throw new ApiError(400,'past_shift','Прошедшие недели изменять нельзя.');
+ const reason=String(input.reason??'').trim();if(reason.length>2000)throw new ApiError(400,'invalid_reason','Причина слишком длинная.');
+ return db.atomic(async()=>{
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
+  const user=(await db.query("SELECT id FROM app_users WHERE id=$1 AND role='cleaner' AND deleted_at IS NULL FOR UPDATE",[cleaner])).rows[0];
+  if(!user)throw new ApiError(404,'not_found','Уборщица не найдена.');
+  const previous=(await db.query('SELECT work_date::text AS date,start_time::text,end_time::text FROM cleaner_working_days WHERE cleaner_id=$1 AND work_date BETWEEN $2::date AND $2::date+6',[cleaner,week])).rows;
+  const days=submitted.map((d:any)=>{if(d.date>=today)return d;const old=previous.find(r=>r.date===d.date);return {date:d.date,working:!!old,...(old?{startTime:old.start_time.slice(0,5),endTime:old.end_time.slice(0,5)}:{})};});
+  const warnings:string[]=[];
+  for(const d of days.filter((d:any)=>d.date>=today)){
+   const conflict=(await db.query(`SELECT count(*)::int AS n FROM cleaner_order_workloads WHERE cleaner_id=$1 AND scheduled_date=$2 AND status NOT IN ('cancelled','draft','completed')
+    AND ($3::boolean=FALSE OR start_time<$4::time OR start_time>$5::time OR cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>scheduled_date+$5::time+INTERVAL '2 hours')`,[cleaner,d.date,d.working,d.startTime??'10:00',d.endTime??'18:00'])).rows[0];
+   if(conflict.n)warnings.push(`${d.date}: ${conflict.n} назначений вне новой смены. Заказы сохранятся; перенесите их отдельно.`);
+  }
+  const revision=(await db.query("SELECT COALESCE(string_agg(id::text||status,',' ORDER BY id),'') AS revision FROM cleaner_work_schedule_requests WHERE cleaner_id=$1 AND week_start=$2",[cleaner,week])).rows[0].revision;
+  if(input.preview===true)return {warnings,revision};
+  if(input.expectedRevision!==revision)throw new ApiError(409,'schedule_changed','График изменился. Откройте редактор заново.');
+  confirmWarnings(warnings,input);
+  await db.query("UPDATE cleaner_work_schedule_requests SET status='superseded' WHERE cleaner_id=$1 AND week_start=$2 AND status IN ('approved','pending')",[cleaner,week]);
+  const request=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status,reviewed_by,reviewed_at,review_comment) VALUES($1,$2,$3::jsonb,'approved',$4,NOW(),$5) RETURNING id",[cleaner,week,JSON.stringify(days),actor,reason])).rows[0];
+  await db.query('DELETE FROM cleaner_working_days WHERE cleaner_id=$1 AND work_date BETWEEN $2::date AND $2::date+6',[cleaner,week]);
+  for(const d of days)if(d.working)await db.query('INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,$2,$3,$4,$5)',[cleaner,d.date,d.startTime,d.endTime,request.id]);
+  await db.query("UPDATE order_offers f SET expires_at=NOW() FROM service_orders o WHERE o.id=f.order_id AND f.cleaner_id=$1 AND f.status='offered' AND o.scheduled_date BETWEEN $2::date AND $2::date+6",[cleaner,week]);
+  await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,'work_schedule.admin_week_edited','work_schedule',$2,$3::jsonb)",[actor,request.id,JSON.stringify({cleaner,week,days,warnings,reason})]);
+  await notifications.create({userId:cleaner,titleRu:'График изменён администратором',bodyRu:`Изменён график на неделю с ${week}. Проверьте новые смены и заказы.`,targetType:'work_schedule',targetId:request.id});
+  return {changed:true,warnings};
+ });
+}
+
+export async function reviewDispatchSchedule(db:Database,notifications:NotificationService,actor:string,id:string,input:any){
+ if(!uuid.test(id))throw new ApiError(400,'invalid_request','Выберите заявку.');
+ return db.atomic(async()=>{
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
+  const owner=(await db.query('SELECT cleaner_id FROM cleaner_work_schedule_requests WHERE id=$1',[id])).rows[0];
+  if(!owner)throw new ApiError(404,'not_found','Заявка не найдена.');
+  await db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.cleaner_id]);
+  const request=(await db.query('SELECT *,week_start::text AS week FROM cleaner_work_schedule_requests WHERE id=$1 FOR UPDATE',[id])).rows[0];
+  if(request.status!=='pending')throw new ApiError(409,'schedule_changed','Заявка уже рассмотрена или заменена.');
+  if(addWeekEnd(request.week)<workingScheduleWeeks().today)throw new ApiError(409,'schedule_expired','Эта неделя уже закончилась.');
+  const warnings:string[]=[];
+  for(const d of request.days){if(d.date<workingScheduleWeeks().today)continue;const row=(await db.query(`SELECT count(*)::int AS n FROM cleaner_order_workloads WHERE cleaner_id=$1 AND scheduled_date=$2 AND status NOT IN ('cancelled','draft','completed')
+   AND ($3::boolean=FALSE OR start_time<$4::time OR start_time>$5::time OR cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>scheduled_date+$5::time+INTERVAL '2 hours')`,[request.cleaner_id,d.date,d.working,d.startTime??'10:00',d.endTime??'18:00'])).rows[0];if(row.n)warnings.push(`${d.date}: ${row.n} заказов вне предлагаемой смены.`);}
+  const revision=request.id+':'+request.status;
+  if(input.preview===true)return {warnings,revision};
+  if(input.expectedRevision!==revision)throw new ApiError(409,'schedule_changed','Заявка изменилась. Откройте её заново.');
+  const reason=String(input.reason??'').trim();if(reason.length>2000)throw new ApiError(400,'invalid_reason','Причина слишком длинная.');
+  confirmWarnings(warnings,input);
+  const {reviewWorkingSchedule}=await import('./workingSchedule');
+  const saved=await reviewWorkingSchedule(db,id,actor,'approved',reason);
+  await notifications.create({userId:request.cleaner_id,titleRu:'График работы одобрен',bodyRu:'Новые заказы будут предлагаться в утверждённое время.',targetType:'work_schedule',targetId:id,dedupeKey:'work-review-'+id+'-approved'});
+  return {changed:true,request:saved};
+ });
+}
+function addWeekEnd(week:string){return workWeekDates(week)[6];}

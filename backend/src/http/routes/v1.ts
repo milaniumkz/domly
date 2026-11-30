@@ -916,7 +916,9 @@ export function buildV1Router(deps: {
     const {limit,offset}=pageParams(req.query);
     const filter=req.query.status?String(req.query.status):null;
     ok(res,(await deps.db.query(`SELECT r.*,u.full_name AS cleaner_name,u.phone AS cleaner_phone,
-      reviewer.full_name AS reviewer_name FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id
+      reviewer.full_name AS reviewer_name,
+      (SELECT prior.days FROM cleaner_work_schedule_requests prior WHERE prior.cleaner_id=r.cleaner_id AND prior.week_start=r.week_start AND prior.created_at<r.created_at ORDER BY prior.created_at DESC,prior.id DESC LIMIT 1) AS previous_days
+      FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id
       LEFT JOIN app_users reviewer ON reviewer.id=r.reviewed_by WHERE ($1::text IS NULL OR r.status=$1)
       ORDER BY (r.status='pending') DESC,r.created_at DESC,r.id LIMIT $2 OFFSET $3`,[filter,limit,offset])).rows);
   }));
