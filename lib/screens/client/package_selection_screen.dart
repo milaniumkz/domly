@@ -609,9 +609,11 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
     if (area <= 0) return _packageUnitAreaPrice(package);
 
     final basePrice = PackageCatalogUtils.numValue(package['basePrice']) ?? 0;
-    final rate = PackageCatalogUtils.numValue(package['pricePerM2']) ??
-        _packageUnitAreaPrice(package);
-    final subtotal = ((basePrice + rate * area) *
+    final rate = PackageCatalogUtils.numValue(package['pricePerM2']);
+    final pricePerVisit = rate == null
+        ? _baseCleaningPrice
+        : basePrice + rate * area;
+    final subtotal = (pricePerVisit *
             _packageDisplayVisits(package) *
             PackageCatalogUtils.billingPeriodMonths(package))
         .round();
