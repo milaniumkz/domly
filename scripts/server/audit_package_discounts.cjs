@@ -1,12 +1,30 @@
-const { publicEncrypt, constants } = require('node:crypto');
+const fs = require('node:fs');
+const keyFile = '/tmp/domly-package-audit-4d5f818.key';
+const { generateKeyPairSync, privateDecrypt, publicEncrypt, constants } = require('node:crypto');
 const { Database } = require('./dist/infrastructure/db/Database');
 const { packageQuote } = require('./dist/modules/packageQuote');
 const db = new Database(process.env.DATABASE_URL);
 
 async function audit() {
+  if (!encryptedPhone) {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    fs.writeFileSync(keyFile, privateKey, { mode: 0o600, flag: 'wx' });
+    console.log('AUDIT_REQUEST_KEY=' + Buffer.from(publicKey).toString('base64'));
+    return;
+  }
+  const key = fs.readFileSync(keyFile);
+  fs.unlinkSync(keyFile);
+  const phone = privateDecrypt({
+    key, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256',
+  }, Buffer.from(encryptedPhone, 'base64')).toString();
+  if (!/^\+7[0-9]{10}$/.test(phone)) throw new Error('Invalid phone');
   const { rows: [user] } = await db.query(
     "SELECT id FROM app_users WHERE phone=$1 AND role='customer' AND deleted_at IS NULL",
-    [auditInput.phone],
+    [phone],
   );
   if (!user) return { found: false };
   const { rows } = await db.query(
@@ -24,8 +42,9 @@ async function audit() {
 }
 
 audit().then(result => {
+  if (!result) return;
   const report = publicEncrypt({
-    key: auditInput.publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256',
+    key: Buffer.from(reportKey, 'base64'), padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256',
   }, Buffer.from(JSON.stringify(result)));
   console.log('ENCRYPTED_DISCOUNT_AUDIT=' + report.toString('base64'));
 }).catch(() => {

@@ -46,7 +46,6 @@ jobs:
           ACTION: ${{ inputs.action }}
           GH_TOKEN: ${{ github.token }}
           REPORT_PUBLIC_KEY: ${{ inputs.report_public_key_b64 }}
-          PACKAGE_AUDIT_INPUT: ${{ secrets.TEMP_PACKAGE_DISCOUNT_AUDIT }}
           EXPECTED_PLAN: ${{ inputs.expected_plan }}
         run: |
           if [ "$ACTION" = "package-expiry-promotion-start" ] || [ "$ACTION" = "package-expiry-promotion-stop" ]; then
@@ -82,8 +81,8 @@ jobs:
             exit 0
           fi
           if [ "$ACTION" = "audit-package-discounts" ]; then
-            test -n "$PACKAGE_AUDIT_INPUT"
-            { printf 'const auditInput = %s;\n' "$PACKAGE_AUDIT_INPUT"; cat scripts/server/audit_package_discounts.cjs; } |
+            [[ "$EXPECTED_PLAN" =~ ^[A-Za-z0-9+/=]*$ && "$REPORT_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]*$ ]]
+            { printf "const encryptedPhone = '%s'; const reportKey = '%s';\n" "$EXPECTED_PLAN" "$REPORT_PUBLIC_KEY"; cat scripts/server/audit_package_discounts.cjs; } |
               ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
                 "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node"
             exit 0
