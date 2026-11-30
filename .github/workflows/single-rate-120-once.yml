@@ -1,0 +1,50 @@
+name: Set owner-authorized single-cleaning rate to 120
+true:
+  push:
+    branches:
+    - fix/admin-push-form-web-20261130
+    paths:
+    - .github/workflows/push-form-disk-cache-once.yml
+permissions:
+  contents: read
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set exactly the reviewed catalogue tariff and audit the change
+      env:
+        SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+        KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        VPS_HOST: ${{ secrets.VPS_HOST }}
+        VPS_USER: ${{ secrets.VPS_USER }}
+        DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+      run: 'set -euo pipefail
+
+        umask 077
+
+        mkdir -p ~/.ssh
+
+        printf ''%s'' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
+
+        printf ''%s\n'' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+        scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/set_single_rate_120.cjs
+        "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/set_single_rate_120.cjs"
+
+        ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "set
+        -eu; cd ''$DEPLOY_PATH/current''; docker compose -p domly-backend exec -T
+        -e GITHUB_RUN_ID=''${{ github.run_id }}'' api node < ''$DEPLOY_PATH/shared/set_single_rate_120.cjs''"
+
+        '
+'on':
+  push:
+    branches:
+    - fix/admin-push-form-web-20261130
+    paths:
+    - .github/workflows/single-rate-120-once.yml
