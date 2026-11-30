@@ -1,0 +1,26 @@
+name: Verify iOS push build
+on:
+  push:
+    branches: [ops/verify-ios-push-build]
+permissions:
+  contents: read
+jobs:
+  ios-build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.1'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build ios --release --no-codesign --target lib/main_customer.dart
+      - name: Verify APNs build settings
+        run: |
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release -showBuildSettings > /tmp/domly-ios-settings.txt
+          grep -Eq 'CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements' /tmp/domly-ios-settings.txt
+          grep -Eq 'APS_ENVIRONMENT = production' /tmp/domly-ios-settings.txt
+          grep -Eq 'PRODUCT_BUNDLE_IDENTIFIER = com.domly.customer' /tmp/domly-ios-settings.txt
