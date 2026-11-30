@@ -1,0 +1,41 @@
+name: Read-only cleaning start health totals
+on:
+  push:
+    branches: [support/greeting-audit-20261126]
+    paths: [.github/workflows/cleaning-start-health-20261130.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Read system totals without account identifiers
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+          SSH_KEY_B64: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s' "$SSH_KEY_B64" | base64 -d > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node" <<'JS'
+          const {Database}=require('/app/dist/infrastructure/db/Database');
+          (async()=>{
+            const db=new Database(process.env.DATABASE_URL);
+            try { await db.atomic(async()=>{
+              await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+              const orders=(await db.query("SELECT status,COUNT(*)::int count,COUNT(*) FILTER(WHERE cleaner_id IS NOT NULL)::int assigned_cleaner FROM service_orders WHERE scheduled_date BETWEEN (NOW() AT TIME ZONE 'Asia/Almaty')::date-1 AND (NOW() AT TIME ZONE 'Asia/Almaty')::date+1 GROUP BY status ORDER BY status")).rows;
+              const history=(await db.query("SELECT new_status,COUNT(*)::int count FROM order_status_history WHERE created_at>NOW()-INTERVAL '48 hours' GROUP BY new_status ORDER BY new_status")).rows;
+              const notifications=(await db.query("SELECT n.title_ru,COUNT(*)::int count,COUNT(*) FILTER(WHERE d.delivered_at IS NOT NULL)::int processed,COUNT(*) FILTER(WHERE d.notification_id IS NOT NULL AND d.delivered_at IS NULL)::int pending FROM notifications n LEFT JOIN notification_deliveries d ON d.notification_id=n.id WHERE n.created_at>NOW()-INTERVAL '48 hours' AND n.title_ru IN ('Подтвердите начало уборки','Клиент подтвердил начало уборки','Уборка началась') GROUP BY n.title_ru")).rows;
+              const teams=(await db.query("SELECT o.status order_status,m.status member_status,COUNT(*)::int count FROM order_team_members m JOIN service_orders o ON o.id=m.order_id WHERE o.scheduled_date BETWEEN (NOW() AT TIME ZONE 'Asia/Almaty')::date-1 AND (NOW() AT TIME ZONE 'Asia/Almaty')::date+1 GROUP BY o.status,m.status")).rows;
+              console.log(JSON.stringify({readOnly:true,release:process.env.APP_RELEASE,orders,history,notifications,teams}));
+            }); } finally {await db.close();}
+          })().catch(e=>{console.error('START_HEALTH_FAILED',e.code||e.name);process.exitCode=1;});
+          JS
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" "cd '$DEPLOY_PATH/current'; docker compose -p domly-backend logs --no-color --since 24h --tail 12000 api 2>&1" | python3 -c 'import sys,json; s=sys.stdin.read(); keys=["23505","23503","23514","22P02","42883","42703","42P01","55P03","40P01","57014","invalid_transition","team_not_ready","Нет доступа к этому заказу","Начать можно только назначенный заказ"]; print(json.dumps({"technicalLogCounts":{k:s.count(k) for k in keys if k in s}},ensure_ascii=False))'
