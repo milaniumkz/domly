@@ -1,3 +1,4 @@
+import {dispatchWeek} from '../modules/adminDispatch';
 import {freezePackage} from '../modules/packageFreeze';
 import {refreshPackageUsage,processPackageUsageForPackage,validatePackagePeriod} from '../modules/packageUsage';
 import {packageConsentVersion} from '../modules/packageTerms';
@@ -98,6 +99,44 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[orders]);
         await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
       }
+    });
+    await t.test('reference editor saves a full week atomically, keeps orders and requires reasons for reviews',async()=>{
+      const worker=randomUUID(),order=randomUUID();
+      const date=new Date('2049-06-01T12:00:00Z');date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
+      const week=date.toISOString().slice(0,10),dates=workWeekDates(week),days=dates.map(date=>({date,working:true,startTime:'10:00',endTime:'18:00'}));
+      try{
+        await db.query("INSERT INTO app_users(id,phone,full_name,role,status) VALUES($1,$2,'Неделя тест','cleaner','approved')",[worker,'week-'+worker]);
+        await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
+        const original=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,$2,$3::jsonb,'approved') RETURNING id",[worker,week,JSON.stringify(days)])).rows[0];
+        for(const d of dates)await db.query("INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,$2,'10:00','18:00',$3)",[worker,d,original.id]);
+        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$2,$3,$4,'12:00','14:00',120,60,'assigned')",[order,customer,worker,dates[1]]);
+        const path='/admin/calendar/cleaners/'+worker+'/week';
+        const changed=days.map((d,i)=>({...d,working:i!==1,startTime:'10:30'}));
+        assert.equal((await request(path,'POST',{days:changed,preview:true},true)).status,403);
+        assert.equal((await request(path,'POST',{days:changed.slice(1),preview:true})).status,400);
+        const check=await request(path,'POST',{days:changed,preview:true});assert.equal(check.status,200);assert.equal(check.json.data.warnings.length,1);
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1',[worker])).rows[0].n,7);
+        const body={days:changed,expectedRevision:check.json.data.revision};
+        assert.equal((await request(path,'POST',body)).status,409);
+        const save=await request(path,'POST',{...body,override:true,reason:'Согласован выходной, заказ будет передан'});assert.equal(save.status,200,JSON.stringify(save.json));
+        const saved=(await db.query('SELECT work_date::text AS day,start_time::text,request_id FROM cleaner_working_days WHERE cleaner_id=$1 ORDER BY work_date',[worker])).rows;
+        assert.equal(saved.length,6);assert.ok(saved.every(r=>r.day!==dates[1]&&r.start_time==='10:30:00'));assert.equal(new Set(saved.map(r=>r.request_id)).size,1);
+        assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[order])).rows[0].cleaner_id,worker);
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE user_id=$1 AND title_ru='График изменён администратором'",[worker])).rows[0].n,1);
+        assert.equal((await request(path,'POST',{...body,override:true,reason:'Повторное сохранение'})).status,409);
+        const again=await request(path,'POST',{days,preview:true});
+        await assert.rejects(dispatchWeek(db,{create:async()=>{throw Error('notification insert failed');}} as any,admin,worker,{days,expectedRevision:again.json.data.revision}),/notification insert failed/);
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1',[worker])).rows[0].n,6);
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM cleaner_work_schedule_requests WHERE cleaner_id=$1 AND status='approved'",[worker])).rows[0].n,1);
+        await db.query("UPDATE cleaner_work_schedule_requests SET status='superseded' WHERE cleaner_id=$1 AND status='approved'",[worker]);
+        const pending=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,$2,$3::jsonb,'pending') RETURNING id",[worker,week,JSON.stringify(changed)])).rows[0];
+        const reviewPath='/admin/calendar/work-schedules/'+pending.id+'/review';
+        const preview=await request(reviewPath,'POST',{preview:true});assert.equal(preview.status,200);assert.equal(preview.json.data.warnings.length,1);
+        assert.equal((await request(reviewPath,'POST',{expectedRevision:preview.json.data.revision})).status,409);
+        assert.equal((await request(reviewPath,'POST',{expectedRevision:preview.json.data.revision,override:true,reason:'Уборка согласована отдельно'})).status,200);
+        assert.equal((await request(reviewPath,'POST',{preview:true})).status,409);
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM service_orders WHERE id=$1',[order])).rows[0].n,1);
+      }finally{await db.query('DELETE FROM service_orders WHERE id=$1',[order]);await db.query('DELETE FROM app_users WHERE id=$1',[worker]);}
     });
     await t.test('apartments in one building keep independent selection, packages and area documents',async()=>{
       const addresses:string[]=[],packages=[randomUUID(),randomUUID()],pkg=randomUUID(),plan=randomUUID();

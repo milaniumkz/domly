@@ -1,4 +1,4 @@
-import {dispatchOrder,dispatchShift} from '../../modules/adminDispatch';
+import {dispatchOrder,dispatchShift,dispatchWeek,reviewDispatchSchedule} from '../../modules/adminDispatch';
 import {calendarTransferCandidates,moveCalendarAssignments} from '../../modules/calendarAssignments';
 import {NotificationService} from '../../modules/domainServices';
 import {cleanerAreaNorm,cleanerDailyAreaMaximum} from '../../modules/cleanerCapacity';
@@ -71,6 +71,12 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
  }));
  router.post('/admin/calendar/cleaners/:id/shift',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
   ok(res,await dispatchShift(db,notifications,req.user!.id,String(req.params.id),req.body));
+ }));
+ router.post('/admin/calendar/cleaners/:id/week',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
+  ok(res,await dispatchWeek(db,notifications,req.user!.id,String(req.params.id),req.body));
+ }));
+ router.post('/admin/calendar/work-schedules/:id/review',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
+  ok(res,await reviewDispatchSchedule(db,notifications,req.user!.id,String(req.params.id),req.body));
  }));
  router.get('/admin/dashboard/reviewed-accounts',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
   const rows=(await db.query("SELECT entity_id FROM admin_notice_reviews WHERE admin_id=$1 AND notice_kind='deleted_account_payments'",[req.user!.id])).rows;

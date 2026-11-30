@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import '../../ui/admin_reference_planner.dart';
 import '../../ui/admin_reviewed_accounts_notice.dart';
 import '../../ui/admin_push_broadcast.dart';
 import '../../utils/admin_complaint_data.dart';
@@ -112,6 +114,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   String _assignmentStatusFilter = 'Все';
   String _ordersTabFilter = 'Все заказы';
   String? _calendarFocusedOrderId;
+  bool _plannerDrawerOpen=false;
   String? _openingComplaintId;
   String? _dashboardOrderScope;
   String _customerStatusFilter = 'Все';
@@ -321,10 +324,11 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final sections = _sections;
     final currentSection = sections[_selectedIndex];
     final isWide = MediaQuery.of(context).size.width >= 1100;
+    final referencePlanner = kIsWeb && const {'calendar','work_schedules'}.contains(currentSection.key);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF6F8FB),
-      appBar: AppBar(
+      appBar: referencePlanner ? null : AppBar(
         elevation: 0,
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF1F2937),
@@ -373,12 +377,18 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           const SizedBox(width: 8),
         ],
       ),
+      onDrawerChanged:(open)=>setState(()=>_plannerDrawerOpen=open),
       drawer: isWide ? null : Drawer(child: _buildSidebar(compact: false)),
       body: Row(
         children: [
           if (isWide) _buildSidebar(compact: true),
           Expanded(
-            child: LayoutBuilder(
+            child: referencePlanner ? Builder(builder:(plannerContext)=>AdminReferencePlanner(
+              onOpenOrder:(order)=>_openOrderDetails(context,mapAdminOrder(order),orderDisplayId(order),showInOrders:true),
+              onNavigate:(section){if(section=='logout'){_handleSignOut();}else{_dashboardNavigate(section);}},
+              onMenu:()=>Scaffold.of(plannerContext).openDrawer(),
+              drawerOpen:_plannerDrawerOpen,
+            )) : LayoutBuilder(
               builder: (context, constraints) {
                 const minContentWidth = 0.0;
                 final contentWidth = constraints.maxWidth < minContentWidth
