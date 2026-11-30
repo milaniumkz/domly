@@ -36,12 +36,15 @@ jobs:
             docker logs --tail 100 "$pg" 2>&1 | grep -E 'FATAL|PANIC|No space|database system|ready to accept|recovery|checkpoint record' | tail -n 20 || true
           fi
           cd "$DEPLOY_PATH/current"
+          docker restart domly-backend-postgres-1
           docker compose -p domly-backend up -d postgres redis minio
           for attempt in $(seq 1 12); do
             pg=$(docker ps -q --filter label=com.docker.compose.project=domly-backend --filter label=com.docker.compose.service=postgres | head -n 1)
             if [ -n "$pg" ] && docker exec "$pg" pg_isready -U domly -d domly; then break; fi
             sleep 5
           done
+          docker compose -p domly-backend restart api worker
+          sleep 5
           docker ps -a --filter label=com.docker.compose.project=domly-backend --format '{{.Names}} {{.Status}}'
           printf 'health_http='
           curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/health || true
