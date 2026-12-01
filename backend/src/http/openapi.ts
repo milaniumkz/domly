@@ -31,6 +31,17 @@ export const openApiSpec = {
     },
   },
   paths: {
+    '/admin/push-campaigns': {get:{...secured('История push-рассылок и обработка очереди, только администраторы'),parameters:[query('limit','20'),query('offset','0')],responses:okError()},post:{...secured('Создать рассылку: audience customer/cleaner/all, title, body, requestKey, expectedRecipients; повтор ключа не дублирует отправку'),responses:okError()}},
+    '/admin/push-campaigns/preview': {post:{...secured('Проверить заголовок, текст и число получателей; уведомления не создаются'),responses:okError()}},
+    '/admin/calendar/orders/{id}/transfer-candidates': {get:{...secured('Доступные уборщицы для передачи; fromCleanerId — текущая участница'),parameters:[path('id'),query('fromCleanerId','uuid')],responses:okError()}},
+    '/admin/calendar/transfer': {post:{...secured('Передать заказ: orderId, fromCleanerId, toCleanerId; с проверкой нагрузки и уведомлениями'),responses:okError()}},
+    '/admin/calendar/swap': {post:{...secured('Атомарный обмен: moves из двух встречных передач; при конфликте ничего не меняется'),responses:okError()}},
+    '/admin/calendar': {get:{...secured('Календарь клинеров: все записи, доли площади и утверждённые графики; только администраторы'),parameters:[query('from','2026-11-01'),query('to','2026-11-30')],responses:okError()}},
+    '/admin/cancelled-sales': {get:{...secured('Отменённые счета и заказы: только администраторы'),parameters:['kind','search','dateFrom','dateTo','sort','limit','offset'].map(name=>query(name,'')),responses:okError()}},
+    '/admin/customer-crm': {get:{...secured('Клиенты CRM: только администраторы'),parameters:['search','dateFrom','dateTo','stage','account','purchase','area','notes','profile','sort','city','house','paidMin','paidMax','limit','offset'].map(name=>query(name,'')),responses:okError()}},
+    '/admin/customer-crm/{id}': {patch:{...secured('Изменить этап клиента; stage и revision обязательны'),parameters:[path('id')],responses:okError()}},
+    '/admin/customer-crm/{id}/notes': {get:{...secured('Личные заметки администраторов'),parameters:[path('id'),query('limit','50'),query('offset','0')],responses:okError()},post:{...secured('Добавить личную заметку; body — текст'),parameters:[path('id')],responses:okError()}},
+    '/admin/customer-crm/{id}/notes/{noteId}': {patch:{...secured('Редактировать личную заметку; body и revision обязательны'),parameters:[path('id'),path('noteId')],responses:okError()}},
     '/payments/bcc/return': {
       get: {summary:'Возврат с платёжной страницы BCC; статус проверяется у банка',responses:{'303':{description:'Возврат в историю платежей'}}},
       post: {summary:'Возврат BCC через форму',responses:{'303':{description:'Возврат в историю платежей'}}},
@@ -164,6 +175,7 @@ export const openApiSpec = {
         requestBody: jsonBody({ city: 'Астана', street: 'Кабанбай батыра', house: '29/2', apartment: '12', area: 70 }),
       },
     },
+    '/addresses/{id}/select': {post: {...secured('Выбрать квартиру для главной и новых покупок; пакеты и проверки других квартир сохраняются'),parameters:[path('id')],responses:okError()}},
     '/addresses/{id}': {
       patch: {
         ...secured('Обновить адрес пользователя'),
@@ -222,6 +234,7 @@ export const openApiSpec = {
         responses: okError(),
       },
     },
+    '/app/seasonal-theme': { get: { summary: 'Сезонная тема клиентского приложения', responses: okError() } },
     '/app/bootstrap': {
       get: {
         summary: 'Полный bootstrap для тонкого клиента: runtime-правила, переводы, каталог, баннеры, акции и страницы с ETag',

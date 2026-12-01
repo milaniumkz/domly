@@ -398,6 +398,9 @@ CREATE TABLE IF NOT EXISTS service_zones (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE service_zones ADD COLUMN IF NOT EXISTS covers_entire_city BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE service_zones ADD COLUMN IF NOT EXISTS city_boundary JSONB;
+
 CREATE TABLE IF NOT EXISTS cleaner_zones (
   cleaner_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
   zone_id UUID NOT NULL REFERENCES service_zones(id) ON DELETE CASCADE,
@@ -874,6 +877,15 @@ CREATE TABLE IF NOT EXISTS bonus_transactions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Uploaded verification files survive screen/process restarts without entering admin review.
+CREATE TABLE IF NOT EXISTS cleaner_verification_drafts (
+ cleaner_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+ document_type TEXT NOT NULL CHECK(document_type IN ('selfieUrl','selfieWithIdUrl','idDocumentUrl','policeClearanceUrl','psychDispenserUrl','phthisiatricianUrl','residenceProofUrl')),
+ file_id UUID NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ PRIMARY KEY(cleaner_id,document_type)
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID REFERENCES app_users(id) ON DELETE CASCADE,
@@ -1221,7 +1233,7 @@ CREATE TABLE IF NOT EXISTS moon_ai_outbox (
  installation_id UUID REFERENCES assistant_installations(id),
  chat_id UUID NOT NULL REFERENCES chats(id),
  payment_id UUID REFERENCES payments(id),
- kind TEXT NOT NULL CHECK(kind IN ('invoice','message','abandoned_checkout','inactive_signup','inactive_install')),
+ kind TEXT NOT NULL CHECK(kind IN ('invoice','message','abandoned_checkout','inactive_signup','inactive_install','area_verification','address_reverification','package_renewal')),
  dedupe_key TEXT NOT NULL UNIQUE,
  payload JSONB NOT NULL,
  state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','processing','sent','cancelled','failed','uncertain')),
@@ -1368,7 +1380,7 @@ CREATE TABLE IF NOT EXISTS area_package_adjustments (
 );
 ALTER TABLE moon_ai_outbox DROP CONSTRAINT IF EXISTS moon_ai_outbox_kind_check;
 ALTER TABLE moon_ai_outbox ADD CONSTRAINT moon_ai_outbox_kind_check
- CHECK(kind IN ('invoice','message','abandoned_checkout','inactive_signup','inactive_install','area_verification'));
+ CHECK(kind IN ('invoice','message','abandoned_checkout','inactive_signup','inactive_install','area_verification','address_reverification','package_renewal'));
 
 -- Persist immediately in the same transaction as the quality-team assignment.
 -- No customer files, phone numbers, or documents are copied into chat messages.
@@ -1660,6 +1672,86 @@ RETURNS TIMESTAMP LANGUAGE SQL IMMUTABLE AS $$
  ELSE (end_clock-start_clock)+CASE WHEN end_clock<start_clock THEN INTERVAL '1 day' ELSE INTERVAL '0 day' END END
 $$;
 
+-- Team assignments are additive: historical single-cleaner orders retain their
+-- original representation and remain executable without migration of bookings.
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS required_cleaners INTEGER NOT NULL DEFAULT 1 CHECK(required_cleaners>0);
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS labor_duration_minutes INTEGER;
+CREATE TABLE IF NOT EXISTS order_team_members (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id UUID NOT NULL REFERENCES service_orders(id) ON DELETE CASCADE,
+  cleaner_id UUID REFERENCES app_users(id),
+  slot_number INTEGER NOT NULL CHECK(slot_number>=0),
+  allocated_area NUMERIC(10,2) NOT NULL CHECK(allocated_area>=0 AND allocated_area<=250),
+  status TEXT NOT NULL DEFAULT 'reserved' CHECK(status IN ('reserved','offered','accepted','in_progress','completed')),
+  accepted_at TIMESTAMPTZ, started_at TIMESTAMPTZ, completed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(order_id,slot_number), UNIQUE(order_id,cleaner_id)
+);
+CREATE INDEX IF NOT EXISTS order_team_members_cleaner_idx ON order_team_members(cleaner_id,order_id);
+CREATE TABLE IF NOT EXISTS team_photo_reports (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id UUID NOT NULL REFERENCES service_orders(id) ON DELETE CASCADE,
+  cleaner_id UUID NOT NULL REFERENCES app_users(id),
+  photo_urls JSONB NOT NULL DEFAULT '[]',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(order_id,cleaner_id)
+);
+CREATE OR REPLACE VIEW cleaner_order_workloads AS
+ SELECT o.id,o.cleaner_id,o.scheduled_date,o.start_time,o.end_time,o.estimated_duration_minutes,o.status,
+   COALESCE(NULLIF(o.area,0),a.verified_area,a.area,0) AS area,o.total_amount
+ FROM service_orders o LEFT JOIN customer_addresses a ON a.id=o.address_id
+ WHERE o.cleaner_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM order_team_members tm WHERE tm.order_id=o.id)
+ UNION ALL
+ SELECT o.id,m.cleaner_id,o.scheduled_date,o.start_time,o.end_time,o.estimated_duration_minutes,o.status,
+   m.allocated_area AS area,
+   (FLOOR(o.total_amount*100/o.required_cleaners)+CASE WHEN m.slot_number<MOD(ROUND(o.total_amount*100)::bigint,o.required_cleaners) THEN 1 ELSE 0 END)/100 AS total_amount
+ FROM order_team_members m JOIN service_orders o ON o.id=m.order_id WHERE m.cleaner_id IS NOT NULL;
+CREATE OR REPLACE FUNCTION domly_order_has_cleaner(target_order UUID,actor UUID)
+RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
+ SELECT EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=target_order AND m.cleaner_id=actor
+   AND m.status IN ('accepted','in_progress','completed'))
+ OR EXISTS(SELECT 1 FROM service_orders o WHERE o.id=target_order AND o.cleaner_id=actor
+   AND NOT EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=o.id))
+$$;
+CREATE OR REPLACE FUNCTION domly_order_cleaner_area(target_order UUID,actor UUID)
+RETURNS NUMERIC LANGUAGE SQL STABLE AS $$
+ SELECT COALESCE((SELECT allocated_area FROM order_team_members WHERE order_id=target_order AND cleaner_id=actor),
+   (SELECT COALESCE(NULLIF(o.area,0),a.verified_area,a.area,0) FROM service_orders o LEFT JOIN customer_addresses a ON a.id=o.address_id WHERE o.id=target_order))
+$$;
+
+-- Effective by service date in Astana; retain the previous policy in November.
+CREATE OR REPLACE FUNCTION domly_cleaner_gap_minutes(service_day DATE)
+RETURNS INTEGER LANGUAGE SQL IMMUTABLE AS $$
+ SELECT CASE WHEN service_day>=DATE '2026-12-01' THEN 90 ELSE 0 END
+$$;
+CREATE OR REPLACE FUNCTION domly_cleaner_gap_allowed(cleaner UUID,service_day DATE,start_clock TIME,end_clock TIME,duration_minutes INTEGER,exclude_order UUID DEFAULT NULL)
+RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
+ SELECT NOT EXISTS(SELECT 1 FROM cleaner_order_workloads w
+ WHERE w.cleaner_id=cleaner AND w.status NOT IN ('cancelled','canceled','draft')
+ AND (w.status<>'completed' OR GREATEST(domly_cleaner_gap_minutes(service_day),domly_cleaner_gap_minutes(w.scheduled_date))>0)
+ AND (exclude_order IS NULL OR w.id<>exclude_order)
+ AND w.scheduled_date+w.start_time < cleaning_end_at(service_day,start_clock,end_clock,duration_minutes)
+   + GREATEST(domly_cleaner_gap_minutes(service_day),domly_cleaner_gap_minutes(w.scheduled_date))*INTERVAL '1 minute'
+ AND cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)
+   + GREATEST(domly_cleaner_gap_minutes(service_day),domly_cleaner_gap_minutes(w.scheduled_date))*INTERVAL '1 minute' > service_day+start_clock)
+$$;
+
+-- One policy for customer slot previews, offers and atomic assignment checks.
+-- Completed visits still consume the day's area. Exclude the edited visit once.
+CREATE OR REPLACE FUNCTION domly_cleaner_slot_allowed(cleaner UUID,service_day DATE,start_clock TIME,end_clock TIME,duration_minutes INTEGER,incoming_area NUMERIC,exclude_order UUID DEFAULT NULL)
+RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
+ SELECT incoming_area>=0 AND incoming_area<=250
+ AND domly_cleaner_gap_allowed(cleaner,service_day,start_clock,end_clock,duration_minutes,exclude_order)
+ AND EXISTS(SELECT 1 FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests wr ON wr.id=wd.request_id
+   WHERE wr.status='approved' AND wd.cleaner_id=cleaner AND wd.work_date=service_day
+   AND wd.start_time<=start_clock AND wd.end_time>=start_clock
+   AND GREATEST(cleaning_end_at(service_day,start_clock,end_clock,duration_minutes),cleaning_end_at(service_day,start_clock,end_clock,0))<=service_day+wd.end_time+INTERVAL '2 hours')
+ AND incoming_area+COALESCE((SELECT SUM(o.area)
+   FROM cleaner_order_workloads o
+   WHERE o.cleaner_id=cleaner AND o.scheduled_date=service_day
+   AND o.status NOT IN ('cancelled','draft') AND (exclude_order IS NULL OR o.id<>exclude_order)),0)<=250
+$$;
+
 -- Correct future estimates to the services actually attached to each visit.
 DO $$
 DECLARE changed_count INTEGER;
@@ -1753,3 +1845,278 @@ CREATE INDEX IF NOT EXISTS payments_paid_customer_package ON payments(customer_p
 -- Stable monthly credit allocation permits early use without reviving expired credits on cancellation.
 ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS usage_period_id UUID REFERENCES customer_package_periods(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS service_orders_usage_period ON service_orders(usage_period_id) WHERE status NOT IN ('cancelled','canceled');
+
+-- Dedicated bot ordering replay ledger. No credentials are stored here.
+CREATE TABLE IF NOT EXISTS bot_ordering_requests (
+ request_key TEXT PRIMARY KEY,
+ operation TEXT NOT NULL,
+ fingerprint TEXT NOT NULL,
+ customer_id UUID REFERENCES app_users(id),
+ response JSONB NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bot_audit_created ON audit_logs(created_at DESC) WHERE payload->>'actorKind'='bot';
+
+-- Serviceability is enforced at the database boundary, including legacy clients.
+ALTER TABLE customer_addresses ADD COLUMN IF NOT EXISTS service_status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE customer_addresses ADD COLUMN IF NOT EXISTS area_reverification_required BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE customer_addresses ADD COLUMN IF NOT EXISTS area_invalidated_at TIMESTAMPTZ;
+CREATE OR REPLACE FUNCTION domly_service_zones_enforced() RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
+ SELECT COALESCE((SELECT value='true'::jsonb FROM app_settings WHERE key='enforceServiceZones'),TRUE)
+$$;
+CREATE OR REPLACE FUNCTION domly_address_key(value TEXT) RETURNS TEXT LANGUAGE SQL IMMUTABLE AS $$
+ SELECT regexp_replace(lower(coalesce(value,'')),'[[:space:].,;\-]','','g')
+$$;
+CREATE OR REPLACE FUNCTION domly_polygon_contains(shape JSONB,lat NUMERIC,lng NUMERIC) RETURNS BOOLEAN LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE points TEXT; item JSONB; outer_ring BOOLEAN; ring_index INTEGER:=0;
+BEGIN
+ IF lat IS NULL OR lng IS NULL OR lat NOT BETWEEN -90 AND 90 OR lng NOT BETWEEN -180 AND 180 THEN RETURN FALSE; END IF;
+ IF jsonb_typeof(shape)='object' THEN
+  IF shape->>'type'='Feature' THEN RETURN domly_polygon_contains(shape->'geometry',lat,lng); END IF;
+  IF shape->>'type'='MultiPolygon' THEN
+   FOR item IN SELECT value FROM jsonb_array_elements(shape->'coordinates') LOOP
+    IF domly_polygon_contains(jsonb_build_object('type','Polygon','coordinates',item),lat,lng) THEN RETURN TRUE; END IF;
+   END LOOP;RETURN FALSE;
+  END IF;
+  IF shape->>'type'='Polygon' THEN
+   outer_ring:=FALSE;
+   FOR item IN SELECT value FROM jsonb_array_elements(shape->'coordinates') LOOP
+    IF ring_index=0 THEN outer_ring:=domly_polygon_contains(item,lat,lng);
+    ELSIF domly_polygon_contains(item,lat,lng) THEN RETURN FALSE; END IF;
+    ring_index:=ring_index+1;
+   END LOOP;RETURN outer_ring;
+  END IF;RETURN FALSE;
+ END IF;
+ IF jsonb_typeof(shape)<>'array' OR jsonb_array_length(shape)<3 THEN RETURN FALSE; END IF;
+ SELECT string_agg('('||
+  CASE WHEN jsonb_typeof(value)='array' THEN (value->>0)::numeric ELSE COALESCE(value->>'lng',value->>'longitude',value->>'_longitude')::numeric END||','||
+  CASE WHEN jsonb_typeof(value)='array' THEN (value->>1)::numeric ELSE COALESCE(value->>'lat',value->>'latitude',value->>'_latitude')::numeric END||')',',') INTO points FROM jsonb_array_elements(shape);
+ IF points IS NULL THEN RETURN FALSE; END IF;
+ RETURN point(lng::float8,lat::float8) <@ ('('||points||')')::polygon;
+EXCEPTION WHEN OTHERS THEN RETURN FALSE;
+END $$;
+CREATE OR REPLACE FUNCTION domly_city_key(value TEXT) RETURNS TEXT LANGUAGE SQL IMMUTABLE AS $$
+ SELECT CASE WHEN domly_address_key(regexp_replace(lower(coalesce(value,'')),'^(город[[:space:]]+|г[.][[:space:]]*|г[[:space:]]+)','')) IN ('астана','astana','нурсултан','nursultan','нұрсұлтан') THEN 'астана' ELSE domly_address_key(regexp_replace(lower(coalesce(value,'')),'^(город[[:space:]]+|г[.][[:space:]]*|г[[:space:]]+)','')) END
+$$;
+-- Match Russian/Kazakh street spelling and explicit street-type labels, never house prefixes.
+CREATE OR REPLACE FUNCTION domly_street_key(value TEXT) RETURNS TEXT LANGUAGE SQL IMMUTABLE AS $$
+ SELECT regexp_replace(regexp_replace(' '||domly_normalize_address(value)||' ',
+  ' (проспект|пр т|прт|пр|улица|ул|дангили|дангил|кошеси|коше|бульвар|бул|переулок|пер|шоссе) ', ' ', 'g'), '[[:space:]]+', '', 'g')
+$$;
+-- A city-wide policy accepts manually entered city addresses, while explicit
+-- rural settlements and supplied points beyond the city boundary stay excluded.
+CREATE OR REPLACE FUNCTION domly_rural_service_location(city_value TEXT,settlement_value TEXT,street_value TEXT) RETURNS BOOLEAN LANGUAGE SQL IMMUTABLE AS $$
+ SELECT (NULLIF(trim(coalesce(settlement_value,'')),'') IS NOT NULL AND domly_city_key(settlement_value)<>domly_city_key(city_value))
+ OR lower(trim(coalesce(street_value,''))) ~ '^(пос[её]лок|пос[.]|п[.]|пгт|село|с[.]|аул|ауыл|кент|village|settlement)([[:space:].,]|$)'
+ OR (domly_city_key(city_value)='астана' AND domly_normalize_address(street_value) ~ '^(косшы|косши|kosshy|qosshy|коянди|караоткель|караоткел|каражар|талапкер)([[:space:],.]|$)')
+$$;
+CREATE OR REPLACE FUNCTION domly_location_in_service_zone(city_value TEXT,street_value TEXT,house_value TEXT,lat NUMERIC,lng NUMERIC) RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM service_zones z WHERE z.active AND z.covers_entire_city AND domly_city_key(z.city)=domly_city_key(city_value))
+ THEN NOT domly_rural_service_location(city_value,NULL,street_value)
+ AND NULLIF(trim(coalesce(street_value,'')),'') IS NOT NULL AND NULLIF(trim(coalesce(house_value,'')),'') IS NOT NULL
+ AND EXISTS(SELECT 1 FROM service_zones z WHERE z.active AND z.covers_entire_city AND domly_city_key(z.city)=domly_city_key(city_value)
+   AND ((lat IS NULL AND lng IS NULL) OR domly_polygon_contains(COALESCE(z.city_boundary,z.polygon),lat,lng)))
+ ELSE (EXISTS(SELECT 1 FROM connected_houses h JOIN service_zones z ON z.id=h.zone_id
+  WHERE h.active AND z.active AND domly_city_key(h.city)=domly_city_key(city_value)
+   AND domly_city_key(z.city)=domly_city_key(city_value)
+   AND (domly_street_key(h.street_ru)=domly_street_key(street_value) OR (NULLIF(h.street_kk,'') IS NOT NULL AND domly_street_key(h.street_kk)=domly_street_key(street_value)))
+   AND domly_street_key(street_value)<>'' AND domly_address_key(h.house)=domly_address_key(house_value))
+ OR EXISTS(SELECT 1 FROM service_zones z WHERE z.active AND domly_city_key(z.city)=domly_city_key(city_value) AND domly_polygon_contains(z.polygon,lat,lng))) END
+$$;
+CREATE OR REPLACE FUNCTION domly_service_location_allowed(city_value TEXT,settlement_value TEXT,street_value TEXT,house_value TEXT,lat NUMERIC,lng NUMERIC) RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
+ SELECT domly_location_in_service_zone(city_value,street_value,house_value,lat,lng)
+ AND NOT (EXISTS(SELECT 1 FROM service_zones z WHERE z.active AND z.covers_entire_city AND domly_city_key(z.city)=domly_city_key(city_value))
+ AND domly_rural_service_location(city_value,settlement_value,street_value))
+$$;
+CREATE OR REPLACE FUNCTION domly_assert_service_address(address_uuid UUID,require_area BOOLEAN DEFAULT TRUE) RETURNS VOID LANGUAGE plpgsql AS $$
+DECLARE a customer_addresses%ROWTYPE;
+BEGIN
+ IF NOT domly_service_zones_enforced() THEN RETURN; END IF;
+ SELECT * INTO a FROM customer_addresses WHERE id=address_uuid;
+ IF NOT FOUND OR a.service_status='needs_new_address' OR NOT domly_service_location_allowed(a.city,a.settlement,a.street,a.house,a.latitude,a.longitude) THEN
+  RAISE EXCEPTION USING ERRCODE='PZ001',MESSAGE='Адрес вне активных зон обслуживания. Можно отправить только заявку на подключение адреса.';
+ END IF;
+ IF a.area_reverification_required AND (require_area OR EXISTS(SELECT 1 FROM app_users WHERE id=a.user_id AND settings->>'requiresAddressReverification'='true')) THEN
+  RAISE EXCEPTION USING ERRCODE='PZ002',MESSAGE='После изменения адреса загрузите новый технический план и подтвердите площадь нового адреса.';
+ END IF;
+END $$;
+CREATE OR REPLACE FUNCTION domly_service_order_zone_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.status::text IN ('cancelled','canceled','completed') THEN RETURN NEW; END IF;
+ IF TG_OP='INSERT' THEN PERFORM domly_assert_service_address(NEW.address_id,TRUE);
+ ELSIF NEW.address_id IS DISTINCT FROM OLD.address_id OR NEW.scheduled_date IS DISTINCT FROM OLD.scheduled_date
+  OR NEW.start_time IS DISTINCT FROM OLD.start_time THEN
+  PERFORM domly_assert_service_address(NEW.address_id,TRUE);
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS service_order_zone_guard ON service_orders;
+CREATE TRIGGER service_order_zone_guard BEFORE INSERT OR UPDATE ON service_orders FOR EACH ROW EXECUTE FUNCTION domly_service_order_zone_guard();
+CREATE OR REPLACE FUNCTION domly_package_zone_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='INSERT' OR NEW.address_id IS DISTINCT FROM OLD.address_id THEN PERFORM domly_assert_service_address(NEW.address_id,FALSE); END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS package_zone_guard ON customer_packages;
+CREATE TRIGGER package_zone_guard BEFORE INSERT OR UPDATE ON customer_packages FOR EACH ROW EXECUTE FUNCTION domly_package_zone_guard();
+CREATE OR REPLACE FUNCTION domly_address_change_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+ IF NOT domly_service_zones_enforced() THEN RETURN NEW; END IF;
+ IF TG_OP='INSERT' THEN
+  IF EXISTS(SELECT 1 FROM app_users WHERE id=NEW.user_id AND settings->>'requiresAddressReverification'='true') THEN NEW.area_reverification_required:=TRUE;NEW.area_invalidated_at:=NOW();NEW.verified_area:=NULL; END IF;
+  NEW.service_status:=CASE WHEN domly_service_location_allowed(NEW.city,NEW.settlement,NEW.street,NEW.house,NEW.latitude,NEW.longitude) THEN 'active' ELSE 'outside_service_area' END;
+  RETURN NEW;
+ END IF;
+ IF (domly_address_key(NEW.city),domly_address_key(NEW.settlement),domly_address_key(NEW.street),domly_address_key(NEW.house),domly_address_key(NEW.apartment))
+  IS DISTINCT FROM (domly_address_key(OLD.city),domly_address_key(OLD.settlement),domly_address_key(OLD.street),domly_address_key(OLD.house),domly_address_key(OLD.apartment)) THEN
+  NEW.verified_area:=NULL;
+  NEW.area_reverification_required:=OLD.area_reverification_required OR OLD.verified_area IS NOT NULL OR OLD.service_status='needs_new_address';
+  NEW.area_invalidated_at:=NOW();
+  IF (domly_address_key(NEW.city),domly_address_key(NEW.settlement),domly_address_key(NEW.street),domly_address_key(NEW.house)) IS DISTINCT FROM (domly_address_key(OLD.city),domly_address_key(OLD.settlement),domly_address_key(OLD.street),domly_address_key(OLD.house)) AND NEW.latitude IS NOT DISTINCT FROM OLD.latitude AND NEW.longitude IS NOT DISTINCT FROM OLD.longitude THEN NEW.latitude:=NULL;NEW.longitude:=NULL; END IF;
+  NEW.service_status:=CASE WHEN domly_service_location_allowed(NEW.city,NEW.settlement,NEW.street,NEW.house,NEW.latitude,NEW.longitude) THEN 'active' ELSE 'outside_service_area' END;
+ ELSIF NEW.verified_area IS NOT NULL AND OLD.area_reverification_required THEN
+  IF OLD.service_status='needs_new_address' OR NOT domly_service_location_allowed(OLD.city,OLD.settlement,OLD.street,OLD.house,OLD.latitude,OLD.longitude) THEN RAISE EXCEPTION USING ERRCODE='PZ001',MESSAGE='Сначала укажите адрес в активной зоне.'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM quality_check_requests q JOIN files f ON f.id=q.document_file_id
+   WHERE q.address_id=OLD.id AND q.customer_id=OLD.user_id AND q.status NOT IN ('rejected','cancelled')
+    AND f.owner_id=OLD.user_id AND f.created_at>=OLD.area_invalidated_at) THEN
+   RAISE EXCEPTION USING ERRCODE='PZ002',MESSAGE='Для нового адреса требуется новый технический план.';
+  END IF;
+  NEW.area_reverification_required:=FALSE;
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS address_change_guard ON customer_addresses;
+CREATE TRIGGER address_change_guard BEFORE INSERT OR UPDATE ON customer_addresses FOR EACH ROW EXECUTE FUNCTION domly_address_change_guard();
+ALTER TABLE moon_ai_outbox DROP CONSTRAINT IF EXISTS moon_ai_outbox_kind_check;
+ALTER TABLE moon_ai_outbox ADD CONSTRAINT moon_ai_outbox_kind_check CHECK(kind IN ('invoice','message','abandoned_checkout','inactive_signup','inactive_install','area_verification','address_reverification','package_renewal'));
+
+CREATE OR REPLACE FUNCTION domly_payment_zone_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE address_uuid UUID;
+BEGIN
+ IF NEW.status::text IN ('paid','refunded','rejected','cancelled') THEN RETURN NEW; END IF;
+ -- Existing cleaning orders may still be paid for and completed after coverage changes.
+ IF NEW.order_id IS NOT NULL THEN RETURN NEW; END IF;
+ IF NEW.customer_package_id IS NOT NULL THEN SELECT address_id INTO address_uuid FROM customer_packages WHERE id=NEW.customer_package_id;
+ ELSIF NEW.order_id IS NOT NULL THEN SELECT address_id INTO address_uuid FROM service_orders WHERE id=NEW.order_id; END IF;
+ IF address_uuid IS NOT NULL THEN PERFORM domly_assert_service_address(address_uuid,FALSE); END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS payment_zone_guard ON payments;
+CREATE TRIGGER payment_zone_guard BEFORE INSERT OR UPDATE ON payments FOR EACH ROW EXECUTE FUNCTION domly_payment_zone_guard();
+
+-- Older engine endpoints must not bypass the service-address checks.
+CREATE OR REPLACE FUNCTION domly_legacy_zone_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+ IF NOT domly_service_zones_enforced() THEN RETURN NEW; END IF;
+ IF to_jsonb(NEW)->>'status' IN ('CANCELLED','COMPLETED','cancelled','completed') THEN RETURN NEW; END IF;
+ IF TG_OP='INSERT' THEN PERFORM domly_assert_service_address(NEW.apartment_id,TRUE);
+ ELSIF NEW.apartment_id IS DISTINCT FROM OLD.apartment_id OR to_jsonb(NEW)->>'date' IS DISTINCT FROM to_jsonb(OLD)->>'date' OR to_jsonb(NEW)->>'start_time' IS DISTINCT FROM to_jsonb(OLD)->>'start_time' THEN
+  PERFORM domly_assert_service_address(NEW.apartment_id,TRUE);
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS legacy_order_zone_guard ON orders;
+CREATE TRIGGER legacy_order_zone_guard BEFORE INSERT OR UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION domly_legacy_zone_guard();
+DROP TRIGGER IF EXISTS legacy_package_zone_guard ON user_packages;
+CREATE TRIGGER legacy_package_zone_guard BEFORE INSERT OR UPDATE ON user_packages FOR EACH ROW EXECUTE FUNCTION domly_legacy_zone_guard();
+DROP TRIGGER IF EXISTS legacy_custom_package_zone_guard ON custom_packages;
+CREATE TRIGGER legacy_custom_package_zone_guard BEFORE INSERT OR UPDATE ON custom_packages FOR EACH ROW EXECUTE FUNCTION domly_legacy_zone_guard();
+DROP TRIGGER IF EXISTS legacy_calendar_zone_guard ON scheduled_cleanings;
+CREATE TRIGGER legacy_calendar_zone_guard BEFORE INSERT OR UPDATE ON scheduled_cleanings FOR EACH ROW EXECUTE FUNCTION domly_legacy_zone_guard();
+-- Zone checks belong to new bookings, not fulfilment of existing orders.
+DROP TRIGGER IF EXISTS offer_zone_guard ON order_offers;
+
+CREATE OR REPLACE FUNCTION domly_quality_address_proof_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE changed_at TIMESTAMPTZ;
+BEGIN
+ IF NOT domly_service_zones_enforced() OR NEW.status<>'approved' THEN RETURN NEW; END IF;
+ SELECT area_invalidated_at INTO changed_at FROM customer_addresses WHERE id=NEW.address_id;
+ IF changed_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM files WHERE id=NEW.document_file_id AND owner_id=NEW.customer_id AND created_at>=changed_at) THEN
+  RAISE EXCEPTION USING ERRCODE='PZ002',MESSAGE='Документ относится к старому адресу. Загрузите новый технический план.';
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS quality_address_proof_guard ON quality_check_requests;
+CREATE TRIGGER quality_address_proof_guard BEFORE INSERT OR UPDATE ON quality_check_requests FOR EACH ROW EXECUTE FUNCTION domly_quality_address_proof_guard();
+
+-- Administrative CRM data is separate from all customer-facing profile payloads.
+CREATE TABLE IF NOT EXISTS admin_customer_crm (
+ customer_id UUID PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+ stage TEXT NOT NULL DEFAULT 'new' CHECK(stage IN ('new','working','purchased','refused','processed')),
+ revision INTEGER NOT NULL DEFAULT 1,
+ updated_by UUID REFERENCES app_users(id) ON DELETE SET NULL,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS admin_customer_crm_stage_idx ON admin_customer_crm(stage);
+CREATE TABLE IF NOT EXISTS admin_customer_notes (
+ id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+ customer_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+ author_id UUID REFERENCES app_users(id) ON DELETE SET NULL,
+ updated_by UUID REFERENCES app_users(id) ON DELETE SET NULL,
+ body TEXT NOT NULL CHECK(char_length(body) BETWEEN 1 AND 10000),
+ revision INTEGER NOT NULL DEFAULT 1,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS admin_customer_notes_customer_idx ON admin_customer_notes(customer_id,created_at DESC,id);
+
+-- Reuse the native WhatsApp delivery outbox, including opt-out and pause handling.
+ALTER TABLE moon_ai_outbox DROP CONSTRAINT IF EXISTS moon_ai_outbox_kind_check;
+ALTER TABLE moon_ai_outbox ADD CONSTRAINT moon_ai_outbox_kind_check
+ CHECK(kind IN ('invoice','message','abandoned_checkout','inactive_signup','inactive_install','area_verification','address_reverification','package_renewal'));
+
+
+-- Backfill received-review notification links for already installed Pro clients.
+UPDATE notifications n SET target_type='user',target_id='review:'||r.id::text,
+ body_ru='Оценка: '||r.rating::text||' из 5.'||CASE WHEN NULLIF(trim(r.comment),'') IS NULL THEN '' ELSE E'\n'||left(trim(r.comment),600) END||E'\nОтзывы: Профиль → Рейтинг.',
+ body_kk='Баға: 5 ішінен '||r.rating::text||'.'||CASE WHEN NULLIF(trim(r.comment),'') IS NULL THEN '' ELSE E'\n'||left(trim(r.comment),600) END||E'\nПікірлер: Профиль → Рейтинг.'
+FROM reviews r WHERE n.target_type='review' AND n.target_id=r.id::text
+ AND n.user_id=r.cleaner_id AND r.author_role='customer';
+-- End received-review notification backfill.
+
+-- Temporary expiry campaigns are reversible; each completed pause extends deadlines once.
+INSERT INTO app_settings(key,value) VALUES('packageExpiryPromotion','{"intervals":[]}'::jsonb) ON CONFLICT(key) DO NOTHING;
+ALTER TABLE customer_packages ADD COLUMN IF NOT EXISTS expiry_pause_offsets JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- Administrator-created push broadcasts: immutable content and request-key deduplication.
+CREATE TABLE IF NOT EXISTS admin_push_campaigns (
+ id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+ created_by UUID REFERENCES app_users(id) ON DELETE SET NULL,
+ request_key TEXT NOT NULL,
+ audience TEXT NOT NULL CHECK(audience IN ('customer','cleaner','all')),
+ title TEXT NOT NULL,
+ body TEXT NOT NULL,
+ recipient_count INTEGER NOT NULL DEFAULT 0 CHECK(recipient_count>=0),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ UNIQUE(created_by,request_key)
+);
+CREATE INDEX IF NOT EXISTS idx_admin_push_campaigns_created ON admin_push_campaigns(created_at DESC,id);
+CREATE INDEX IF NOT EXISTS idx_notifications_campaign_dedupe ON notifications(dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+-- Half-hour booking choices, published through runtime settings to installed apps.
+-- Keep custom late slots; change the default once, without resetting later admin edits.
+DO $$
+BEGIN
+ INSERT INTO app_settings(key,value) VALUES('bookingHalfHourChoicesV1','true'::jsonb) ON CONFLICT DO NOTHING;
+ IF FOUND THEN
+  INSERT INTO app_settings(key,value)
+  VALUES('slotStartTimes',(SELECT jsonb_agg(to_char(t,'HH24:MI') ORDER BY t)
+   FROM generate_series(TIMESTAMP '2000-01-01 10:00',TIMESTAMP '2000-01-01 18:00',INTERVAL '30 minutes') t))
+  ON CONFLICT(key) DO UPDATE SET value=(
+   SELECT jsonb_agg(clock ORDER BY clock) FROM (
+    SELECT DISTINCT clock FROM jsonb_array_elements_text(EXCLUDED.value || app_settings.value) clock
+    WHERE clock ~ '^(1[0-9]|2[0-3]):[0-5][0-9]$'
+   ) choices);
+ END IF;
+END $$;
+
+-- Administrator-only acknowledgements; excluded from public application settings.
+CREATE TABLE IF NOT EXISTS admin_notice_reviews (
+ admin_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+ notice_kind TEXT NOT NULL,
+ entity_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+ reviewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ PRIMARY KEY(admin_id,notice_kind,entity_id)
+);
+
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS manual_dispatch BOOLEAN NOT NULL DEFAULT FALSE;

@@ -1,3 +1,5 @@
+import '../../ui/customer_apartments_card.dart';
+import '../../utils/customer_apartments.dart';
 import '../../ui/customer_package_balances.dart';
 import '../../ui/customer_progress_info.dart';
 import '../../theme/domly_palette.dart';
@@ -12,6 +14,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../services/address_search_service.dart';
 import '../../services/firestore_data_service.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../admin_web/widgets/osm_point_picker.dart';
 import '../common/legal_document_screen.dart';
@@ -94,8 +97,8 @@ class ProfileScreen extends StatelessWidget {
             }
 
             final profile = profileSnap.data ?? <String, dynamic>{};
-            final subscriptions =
-                subscriptionsSnap.data ?? <Map<String, dynamic>>[];
+            final subscriptions = forSelectedApartment(
+                subscriptionsSnap.data ?? <Map<String, dynamic>>[], profile);
             final activeSubscription =
                 subscriptions.cast<Map<String, dynamic>?>().firstWhere(
                       (item) =>
@@ -141,6 +144,14 @@ class ProfileScreen extends StatelessWidget {
                                     height: 27 / 20,
                                   ),
                                 ),
+                                if (CustomerNewYear.enabledOf(context)) ...[
+                                  const Spacer(),
+                                  const SizedBox(
+                                    width: 75,
+                                    height: 26,
+                                    child: NewYearOrnaments(width: 75),
+                                  ),
+                                ],
                               ],
                             ),
                             const SizedBox(height: 10),
@@ -451,6 +462,8 @@ class ProfileScreen extends StatelessWidget {
                               ],
                             ),
                             const SizedBox(height: 20),
+                            _apartmentsCard(context, data, profile),
+                            const SizedBox(height: 20),
                             ProfileSummaryCard(
                               height: 260,
                               padding: const EdgeInsets.fromLTRB(3, 11, 3, 17),
@@ -490,6 +503,7 @@ class ProfileScreen extends StatelessWidget {
                                       context,
                                       '/client/area-confirmation',
                                       arguments: {
+                                        'addressId': profile['addressId'],
                                         'area': profile['area'] ??
                                             profile['apartmentArea'] ??
                                             profile['actualArea'] ??
@@ -656,6 +670,46 @@ class ProfileScreen extends StatelessWidget {
       return null;
     }
     return DateTime(year, month, day);
+  }
+
+  static Widget _apartmentsCard(
+    BuildContext context,
+    FirestoreDataService data,
+    Map<String, dynamic> profile,
+  ) {
+    return CustomerApartmentsCard(
+      addresses: (profile['addresses'] as List? ?? const [])
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList(),
+      selectedId: selectedApartmentId(profile),
+      onSelect: (address) async {
+        try {
+          await data.selectCustomerApartment(address['addressId'].toString());
+        } catch (_) {
+          if (context.mounted) {
+            showDomlySnackBar(
+              context,
+              title: 'Не удалось выбрать квартиру',
+              type: DomlySnackBarType.error,
+            );
+          }
+        }
+      },
+      onEdit: (address) =>
+          openProfileEditor(context, data, {...profile, ...address}),
+      onVerify: (address) => Navigator.pushNamed(
+        context,
+        '/client/area-confirmation',
+        arguments: {'addressId': address['addressId'], 'area': address['area']},
+      ),
+      onAdd: () => openProfileEditor(context, data, {
+        'name': profile['name'],
+        'fullName': profile['fullName'],
+        'phone': profile['phone'],
+        'city': 'Астана',
+      }, addApartment: true),
+    );
   }
 
   static String _addressSummary(Map<String, dynamic> profile) {
@@ -908,6 +962,7 @@ class ProfileScreen extends StatelessWidget {
     Map<String, dynamic> profile, {
     bool requireCompletion = false,
     bool stayInCurrentFlow = false,
+    bool addApartment = false,
   }) async {
     final pageContext = context;
     var saving = false;
@@ -1523,8 +1578,10 @@ class ProfileScreen extends StatelessWidget {
                               var houseId = (house?['id'] ?? '').toString();
                               var houseStatus =
                                   (house?['status'] ?? '').toString();
-                              await data.updateCustomerProfile({
+                              final savedAddressId = await data.updateCustomerProfile({
                                 'name': nameController.text.trim(),
+                                'addApartment': addApartment,
+                                if (!addApartment) 'addressId': profile['addressId'],
                                 'initialArea': area,
                                 'actualArea': area,
                                 'residentialComplex': residentialText,
@@ -1600,6 +1657,7 @@ class ProfileScreen extends StatelessWidget {
                                   pageContext,
                                   '/client/area-confirmation',
                                   arguments: {
+                                    'addressId': savedAddressId,
                                     'initialArea': area,
                                     'actualArea': area,
                                     'forceTechPlanPrompt': true,

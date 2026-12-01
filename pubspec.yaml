@@ -3,7 +3,7 @@ description: Премиальное приложение для регулярн
 
 publish_to: 'none'
 
-version: 1.0.20+31
+version: 1.0.24+36
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -43,6 +43,10 @@ flutter:
   assets:
     - assets/logo.png
     - assets/logo_pro.png
+    - assets/admin_planner/
+    - assets/seasonal/
+    - assets/fonts/Roboto-Variable.ttf
+    - assets/fonts/Roboto-OFL.txt
 
   fonts:
     - family: DomlyCurrency

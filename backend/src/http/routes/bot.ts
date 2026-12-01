@@ -1,14 +1,21 @@
 import {Router} from 'express';
+import {serviceCoverageRouter} from './serviceCoverage';
+import {botAuditRouter} from './botAudit';
+import {botAuditContext,botAuditSnapshot} from '../../modules/botAudit';
 import path from 'node:path';
 import {asyncHandler,ok,ApiError} from '../../common/api';
 import {Database} from '../../infrastructure/db/Database';
 import {NotificationService} from '../../modules/domainServices';
 import {verifyMoonToken} from '../../modules/moonAi';
 import {botCatalog,botCustomerContext,botConfirmArea,botScheduleVisit,optionalId} from '../../modules/botIntegration';
+import {auditBot} from '../../modules/botOrdering';
+import {randomUUID} from 'node:crypto';
 import {packageQuote} from '../../modules/packageQuote';
 
 export function botRouter(db:Database,notifications:NotificationService) {
   const router=Router();
+  router.use(serviceCoverageRouter(db,notifications));
+  router.use(botAuditRouter(db));
   router.get('/integrations/moon-ai/docs/:file',asyncHandler(async(req,res)=>{
     const files:Record<string,string>={'catalog.pdf':'domly-bot-catalog.pdf','area-verification.pdf':'domly-bot-area-verification.pdf','customer-mobile-guide.pdf':'domly-customer-mobile-guide.pdf','customer-mobile-guide.md':'domly-customer-mobile-guide.md'};
     const filename=files[String(req.params.file)];
@@ -18,7 +25,16 @@ export function botRouter(db:Database,notifications:NotificationService) {
   const protectedRoute=(handler:any)=>asyncHandler(async(req,res)=>{
     verifyMoonToken(req.headers);
     res.set('Cache-Control','no-store');
-    ok(res,await handler(req));
+    const requestId=randomUUID();
+    const operation=req.path.split('/').slice(-2).join('.');
+    try{
+      const result=await handler(req);
+      await auditBot(db,operation,{requestId,result:'success',context:botAuditContext(req.method==='GET'?req.query:req.body),snapshot:botAuditSnapshot(result)});
+      ok(res,result);
+    }catch(error){
+      await auditBot(db,operation,{requestId,context:botAuditContext(req.method==='GET'?req.query:req.body),result:'error',code:error instanceof ApiError?error.code:'internal_error'});
+      throw error;
+    }
   });
   router.get('/integrations/moon-ai/catalog',protectedRoute((req:any)=>botCatalog(db,req.query.area)));
   router.post('/integrations/moon-ai/catalog/quote',protectedRoute(async(req:any)=>{

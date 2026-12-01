@@ -374,6 +374,14 @@
     ]
   },
   {
+    "key": "t_1545ae442c0fdc2b",
+    "source": "{area} м² · {status}",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
     "key": "t_c13022ccad3b0530",
     "source": "{count} уборки в месяц",
     "locations": [
@@ -447,7 +455,8 @@
     "key": "t_cfa4f93634dd9415",
     "source": "{p0} за 1 уборку",
     "locations": [
-      "lib/screens/client/calculator_screen.dart"
+      "lib/screens/client/calculator_screen.dart",
+      "lib/ui/calculator_package_option.dart"
     ]
   },
   {
@@ -688,6 +697,13 @@
     "source": "{p0} ₸ за уборку × {p1}",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c4fcb709179cea7e",
+    "source": "{p0} ₸/м²",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
     ]
   },
   {
@@ -999,7 +1015,8 @@
     "key": "t_e3d51fe3b4daab57",
     "source": "Без допуслуг",
     "locations": [
-      "lib/screens/client/training_order_screen.dart"
+      "lib/screens/client/training_order_screen.dart",
+      "lib/ui/calculator_package_option.dart"
     ]
   },
   {
@@ -2635,6 +2652,13 @@
     ]
   },
   {
+    "key": "t_0d73ac688ec2ea25",
+    "source": "Да, уборка началась",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
+    ]
+  },
+  {
     "key": "t_9c714cf25e2c2da3",
     "source": "Далее",
     "locations": [
@@ -2886,13 +2910,6 @@
     ]
   },
   {
-    "key": "t_d23beadf7fa7a4bb",
-    "source": "Для каждого адреса будет свой сценарий: ожидание подключения или оформление уборки.",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
-    ]
-  },
-  {
     "key": "t_735fbb4d797719e9",
     "source": "Для новых допуслуг нужен номер KASPI.KZ.",
     "locations": [
@@ -2949,13 +2966,6 @@
     ]
   },
   {
-    "key": "t_f95357d6cffeb33c",
-    "source": "До подключения осталось: {p0} · Сейчас {p1} из {p2}",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
-    ]
-  },
-  {
     "key": "t_ad5c894771e1f6f8",
     "source": "До следующего статуса осталось {p0} уборки",
     "locations": [
@@ -3005,6 +3015,13 @@
     "source": "Добавить ещё фото",
     "locations": [
       "lib/screens/common/complaint_screen.dart"
+    ]
+  },
+  {
+    "key": "t_8000c24184bf2cfd",
+    "source": "Добавить квартиру",
+    "locations": [
+      "lib/ui/customer_apartments_card.dart"
     ]
   },
   {
@@ -3079,6 +3096,13 @@
     ]
   },
   {
+    "key": "t_87599b3610a144b4",
+    "source": "Дождитесь расчета стоимости",
+    "locations": [
+      "lib/ui/calculator_package_option.dart"
+    ]
+  },
+  {
     "key": "t_10b6121f90a5f1f3",
     "source": "Дождитесь счёта в Kaspi.",
     "locations": [
@@ -3133,13 +3157,6 @@
     "source": "Дом добавлен в очередь на подключение.",
     "locations": [
       "lib/screens/client/house_waitlist_screen.dart"
-    ]
-  },
-  {
-    "key": "t_fe27bc2a7d306b63",
-    "source": "Дом ожидает подключения",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
     ]
   },
   {
@@ -3815,6 +3832,14 @@
     ]
   },
   {
+    "key": "t_a01246acbd476225",
+    "source": "Ждём подтверждения клиента",
+    "locations": [
+      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
+      "lib/utils/cleaning_start.dart"
+    ]
+  },
+  {
     "key": "t_4c3938bbe42c476d",
     "source": "Желаемая дата",
     "locations": [
@@ -4067,6 +4092,13 @@
     ]
   },
   {
+    "key": "t_2534ee051544a077",
+    "source": "Заказ №{number}",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
     "key": "t_0d1dace4b2fad930",
     "source": "Заказ №{p0}",
     "locations": [
@@ -4249,6 +4281,13 @@
     ]
   },
   {
+    "key": "t_a61666c25677380d",
+    "source": "Запись принята",
+    "locations": [
+      "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
     "key": "t_307b94aec7d3796f",
     "source": "Запланировано",
     "locations": [
@@ -4308,7 +4347,8 @@
     "key": "t_c0b642b70b7a1e3e",
     "source": "Заполните площадь в профиле",
     "locations": [
-      "lib/screens/client/calculator_screen.dart"
+      "lib/screens/client/calculator_screen.dart",
+      "lib/ui/calculator_package_option.dart"
     ]
   },
   {
@@ -4336,6 +4376,7 @@
     "key": "t_e7118115c291ec5a",
     "source": "Запрос отправлен клиенту",
     "locations": [
+      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart"
     ]
   },
@@ -4604,6 +4645,13 @@
     ]
   },
   {
+    "key": "t_9d809f884b63cdec",
+    "source": "Изменить",
+    "locations": [
+      "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
     "key": "t_9621cc690df00b89",
     "source": "Изменить дату",
     "locations": [
@@ -4717,7 +4765,9 @@
     "key": "t_6d621b2d98173c52",
     "source": "Информация по пакету",
     "locations": [
-      "lib/screens/client/package_selection_screen.dart"
+      "lib/screens/client/calculator_screen.dart",
+      "lib/screens/client/package_selection_screen.dart",
+      "lib/ui/calculator_package_option.dart"
     ]
   },
   {
@@ -4760,6 +4810,21 @@
     "source": "Исполнитель будет назначен",
     "locations": [
       "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_3707e8b1a00018e0",
+    "source": "Исполнитель свяжется с вами",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/screens/client/orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_650b51b6e25839f6",
+    "source": "Исполнитель свяжется с вами, чтобы уточнить детали заказа.",
+    "locations": [
+      "lib/ui/customer_home_reference.dart"
     ]
   },
   {
@@ -4940,6 +5005,7 @@
     "key": "t_8866dd1a6a38df30",
     "source": "Итого: {price}",
     "locations": [
+      "lib/ui/calculator_package_option.dart",
       "lib/ui/order_addon_price.dart"
     ]
   },
@@ -5148,6 +5214,20 @@
     "source": "Квартира для заказа",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
+    ]
+  },
+  {
+    "key": "t_5eb2f6fe946141a3",
+    "source": "Квартира для уборки",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c6e8a59428dbf8c2",
+    "source": "Квартира не найдена. Обновите профиль.",
+    "locations": [
+      "lib/services/firestore_data_service.dart"
     ]
   },
   {
@@ -5822,6 +5902,13 @@
     ]
   },
   {
+    "key": "t_26bd1db7ce67e957",
+    "source": "Мои квартиры",
+    "locations": [
+      "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
     "key": "t_1b81415a8103dada",
     "source": "Мои пакеты",
     "locations": [
@@ -6219,7 +6306,8 @@
     "key": "t_bc20cb680aa47094",
     "source": "Начать уборку",
     "locations": [
-      "lib/screens/cleaner/cleaner_orders_screen.dart"
+      "lib/screens/cleaner/cleaner_orders_screen.dart",
+      "lib/utils/cleaning_start.dart"
     ]
   },
   {
@@ -6425,6 +6513,15 @@
     "source": "Не подтверждена",
     "locations": [
       "lib/utils/customer_home_state.dart"
+    ]
+  },
+  {
+    "key": "t_bbf1fabee3c1d467",
+    "source": "Не удалось выбрать квартиру",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/screens/client/package_selection_screen.dart",
+      "lib/screens/client/profile_screen.dart"
     ]
   },
   {
@@ -7218,6 +7315,13 @@
     ]
   },
   {
+    "key": "t_52866a97046a067c",
+    "source": "Нет, ещё не началась",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
+    ]
+  },
+  {
     "key": "t_c4637e7957f5a72b",
     "source": "Низкий гонг",
     "locations": [
@@ -7353,6 +7457,13 @@
     "locations": [
       "lib/screens/common/kaspi_invoice_request_dialog.dart",
       "lib/screens/phone_auth_screen.dart"
+    ]
+  },
+  {
+    "key": "t_ed08277fb175c2d9",
+    "source": "Норма: {p0} м² • Максимум: {p1} м²",
+    "locations": [
+      "lib/screens/cleaner/cleaner_calendar_screen.dart"
     ]
   },
   {
@@ -8066,7 +8177,8 @@
     "source": "Ответ отправлен",
     "locations": [
       "lib/screens/client/orders_screen.dart",
-      "lib/screens/common/notifications_screen.dart"
+      "lib/screens/common/notifications_screen.dart",
+      "lib/ui/customer_cleaning_start_prompt.dart"
     ]
   },
   {
@@ -8517,6 +8629,13 @@
     ]
   },
   {
+    "key": "t_6f04562e97313f05",
+    "source": "Отправляем ответ...",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
+    ]
+  },
+  {
     "key": "t_31e5a64c94a1be8e",
     "source": "Отправляем согласование...",
     "locations": [
@@ -8745,6 +8864,7 @@
       "lib/screens/client/package_selection_screen.dart",
       "lib/screens/client/training_order_screen.dart",
       "lib/services/firestore_data_service.dart",
+      "lib/ui/calculator_package_option.dart",
       "lib/ui/customer_package_balances.dart",
       "lib/utils/package_catalog_utils.dart"
     ]
@@ -8819,6 +8939,13 @@
     "source": "Пакеты",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
+    ]
+  },
+  {
+    "key": "t_86e1d04b5ec3a1a6",
+    "source": "Пакеты и остаток уборок показываются отдельно для выбранной квартиры.",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
     ]
   },
   {
@@ -9017,6 +9144,14 @@
     ]
   },
   {
+    "key": "t_e4dfec9159b0e54b",
+    "source": "Площадь не подтверждена",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
     "key": "t_82f2d2158948cabd",
     "source": "Площадь подтверждается отдельно",
     "locations": [
@@ -9027,7 +9162,9 @@
     "key": "t_6f06c2a8fd9dfd39",
     "source": "Площадь подтверждена",
     "locations": [
-      "lib/screens/client/area_confirmation_screen.dart"
+      "lib/screens/client/area_confirmation_screen.dart",
+      "lib/screens/client/client_home_screen.dart",
+      "lib/ui/customer_apartments_card.dart"
     ]
   },
   {
@@ -9105,7 +9242,8 @@
     "key": "t_9e506acb19ac1796",
     "source": "Повторить",
     "locations": [
-      "lib/screens/common/assistant_guest_screen.dart"
+      "lib/screens/common/assistant_guest_screen.dart",
+      "lib/ui/calculator_package_option.dart"
     ]
   },
   {
@@ -9281,6 +9419,13 @@
     ]
   },
   {
+    "key": "t_aa4341850d3073ad",
+    "source": "Подтвердите начало уборки",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
+    ]
+  },
+  {
     "key": "t_0f8be47a3580d70a",
     "source": "Подтвердите площадь документом.",
     "locations": [
@@ -9335,7 +9480,8 @@
     "source": "Подтвердить площадь",
     "locations": [
       "lib/screens/client/area_confirmation_screen.dart",
-      "lib/screens/client/profile_screen.dart"
+      "lib/screens/client/profile_screen.dart",
+      "lib/ui/customer_apartments_card.dart"
     ]
   },
   {
@@ -10995,13 +11141,6 @@
     ]
   },
   {
-    "key": "t_c7d5efa8d020ab3a",
-    "source": "Скидка 10% от суммы за 3 месяца",
-    "locations": [
-      "lib/screens/client/calculator_screen.dart"
-    ]
-  },
-  {
     "key": "t_e70a5e6999abc9fa",
     "source": "Скидка зависит от количества квартир, подключенных в доме.",
     "locations": [
@@ -11164,13 +11303,6 @@
     "source": "Сначала нажмите \"Начать\" у нужного заказа, затем добавьте фотоотчет.",
     "locations": [
       "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_526ae8ab6e743b44",
-    "source": "Собираем заявки от соседей",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
     ]
   },
   {
@@ -11347,13 +11479,6 @@
     "source": "Спасибо, ваша оценка сохранена.",
     "locations": [
       "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
-    "key": "t_84bb462a8b835988",
-    "source": "Спец.",
-    "locations": [
-      "lib/screens/client/calculator_screen.dart"
     ]
   },
   {
@@ -11577,13 +11702,6 @@
     ]
   },
   {
-    "key": "t_7511637ef8773cdd",
-    "source": "Стоимость = цена за уборку × количество уборок",
-    "locations": [
-      "lib/screens/client/calculator_screen.dart"
-    ]
-  },
-  {
     "key": "t_84f4176f684d0e31",
     "source": "Стоимость зависит от площади квартиры",
     "locations": [
@@ -11616,13 +11734,6 @@
     "source": "Стоимость рассчитывается отдельно. В зависимости от конфигурации окон и степени загрязнения время выполнения может увеличиться.",
     "locations": [
       "lib/services/firestore_data_service.dart"
-    ]
-  },
-  {
-    "key": "t_05179044b24add34",
-    "source": "Стоимость рассчитывается после площади",
-    "locations": [
-      "lib/screens/client/calculator_screen.dart"
     ]
   },
   {
@@ -12189,6 +12300,13 @@
     ]
   },
   {
+    "key": "t_85c88320bc94d740",
+    "source": "Уборщица отправила запрос. Уборка уже началась?",
+    "locations": [
+      "lib/ui/customer_cleaning_start_prompt.dart"
+    ]
+  },
+  {
     "key": "t_c5043f3b5348a81e",
     "source": "Уборщица увидит отказ.",
     "locations": [
@@ -12655,8 +12773,8 @@
     "key": "t_0191f834f74bce47",
     "source": "Фотоотчет",
     "locations": [
-      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
-      "lib/services/firestore_data_service.dart"
+      "lib/services/firestore_data_service.dart",
+      "lib/utils/cleaning_start.dart"
     ]
   },
   {
@@ -12691,6 +12809,7 @@
     "key": "t_6cc79aa5c9c4e7c8",
     "source": "Фотоотчёт и завершение будут доступны после подтверждения старта.",
     "locations": [
+      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart"
     ]
   },
@@ -13079,6 +13198,13 @@
     "source": "Чистота и комфорт по подписке.",
     "locations": [
       "lib/screens/phone_auth_screen.dart"
+    ]
+  },
+  {
+    "key": "t_73bc8dcf4199acbb",
+    "source": "Чистый дом к Новому году",
+    "locations": [
+      "lib/ui/customer_new_year.dart"
     ]
   },
   {
@@ -13673,7 +13799,8 @@
       "lib/screens/client/profile_screen.dart",
       "lib/services/firestore_data_service.dart",
       "lib/utils/address_display.dart",
-      "lib/utils/cleaner_order_data.dart"
+      "lib/utils/cleaner_order_data.dart",
+      "lib/utils/customer_apartments.dart"
     ]
   },
   {
@@ -14048,7 +14175,8 @@
     "key": "t_e3192a97e460df73",
     "source": "уборка",
     "locations": [
-      "lib/screens/client/calculator_screen.dart"
+      "lib/screens/client/calculator_screen.dart",
+      "lib/ui/calculator_package_option.dart"
     ]
   },
   {
@@ -14063,6 +14191,7 @@
     "source": "уборки",
     "locations": [
       "lib/screens/client/calculator_screen.dart",
+      "lib/ui/calculator_package_option.dart",
       "lib/ui/customer_home_reference.dart"
     ]
   },
@@ -14071,6 +14200,7 @@
     "source": "уборок",
     "locations": [
       "lib/screens/client/calculator_screen.dart",
+      "lib/ui/calculator_package_option.dart",
       "lib/ui/customer_home_reference.dart"
     ]
   },
@@ -14234,6 +14364,13 @@
     "source": "• уборка санузла и ванной комнаты",
     "locations": [
       "lib/screens/common/purchase_terms_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_254a089f9ba3d84a",
+    "source": "✦ С НОВЫМ ГОДОМ!",
+    "locations": [
+      "lib/ui/customer_new_year.dart"
     ]
   }
 ]

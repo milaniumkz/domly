@@ -1,4 +1,5 @@
 import 'route_parameters.dart';
+import '../ui/customer_new_year.dart';
 import '../ui/required_password_change.dart';
 import '../ui/store_update_prompt.dart';
 import '../services/client_telemetry.dart';
@@ -50,6 +51,7 @@ import '../screens/cleaner/cleaner_checklist_screen.dart';
 import '../screens/cleaner/cleaner_dashboard_screen.dart';
 import '../screens/cleaner/cleaner_orders_screen.dart';
 import '../screens/cleaner/cleaner_profile_screen.dart';
+import '../screens/cleaner/cleaner_rating_screen.dart';
 import '../screens/cleaner/cleaner_verification_screen.dart';
 import '../screens/cleaner/cleaner_messages_screen.dart';
 import '../screens/phone_auth_screen.dart';
@@ -700,15 +702,25 @@ class _DomlyAppState extends State<DomlyApp> {
               themeMode: UiPreferences.instance.darkMode
                   ? ThemeMode.dark
                   : ThemeMode.light,
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                    disableAnimations: !UiPreferences.instance.animations),
-                child: StoreUpdatePrompt(
+              builder: (context, child) {
+                final media = MediaQuery.of(context);
+                final content = StoreUpdatePrompt(
                   enabled: !config.adminSurface && !DebugSession.enabled,
                   child: RequiredPasswordChange(
                       child: child ?? const SizedBox.shrink()),
-                ),
-              ),
+                );
+                return MediaQuery(
+                  data: media.copyWith(
+                    disableAnimations: media.disableAnimations ||
+                        !UiPreferences.instance.animations,
+                  ),
+                  child: config.flavor == AppFlavor.customer &&
+                          !config.adminSurface &&
+                          !DebugSession.enabled
+                      ? CustomerNewYear(child: content)
+                      : content,
+                );
+              },
               navigatorKey: _navigatorKey,
               scaffoldMessengerKey: _messengerKey,
               navigatorObservers: [_routeObserver],
@@ -1209,6 +1221,7 @@ class _DomlyAppState extends State<DomlyApp> {
       case '/cleaner/earnings':
       case '/cleaner/bonus':
       case '/cleaner/checklist':
+      case '/cleaner/rating':
       case '/cleaner/profile':
       case '/cleaner/verification':
       case '/cleaner/orders':
@@ -1383,6 +1396,10 @@ class _DomlyAppState extends State<DomlyApp> {
           );
         }
         return CleanerChecklistScreen(orderId: checklistOrderId);
+      case '/cleaner/rating':
+        return CleanerRatingScreen(
+          focusReviewId: _routeParam(settings, 'reviewId'),
+        );
       case '/cleaner/profile':
         return const CleanerProfileScreen();
       case '/cleaner/verification':

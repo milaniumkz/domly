@@ -1,3 +1,4 @@
+import {dispatchInput} from '../modules/adminDispatch';
 import {durationAfterAddonChange} from '../modules/cleaningDuration';
 import {workingScheduleWeeks,normalizeWorkSchedule,workWeekDates} from '../modules/workingSchedule';
 import {cleaningDurationMinutes} from '../modules/cleaningDuration';
@@ -5,6 +6,7 @@ import {fitsBookingHours,validateBookingHours} from '../modules/bookingValidatio
 import { formatAddonRecord, formatServiceDescription } from '../modules/serviceDescription';
 import {gunzipSync} from 'node:zlib';
 import {PublicTextCatalog} from '../modules/publicTextCatalog';
+import {withCatalogPriceTranslations} from '../modules/catalogPriceTranslations';
 import {canonicalMediaUrl,httpsMediaUrl,mapMediaValues,verifyMediaLink} from '../modules/mediaLinks';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -307,6 +309,25 @@ test('FcmService skips push safely when FCM is not configured', async () => {
   assert.deepEqual(result, { sent: 0, failed: 0, skipped: true });
 });
 
+test('FCM uses IPv4 for credential exchange and multicast delivery and retires invalid tokens', async () => {
+  const previous={project:env.fcmProjectId,email:env.fcmClientEmail,key:env.fcmPrivateKey};
+  Object.assign(env,{fcmProjectId:'fixture',fcmClientEmail:'fixture@example.invalid',fcmPrivateKey:'fixture-not-a-key'});
+  let options:any,credentialAgent:any,legacy=0,requests=0;
+  const sdk:any={apps:[],credential:{cert:(_account:any,agent:any)=>{credentialAgent=agent;return {fixture:true};}},
+    initializeApp:(value:any)=>{options=value;sdk.apps.push({});},messaging:()=>({
+      enableLegacyHttpTransport:()=>{legacy++;},
+      sendEachForMulticast:async(message:any)=>{requests++;assert.deepEqual(message.tokens,['valid','expired']);
+       return {successCount:1,failureCount:1,responses:[{success:true},{success:false,error:{code:'messaging/registration-token-not-registered'}}]};}
+    })};
+  try {
+    const service=new FcmService(sdk);const result=await service.send(['valid','expired'],'Тест','Проверка');
+    assert.equal(credentialAgent.options.family,4);assert.equal(options.httpAgent,credentialAgent);
+    assert.equal(credentialAgent.options.keepAlive,true);assert.equal(credentialAgent.options.rejectUnauthorized,undefined);
+    assert.equal(legacy,1);assert.deepEqual(result.invalidTokens,['expired']);assert.equal(result.retryableFailed,0);
+    await service.send(['valid','expired'],'Тест','Проверка');assert.equal(legacy,1);assert.equal(requests,2);
+  } finally {Object.assign(env,{fcmProjectId:previous.project,fcmClientEmail:previous.email,fcmPrivateKey:previous.key});options?.httpAgent.destroy();}
+});
+
 test('WapiOtpService returns friendly integration error on provider failure', async () => {
   const originalFetch = globalThis.fetch;
   const originalToken = env.wapiToken;
@@ -565,6 +586,7 @@ test('acquirePaymentApplication applies a payment only once', async () => {
 
 test('buildRuntimeConfig returns backend-driven defaults for thin clients', () => {
   const config = buildRuntimeConfig({});
+  assert.deepEqual(buildRuntimeConfig({slotStartTimes:['08:00','09:59','10:00','18:00','18:05']}).backendDriven.booking.slotStartTimes,['10:00','18:00']);
   assert.equal(config.rules.qualityCheckHours, 48);
   assert.equal(config.backendDriven.booking.allowCustomTime, false);
   assert.equal(config.backendDriven.booking.requireAvailableCleaner, true);
@@ -935,7 +957,9 @@ test('order offers repeat full rounds for one, two and three available cleaners'
     let available=ids.map(id=>({id}));
     const offers: any[]=[];
     const query=async(sql:string,values:any[]=[]) => {
-      if(sql.startsWith('SELECT * FROM service_orders')) return {rows:[{id:'order',status:orderStatus,scheduled_date:'2030-01-02',start_time:'10:00',end_time:'12:00'}]};
+      if(sql.includes('pg_advisory_xact_lock') || sql.includes('order_team_members'))return {rows:[]};
+      if(sql.includes('domly_service_zones_enforced'))return {rows:[{allowed:true}]};
+      if(sql.includes('FROM service_orders')&&sql.includes('FOR UPDATE')) return {rows:[{id:'order',status:orderStatus,scheduled_date:'2030-01-02',start_time:'10:00',end_time:'12:00'}]};
       if(sql.includes("SET status='declined'")) {
         const offer=offers.find(o=>o.cleaner_id===values[1] && o.status==='offered');
         if(!offer)return {rows:[]};
@@ -980,6 +1004,7 @@ test('order offers repeat full rounds for one, two and three available cleaners'
 test('unpaid extras block cleaner dispatch and acceptance even with stale assignment status', async () => {
   let reads = 0;
   const db = {transaction: async (fn: any) => fn({query: async (sql: string) => {
+    if (sql.includes('pg_advisory_xact_lock'))return {rows:[]};
     if (sql.includes('FROM service_orders')) {
       reads++;
       return {rows: [{id: 'order', status: 'pending_assignment', payable_amount: '1500.00'}]};
@@ -1015,8 +1040,8 @@ test('booking date validation rejects malformed, rolled-over and past local time
     assert.throws(()=>validateBookingStart(day,time,now));
   }
   assert.throws(()=>validateBookingStart('2026-10-23','15:01',now),/завтрашнего дня/);
-  assert.doesNotThrow(()=>validateBookingStart('2026-10-24','08:00',now));
-  assert.doesNotThrow(()=>validateBookingStart('2026-11-01','08:00:00',now));
+  assert.doesNotThrow(()=>validateBookingStart('2026-10-24','10:00',now));
+  assert.doesNotThrow(()=>validateBookingStart('2026-11-01','10:00:00',now));
 });
 
 test('all web bootstraps preserve detail identifiers before Flutter starts', async () => {
@@ -1135,8 +1160,11 @@ test('evening booking limits only the start, preserving late and overnight durat
   assert.equal(fitsBookingHours('18:30',120),false);
   assert.equal(fitsBookingHours('18:05',120),false);
   assert.equal(fitsBookingHours('16:00',240),true);
-  assert.equal(fitsBookingHours('08:00',180),true);
+  assert.equal(fitsBookingHours('08:00',180),false);
   assert.equal(fitsBookingHours('07:59',180),false);
+  assert.equal(fitsBookingHours('09:59',180),false);
+  assert.equal(fitsBookingHours('10:00',180),true);
+  assert.throws(()=>validateBookingHours('09:59',120),/10:00/);
   assert.equal(fitsBookingHours('18:00',NaN),false);
   assert.doesNotThrow(()=>validateBookingHours('18:00',240));
   assert.doesNotThrow(()=>validateBookingHours('18:00',401));
@@ -1178,7 +1206,7 @@ test('booking floor rolls over at Kazakhstan midnight, month and year boundaries
   assert.equal(isBookableDate('2026-02-30',before),false);
   assert.equal(earliestBookingDate(Date.parse('2026-12-31T10:00:00Z')),'2027-01-01');
   for(const time of ['08:00','12:00','18:00'])assert.throws(()=>validateBookingStart('2026-11-03',time,after),/завтрашнего дня/);
-  assert.doesNotThrow(()=>validateBookingStart('2026-11-04','08:00',after));
+  assert.doesNotThrow(()=>validateBookingStart('2026-11-04','10:00',after));
 });
 
 
@@ -1233,4 +1261,134 @@ test('quarterly credits allow six early visits while unused monthly credits reta
   assert.equal(packageBookingCapacity(periods,'2027-01-17','12:00','0'),1);
   assert.equal(packageBookingCapacity(periods,'2027-02-17','12:00','0'),0);
   assert.equal(packageBookingCapacity(periods,'2027-04-10','15:00'),0);
+});
+
+test('catalog price translations reach existing Russian and Kazakh title keys without changing package data', () => {
+  const pkg = Object.freeze({active: true, name_ru: '  Разовый\n пакет ', name_kk: 'Бір реттік пакет', base_price: '0.00', price_per_m2: '95.00', features: Object.freeze({discountPercent: 10})});
+  const rows = Object.freeze([{key: 'unrelated', source: 'Главная', ru: 'Главная', kk: 'Басты бет'}]);
+  const packages = Object.freeze([pkg]);
+  const before = JSON.stringify({rows, packages});
+  const result = withCatalogPriceTranslations(rows, packages);
+  assert.notEqual(result, rows);
+  assert.deepEqual(result.find(row => row.key === 't_003c5f4eec93ccf6'), {
+    key: 't_003c5f4eec93ccf6', source: 'Разовый пакет', namespace: 'catalog',
+    ru: 'Разовый пакет · 95 ₸/м²', kk: 'Бір реттік пакет · 95 ₸/м²',
+  });
+  assert.equal(result.find(row => row.key === 't_63f5f1c7e164da3b')?.kk, 'Бір реттік пакет · 95 ₸/м²');
+  assert.deepEqual(result[0], rows[0]);
+  assert.equal(JSON.stringify({rows, packages}), before);
+});
+
+test('catalog price translations preserve administrator wording and refresh only the base tariff', () => {
+  const row = Object.freeze({key: 't_003c5f4eec93ccf6', source: 'Разовый пакет', namespace: 'packages', ru: 'Одна уборка', kk: 'Бір тазалау', updated_at: '2026-11-01'});
+  const rows = Object.freeze([row]);
+  const pkg = {active: true, name_ru: 'Разовый пакет', name_kk: 'Бір реттік пакет', base_price: 0, price_per_m2: 120, features: {discountPercent: 25}, cleaning_count: 8, months: 3};
+  const result = withCatalogPriceTranslations(rows, [pkg]);
+  assert.equal(result.filter(item => item.key === row.key).length, 1);
+  assert.deepEqual(result[0], {...row, ru: 'Одна уборка · 120 ₸/м²', kk: 'Бір тазалау · 120 ₸/м²'});
+  assert.equal(withCatalogPriceTranslations(rows, [{...pkg, price_per_m2: 135.5}])[0].ru, 'Одна уборка · 135,5 ₸/м²');
+  assert.equal(row.ru, 'Одна уборка');
+});
+
+test('catalog price translations distinguish fixed, area, combined and zero tariffs without claiming a package total', () => {
+  const packages = [
+    {name_ru: 'Фиксированный', name_kk: 'Тұрақты', base_price: '12500.50', price_per_m2: 0},
+    {name_ru: 'По площади', base_price: 0, price_per_m2: '1234.567'},
+    {name_ru: 'Комбинированный', base_price: '2500', price_per_m2: '95.25'},
+    {name_ru: 'Нулевой', base_price: '0', price_per_m2: 0},
+  ].map(pkg => ({...pkg, active: true}));
+  const result = withCatalogPriceTranslations([], packages);
+  const find = (source: string) => result.find(row => row.source === source)!;
+  assert.equal(find('Фиксированный').ru, 'Фиксированный · 12\u00a0500,5 ₸/уборка');
+  assert.equal(find('Фиксированный').kk, 'Тұрақты · 12\u00a0500,5 ₸/тазалау');
+  assert.equal(find('По площади').ru, 'По площади · 1\u00a0234,57 ₸/м²');
+  assert.equal(find('По площади').kk, undefined);
+  assert.equal(find('Комбинированный').ru, 'Комбинированный · 2\u00a0500 ₸ + 95,25 ₸/м²');
+  assert.equal(find('Нулевой').ru, 'Нулевой · 0 ₸/уборка');
+});
+
+test('catalog price translations ignore inactive, unnamed and unknown tariffs rather than inventing a price', () => {
+  const valid = {active: true, name_ru: 'Проверка', base_price: 0, price_per_m2: 100};
+  const invalidValues = [undefined, null, '', ' ', false, {}, NaN, Infinity, -1, '0x10', '100 ₸', 100000001];
+  const packages = [
+    {...valid, active: false}, {...valid, active: undefined}, {...valid, name_ru: ' \n '},
+    ...invalidValues.map(value => ({...valid, base_price: value})),
+    ...invalidValues.map(value => ({...valid, price_per_m2: value})),
+  ];
+  const rows = [{key: 'keep', source: 'Справка', ru: 'Справка'}];
+  assert.deepEqual(withCatalogPriceTranslations(rows, packages), rows);
+});
+
+test('catalog price translations suppress conflicting names across whitespace and languages but allow identical tariffs', () => {
+  const base = {active: true, name_ru: 'Разовый пакет', base_price: 0, price_per_m2: 95};
+  const rows = [{key: 't_003c5f4eec93ccf6', source: 'Разовый пакет', ru: 'Одна уборка', kk: 'Бір тазалау'}];
+  for (const conflict of [
+    {...base, name_ru: 'Разовый\nпакет', price_per_m2: 100},
+    {...base, name_ru: 'Другой', name_kk: 'Разовый пакет', price_per_m2: 100},
+    {...base, price_per_m2: null},
+  ]) {
+    assert.deepEqual(withCatalogPriceTranslations(rows, [base, conflict]).find(row => row.key === rows[0].key), rows[0]);
+  }
+  const same = withCatalogPriceTranslations([], [base, {...base, name_ru: ' Разовый   пакет ', price_per_m2: '95.00'}, {...base, active: false, price_per_m2: 120}]);
+  assert.equal(same.length, 1);
+  assert.equal(same[0].ru, 'Разовый пакет · 95 ₸/м²');
+});
+
+test('catalog price translations preserve source-based admin text and do not overwrite another source under a malformed key', () => {
+  const pkg = {active: true, name_ru: 'Разовый пакет', name_kk: 'Бір реттік пакет', base_price: 0, price_per_m2: 95};
+  const row = {key: 'admin_custom_key', source: ' Разовый  пакет ', ru: 'Уборка по запросу', kk: 'Сұраныс бойынша тазалау'};
+  const result = withCatalogPriceTranslations([row], [pkg]);
+  assert.deepEqual(result[0], row);
+  assert.equal(result.find(item => item.key === 't_003c5f4eec93ccf6')?.kk, 'Сұраныс бойынша тазалау · 95 ₸/м²');
+  const other = {key: 't_003c5f4eec93ccf6', source: 'Иной текст', ru: 'Иной текст'};
+  assert.deepEqual(withCatalogPriceTranslations([other], [{...pkg, name_kk: null}]), [other]);
+});
+
+
+test('next-morning booking closes at 21:00 Astana time; noon, later dates and midnight remain correct',async()=>{
+  const {isBookableStart,validateBookingStart}=await import('../modules/bookingValidation');
+  const before=Date.parse('2026-11-22T20:59:59+05:00'),cutoff=Date.parse('2026-11-22T21:00:00+05:00');
+  for(const time of ['10:00','10:30','11:59:00']){
+    assert.equal(isBookableStart('2026-11-23',time,before),true);
+    assert.doesNotThrow(()=>validateBookingStart('2026-11-23',time,before));
+    for(const now of [cutoff,Date.parse('2026-11-22T23:59:59+05:00')]){
+      assert.equal(isBookableStart('2026-11-23',time,now),false);
+      assert.throws(()=>validateBookingStart('2026-11-23',time,now),(error:any)=>error.code==='next_morning_booking_closed');
+    }
+  }
+  for(const time of ['12:00','12:00:00','14:00','18:00'])assert.doesNotThrow(()=>validateBookingStart('2026-11-23',time,cutoff));
+  assert.doesNotThrow(()=>validateBookingStart('2026-11-24','10:00',cutoff));
+  const midnight=Date.parse('2026-11-23T00:00:00+05:00');
+  assert.equal(isBookableStart('2026-11-23','08:00',midnight),false);
+  assert.doesNotThrow(()=>validateBookingStart('2026-11-24','10:00',midnight));
+  assert.equal(isBookableStart('2026-11-23','invalid',cutoff),false);
+  assert.equal(isBookableStart('2026-02-30','12:00',cutoff),false);
+  assert.equal(isBookableStart('2027-01-01','08:00',Date.parse('2026-12-31T21:00:00+05:00')),false);
+});
+
+test('legacy calendar counts and time choices use the same 21:00 booking cutoff',async t=>{
+  const {CalendarBookingService}=await import('../calendar/services/CalendarBookingService');
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2039-07-05T20:59:59+05:00')});
+  const slots=['08:00','10:00','12:00'].map((startTime,i)=>({id:String(i),date:'2039-07-06',startTime,endTime:['10:00','12:00','14:00'][i],availableCapacity:1,isClosed:false,district:'fixture'}));
+  const repo:any={getUserPackageByPackage:async()=>({}),getApartment:async()=>({id:'apartment',area:60,district:'fixture'}),getClosedDays:async()=>new Set(),getCleaningSlotsForMonth:async()=>slots,getCleaningSlots:async()=>slots};
+  const service=new CalendarBookingService(repo,{} as any);
+  try {
+    assert.deepEqual(await service.getAvailableDates('user','apartment','package','2039-07'),[{date:'2039-07-06',availableSlots:2}]);
+    t.mock.timers.setTime(Date.parse('2039-07-05T21:00:00+05:00'));
+    assert.deepEqual(await service.getAvailableDates('user','apartment','package','2039-07'),[{date:'2039-07-06',availableSlots:1}]);
+    assert.deepEqual((await service.getAvailableTimeSlots('2039-07-06','apartment')).map(s=>s.startTime),['12:00']);
+    assert.throws(()=>service.validatePackageBookingSelection([{date:'2039-07-06',startTime:'10:00',endTime:'12:00'}],{cleaningCount:1,allowSameDay:false}),(e:any)=>e.code==='next_morning_booking_closed');
+  } finally {t.mock.timers.reset();}
+});
+
+test('admin calendar defaults follow Astana month boundaries, not server UTC',async()=>{
+ const {calendarRange}=await import('../http/routes/adminCalendar');
+ assert.deepEqual(calendarRange({},Date.parse('2026-11-30T20:30:00Z')),{from:'2026-12-01',to:'2026-12-31',today:'2026-12-01'});
+ assert.deepEqual(calendarRange({},Date.parse('2026-12-31T20:30:00Z')),{from:'2027-01-01',to:'2027-01-31',today:'2027-01-01'});
+});
+
+test('dispatch accepts half hours and rejects invalid and rolled-over dates',()=>{
+ assert.equal(dispatchInput({date:'2030-12-01',time:'10:30'}).time,'10:30');
+ for(const [date,time] of [['2030-02-30','10:00'],['no date','10:00'],['2030-12-01','10:15'],['2030-12-01','24:00']])assert.throws(()=>dispatchInput({date,time}));
+ assert.throws(()=>dispatchInput({date:'2030-12-01',time:'10:00',reason:'a'.repeat(2001)}));
 });

@@ -1,0 +1,62 @@
+[
+  {
+    "platform": "web",
+    "view": "week",
+    "width": 2804,
+    "height": 2284,
+    "differentPixels": 908,
+    "pixelsCompared": 6206755,
+    "percentOver20": 0.00048,
+    "meanChannelDifference": 0.000326
+  },
+  {
+    "platform": "web",
+    "view": "day",
+    "width": 2804,
+    "height": 2194,
+    "differentPixels": 659,
+    "pixelsCompared": 5954395,
+    "percentOver20": 0.00047,
+    "meanChannelDifference": 0.000323
+  },
+  {
+    "platform": "web",
+    "view": "month",
+    "width": 2804,
+    "height": 2370,
+    "differentPixels": 75907,
+    "pixelsCompared": 6447899,
+    "percentOver20": 0.00043,
+    "meanChannelDifference": 0.004357
+  },
+  {
+    "platform": "mobile",
+    "view": "week",
+    "width": 860,
+    "height": 2022,
+    "differentPixels": 1287,
+    "pixelsCompared": 1714259,
+    "percentOver20": 0.0,
+    "meanChannelDifference": 0.000399
+  },
+  {
+    "platform": "mobile",
+    "view": "day",
+    "width": 860,
+    "height": 2324,
+    "differentPixels": 289,
+    "pixelsCompared": 1973979,
+    "percentOver20": 5e-05,
+    "meanChannelDifference": 0.000257
+  },
+  {
+    "platform": "mobile",
+    "view": "month",
+    "width": 860,
+    "height": 2022,
+    "differentPixels": 6532,
+    "pixelsCompared": 1714259,
+    "percentOver20": 0.0,
+    "meanChannelDifference": 0.001446
+  }
+]

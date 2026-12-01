@@ -95,7 +95,6 @@ const CLEANER_QUIET_HOURS_START = Number(process.env.CLEANER_QUIET_HOURS_START |
 const CLEANER_QUIET_HOURS_END = Number(process.env.CLEANER_QUIET_HOURS_END || 7);
 const REVIEW_TEST_OTP_CODE = '123456';
 const REVIEW_TEST_ACCOUNTS = {
-  '77000000001': {flavor: 'customer', name: 'DOMLY Test Client'},
   '77000000002': {flavor: 'pro', name: 'DOMLY Test Cleaner'}
 };
 const TOMORROW_CONFIRMATION_DEADLINE_HOUR = Number(process.env.TOMORROW_CONFIRMATION_DEADLINE_HOUR || 21);

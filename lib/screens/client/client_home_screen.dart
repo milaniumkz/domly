@@ -1,3 +1,6 @@
+import '../../utils/cleaning_start.dart';
+import '../../ui/customer_cleaning_start_prompt.dart';
+import '../../utils/customer_apartments.dart';
 import '../../ui/customer_package_balances.dart';
 import '../../utils/package_availability.dart';
 import '../../ui/home_cleaning_pager.dart';
@@ -27,6 +30,7 @@ import '../../services/app_config_service.dart';
 import '../../services/firestore_data_service.dart';
 import '../../ui/info_dialog.dart';
 import '../../services/payment_link_service.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../../ui/tutorial_targets.dart';
 import '../../utils/app_logger.dart';
@@ -115,6 +119,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
             .map((item) => Map<String, dynamic>.from(item))
             .toList();
     merged.sort((a, b) {
+      final group = (PackageCatalogUtils.isSpecialPackage(a) ? 1 : 0)
+          .compareTo(PackageCatalogUtils.isSpecialPackage(b) ? 1 : 0);
+      if (group != 0) return group;
       final aOrder =
           PackageCatalogUtils.numValue(a['sortOrder'])?.toInt() ?? 999;
       final bOrder =
@@ -148,6 +155,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
   }) async {
     // A sheet owns its subscriptions. The home page remains mounted beneath it;
     // single-subscription streams cannot be reused here or on a later opening.
+    final pickerAddress = {'addressId': AppScope.of(context).authController.isAuthenticated
+        ? await _data.selectedCustomerApartmentId() : null};
+    if (!mounted) return;
     final pickerPackages = _data.customerPackagesStream();
     final pickerSubscriptions = _data.customerSubscriptionsStream();
     final pickerOrders = _data.customerOrdersStream();
@@ -190,37 +200,50 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          Stack(
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      title.tr(),
-                                      style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w700,
-                                        color: DomlyPalette.foreground(
-                                            DomlyColors.foreground),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      subtitle.tr(),
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        height: 1.35,
-                                        color: DomlyPalette.foreground(
-                                            DomlyColors.muted),
-                                      ),
-                                    ),
-                                  ],
+                              if (CustomerNewYear.enabledOf(context))
+                                const Positioned(
+                                  right: 44,
+                                  top: 0,
+                                  child: Opacity(
+                                    opacity: .55,
+                                    child: NewYearOrnaments(width: 57),
+                                  ),
                                 ),
-                              ),
-                              IconButton(
-                                onPressed: () => Navigator.pop(sheetContext),
-                                icon: const Icon(Icons.close),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          title.tr(),
+                                          style: TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w700,
+                                            color: DomlyPalette.foreground(
+                                                DomlyColors.foreground),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          subtitle.tr(),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            height: 1.35,
+                                            color: DomlyPalette.foreground(
+                                                DomlyColors.muted),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => Navigator.pop(sheetContext),
+                                    icon: const Icon(Icons.close),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -240,14 +263,21 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               child: ListView.separated(
                                 shrinkWrap: true,
                                 itemCount: packages.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(height: 10),
+                                separatorBuilder: (_, index) => SizedBox(
+                                  height: !PackageCatalogUtils.isSpecialPackage(packages[index]) &&
+                                      PackageCatalogUtils.isSpecialPackage(packages[index + 1])
+                                      ? 24 : 10,
+                                ),
                                 itemBuilder: (context, index) {
                                   TranslationScope.watch(context);
                                   final package = packages[index];
                                   final packageName =
                                       PackageCatalogUtils.displayName(package);
-                                  final frequency =
+                                  final special = PackageCatalogUtils.isSpecialPackage(package);
+                                  final rate = PackageCatalogUtils.numValue(package['pricePerM2']);
+                                  final frequency = special && rate != null
+                                      ? '$rate ₸/м²'
+                                      :
                                       PackageCatalogUtils.isQuarterlyPackage(
                                     package,
                                   )
@@ -310,6 +340,15 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                                 ],
                                               ),
                                             ),
+                                            if (special)
+                                              IconButton(
+                                                tooltip: 'Информация'.tr(),
+                                                icon: const Icon(Icons.info_outline),
+                                                onPressed: () => InfoDialog.showFromConfig(
+                                                  sheetContext,
+                                                  config: PackageCatalogUtils.specialInfo(package),
+                                                ),
+                                              ),
                                             const SizedBox(width: 12),
                                             Icon(
                                               Icons.arrow_forward_ios_rounded,
@@ -333,7 +372,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               builder: (context, orders) =>
                                   subscriptions.hasData && orders.hasData
                                       ? _prelaunchBookingButton(
-                                          subscriptions.data!, orders.data!,
+                                          forSelectedApartment(subscriptions.data!, pickerAddress), forSelectedApartment(orders.data!, pickerAddress),
                                           bookings: pickerPrelaunch)
                                       : const SizedBox.shrink(),
                             ),
@@ -412,142 +451,12 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
     if (addresses.isEmpty) {
       return null;
     }
-    final selectedHouseId = (profile['houseId'] ?? '').toString().trim();
-    final selectedAddress = (profile['address'] ?? '').toString().trim();
+    final id = selectedApartmentId(profile);
     for (final item in addresses) {
-      final itemHouseId = (item['houseId'] ?? '').toString().trim();
-      final itemAddress = (item['address'] ?? '').toString().trim();
-      if (selectedHouseId.isNotEmpty && itemHouseId == selectedHouseId) {
-        return item;
-      }
-      if (selectedHouseId.isEmpty &&
-          selectedAddress.isNotEmpty &&
-          itemAddress == selectedAddress) {
-        return item;
-      }
+      if (id.isNotEmpty && item['addressId'] == id) return item;
+      if (id.isEmpty && item['isPrimary'] == true) return item;
     }
     return addresses.first;
-  }
-
-  List<Map<String, dynamic>> _pendingConnectionAddresses(
-    Map<String, dynamic> profile,
-  ) {
-    return _profileAddresses(
-      profile,
-    ).where((address) => !_isAddressConnected(address)).toList();
-  }
-
-  Map<String, dynamic>? _selectedPendingConnectionAddress(
-    Map<String, dynamic> profile,
-    List<Map<String, dynamic>> addresses,
-  ) {
-    if (addresses.isEmpty) {
-      return null;
-    }
-    final selected = _selectedAddressFromProfile(profile);
-    if (selected == null) {
-      return addresses.first;
-    }
-    final selectedHouseId = (selected['houseId'] ?? '').toString().trim();
-    final selectedAddress = (selected['address'] ?? '').toString().trim();
-    for (final item in addresses) {
-      final itemHouseId = (item['houseId'] ?? '').toString().trim();
-      final itemAddress = (item['address'] ?? '').toString().trim();
-      if (selectedHouseId.isNotEmpty && itemHouseId == selectedHouseId) {
-        return item;
-      }
-      if (selectedHouseId.isEmpty &&
-          selectedAddress.isNotEmpty &&
-          itemAddress == selectedAddress) {
-        return item;
-      }
-    }
-    return addresses.first;
-  }
-
-  bool _isAddressConnected(Map<String, dynamic> address) {
-    if (address['canOrder'] == true || address['isConnected'] == true) {
-      return true;
-    }
-    final status = ((address['houseStatus'] ??
-                address['status'] ??
-                address['connectionStatus'] ??
-                '')
-            .toString()
-            .trim()
-            .toUpperCase())
-        .replaceAll('-', '_');
-    if (status == 'ACTIVE' ||
-        status == 'CONNECTED' ||
-        status == 'APPROVED' ||
-        status == 'AVAILABLE') {
-      return true;
-    }
-    if (status == 'INACTIVE' ||
-        status == 'IN_PROGRESS' ||
-        status == 'PENDING' ||
-        status == 'WAITING' ||
-        status == 'WAITLIST' ||
-        status == 'NOT_CONNECTED' ||
-        status == 'REQUESTED') {
-      return false;
-    }
-    final threshold = _addressInt(address, const [
-      'threshold',
-      'requiredUsers',
-      'activationThreshold',
-      'targetUsers',
-    ]);
-    final current = _addressInt(address, const [
-      'currentUsers',
-      'current_users',
-      'waitlistCount',
-      'requestsCount',
-      'usersCount',
-      'total_users',
-    ]);
-    if (threshold <= 0) {
-      return true;
-    }
-    return current >= threshold;
-  }
-
-  int _addressInt(Map<String, dynamic> address, List<String> keys) {
-    for (final key in keys) {
-      final value = address[key];
-      if (value is num) {
-        return value.toInt();
-      }
-      if (value is String) {
-        final parsed = int.tryParse(value.trim());
-        if (parsed != null) {
-          return parsed;
-        }
-      }
-    }
-    return 0;
-  }
-
-  String _addressConnectionProgressText(Map<String, dynamic> address) {
-    final threshold = _addressInt(address, const [
-      'threshold',
-      'requiredUsers',
-      'activationThreshold',
-      'targetUsers',
-    ]);
-    final current = _addressInt(address, const [
-      'currentUsers',
-      'current_users',
-      'waitlistCount',
-      'requestsCount',
-      'usersCount',
-      'total_users',
-    ]);
-    if (threshold <= 0) {
-      return 'Собираем заявки от соседей';
-    }
-    final remaining = math.max(threshold - current, 0);
-    return 'До подключения осталось: $remaining · Сейчас $current из $threshold';
   }
 
   String _addressStatusLabel(String rawStatus) {
@@ -574,51 +483,17 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
     }
   }
 
-  String _addressTitle(Map<String, dynamic> address) {
-    final complex = (address['residentialComplex'] ?? '').toString().trim();
-    final line = (address['address'] ?? '').toString().trim();
-    if (complex.isNotEmpty && line.isNotEmpty && complex != line) {
-      return '$complex, $line';
-    }
-    return complex.isNotEmpty ? complex : line;
-  }
-
   Future<void> _switchCustomerAddress(
     Map<String, dynamic> profile,
     Map<String, dynamic> address,
   ) async {
-    final addresses = _profileAddresses(profile);
-    final selectedHouseId = (address['houseId'] ?? '').toString().trim();
-    final selectedAddress = (address['address'] ?? '').toString().trim();
-    final updatedAddresses = addresses.map((item) {
-      final next = Map<String, dynamic>.from(item);
-      final itemHouseId = (item['houseId'] ?? '').toString().trim();
-      final itemAddress = (item['address'] ?? '').toString().trim();
-      final isSelected = selectedHouseId.isNotEmpty
-          ? itemHouseId == selectedHouseId
-          : itemAddress == selectedAddress;
-      next['isPrimary'] = isSelected;
-      return next;
-    }).toList();
-    await _data.updateCustomerProfile({
-      'address': selectedAddress,
-      'residentialComplex':
-          (address['residentialComplex'] ?? '').toString().trim(),
-      'addressPlaceId': (address['addressPlaceId'] ?? '').toString().trim(),
-      'addressLat': address['addressLat'],
-      'addressLng': address['addressLng'],
-      'houseId': selectedHouseId,
-      'houseStatus': (address['houseStatus'] ?? '').toString().trim(),
-      'entrance': (address['entrance'] ?? '').toString().trim(),
-      'apartment': (address['apartment'] ?? '').toString().trim(),
-      'area': address['area'] ?? profile['area'],
-      'addresses': updatedAddresses,
-    });
+    final id = (address['addressId'] ?? address['id'] ?? '').toString();
+    await _data.selectCustomerApartment(id);
   }
 
   Widget _addressSwitcherCard(Map<String, dynamic> profile) {
-    final addresses = _pendingConnectionAddresses(profile);
-    final selected = _selectedPendingConnectionAddress(profile, addresses);
+    final addresses = _profileAddresses(profile);
+    final selected = _selectedAddressFromProfile(profile);
     if (selected == null || addresses.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -664,7 +539,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Дом ожидает подключения'.tr(),
+                        'Квартира для уборки'.tr(),
                         style: TextStyle(
                           fontSize: 11,
                           color: DomlyPalette.foreground(DomlyColors.muted),
@@ -672,7 +547,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        _addressTitle(selected),
+                        apartmentLabel(selected),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -684,7 +559,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        (_addressConnectionProgressText(selected)).tr(),
+                        '{area} м² · {status}'.tr(params: {
+                          'area': '${selected['area'] ?? 0}',
+                          'status': (selected['areaVerified'] == true ? 'Площадь подтверждена' : 'Площадь не подтверждена').tr(),
+                        }),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -780,7 +658,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               ),
                               SizedBox(height: 4),
                               Text(
-                                'Для каждого адреса будет свой сценарий: ожидание подключения или оформление уборки.'
+                                'Пакеты и остаток уборок показываются отдельно для выбранной квартиры.'
                                     .tr(),
                                 style: TextStyle(
                                   fontSize: 12,
@@ -808,9 +686,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                           TranslationScope.watch(context);
                           final item = addresses[index];
                           final isSelected =
-                              _addressTitle(item) == _addressTitle(selected) &&
-                                  (item['houseId'] ?? '').toString() ==
-                                      (selected['houseId'] ?? '').toString();
+                              item['addressId'] == selected['addressId'];
                           final status = (item['houseStatus'] ?? '').toString();
                           return Material(
                             color: DomlyPalette.surface(isSelected
@@ -824,7 +700,12 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                 if (isSelected) {
                                   return;
                                 }
-                                await _switchCustomerAddress(profile, item);
+                                try {
+                                  await _switchCustomerAddress(profile, item);
+                                } catch (_) {
+                                  if (mounted) showDomlySnackBar(this.context, title: 'Не удалось выбрать квартиру', type: DomlySnackBarType.error);
+                                  return;
+                                }
                                 if (!mounted) {
                                   return;
                                 }
@@ -850,7 +731,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            _addressTitle(item),
+                                            apartmentLabel(item),
                                             style: TextStyle(
                                               fontSize: 15,
                                               fontWeight: FontWeight.w700,
@@ -944,8 +825,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                 ),
               );
             }
-            final subscriptions =
-                subscriptionsSnap.data ?? <Map<String, dynamic>>[];
+            final subscriptions = forSelectedApartment(
+                subscriptionsSnap.data ?? <Map<String, dynamic>>[], profile);
 
             return StreamBuilder<List<Map<String, dynamic>>>(
               stream: _customerScheduleSlots,
@@ -994,7 +875,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                     );
                   }
                   final slots = List<Map<String, dynamic>>.from(
-                    slotsSnap.data ?? [],
+                    forSelectedApartment(slotsSnap.data ?? [], profile),
                   );
                   slots.sort(
                     (a, b) => _slotMoment(a).compareTo(_slotMoment(b)),
@@ -1041,7 +922,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                       builder: (context, ordersSnap) {
                         TranslationScope.watch(context);
                         final orders = List<Map<String, dynamic>>.from(
-                          ordersSnap.data ?? const [],
+                          forSelectedApartment(ordersSnap.data ?? const [], profile),
                         );
                         final orderIdsWithSelectedSlots = slots
                             .map(
@@ -1165,6 +1046,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                     child: SafeArea(
                       child: CustomScrollView(
                         slivers: [
+                          for (final pendingStart in slots.where(awaitingCustomerCleaningStart))
+                            SliverPadding(padding: const EdgeInsets.all(24), sliver: SliverToBoxAdapter(child: _cleaningStartPrompt(pendingStart))),
                           SliverToBoxAdapter(
                             child: DomlyHeader(
                               padding: const EdgeInsets.fromLTRB(
@@ -1570,7 +1453,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               child: SizedBox(height: 16),
                             ),
                           if (isAuthenticated &&
-                              _pendingConnectionAddresses(profile).isNotEmpty)
+                              _profileAddresses(profile).isNotEmpty)
                             SliverPadding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 24,
@@ -1580,7 +1463,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               ),
                             ),
                           if (isAuthenticated &&
-                              _pendingConnectionAddresses(profile).isNotEmpty)
+                              _profileAddresses(profile).isNotEmpty)
                             const SliverToBoxAdapter(
                               child: SizedBox(height: 18),
                             ),
@@ -2092,7 +1975,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         bottomNavigationBar: HomeReferenceNavigation(
             onNavigate: (route) =>
                 Navigator.pushReplacementNamed(context, route)),
-        child: Container(
+        child: ColoredBox(
             color: DomlyPalette.surface(const Color(0xFFF0FAF5)),
             child: SafeArea(
                 bottom: false,
@@ -2108,9 +1991,14 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                   const SizedBox(height: 14),
                                   const _PromoBannersSection(),
                                   const SizedBox(height: 12),
-                                  if (_pendingConnectionAddresses(profile)
-                                      .isNotEmpty)
+                                  if (_profileAddresses(profile).isNotEmpty) ...[
                                     _addressSwitcherCard(profile),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  for (final pendingStart in orders.where(awaitingCustomerCleaningStart)) ...[
+                                    _cleaningStartPrompt(pendingStart),
+                                    const SizedBox(height: 12),
+                                  ],
                                   HomeCleaningPager(
                                     index: page, count: cleanings.length,
                                     onChanged: changePage,
@@ -2121,6 +2009,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                         key: DomlyTutorialTargets.clientCleaningPager,
                                         index: page, count: cleanings.length, onChanged: changePage),
                                       scene: scene,
+                                      manualDispatch: target['manualDispatch'] == true,
                                       primaryKey: DomlyTutorialTargets
                                           .clientOrderButton,
                                       onAction: act,
@@ -2161,19 +2050,43 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                 ])))))));
   }
 
+  Widget _cleaningStartPrompt(Map<String, dynamic> order) {
+    final id = (order['orderId'] ?? order['id'] ?? '').toString();
+    return CustomerCleaningStartPrompt(
+      key: ValueKey('cleaning-start-$id'),
+      orderLabel: 'Заказ №{number}'.tr(
+        params: {'number': '${order['number'] ?? order['numericId'] ?? '—'}'},
+      ),
+      address: (order['address'] ?? '').toString(),
+      schedule: '${cleaningDateLabel(order)} · ${order['time'] ?? ''}',
+      onAnswer: (confirmed) =>
+          _data.confirmCleaningStart(orderId: id, confirmed: confirmed),
+    );
+  }
+
   Widget _referenceHeader(String name) => Column(
           key: DomlyTutorialTargets.clientHomeTop,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Image.asset('assets/logo.png',
+              Image.asset(
+                  CustomerNewYear.enabledOf(context)
+                      ? 'assets/seasonal/logo.webp'
+                      : 'assets/logo.png',
                   width: 52, height: 52, fit: BoxFit.contain),
               const SizedBox(width: 8),
               Text('DomLY',
                   style: TextStyle(
                       fontSize: 23,
                       color: DomlyPalette.foreground(const Color(0xFF082F2B)))),
-              const Spacer(),
+              Expanded(
+                child: CustomerNewYear.enabledOf(context)
+                    ? const Align(
+                        alignment: Alignment.topRight,
+                        child: NewYearOrnaments(width: 82),
+                      )
+                    : const SizedBox.shrink(),
+              ),
               StreamBuilder<int>(
                   stream: _userUnreadActivityCount,
                   initialData: 0,
@@ -3268,6 +3181,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         slot['paymentStatus'] == 'pending_invoice') {
       return 'Ожидание оплаты';
     }
+    if (slot['manualDispatch'] == true && slot['status'] == 'pending_assignment') {
+      return 'Исполнитель свяжется с вами';
+    }
     final status = (slot['status'] ?? '').toString().trim().toLowerCase();
     final cleanerName = (slot['cleanerName'] ?? '').toString().trim();
     final assignmentStatus =
@@ -4020,7 +3936,10 @@ class _FigmaHomeHero extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 12),
       child: Row(children: [
-        Image.asset('assets/logo.png',
+        Image.asset(
+            CustomerNewYear.enabledOf(context)
+                ? 'assets/seasonal/logo.webp'
+                : 'assets/logo.png',
             width: 78, height: 64, fit: BoxFit.contain, semanticLabel: 'DomLY'),
         const SizedBox(width: 14),
         Expanded(
@@ -4312,7 +4231,12 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
     if (_bannerCount == count) return;
     _bannerCount = count;
     if (_currentPage >= count && count > 0) {
-      _currentPage = 0;
+      _currentPage = count - 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pageController.hasClients && _bannerCount == count) {
+          _pageController.jumpToPage(count - 1);
+        }
+      });
     }
     _autoScrollTimer?.cancel();
     if (count <= 1) {
@@ -4347,11 +4271,13 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
                     .toList())
             .where((item) => item['isActive'] != false)
             .toList();
-        if (banners.isEmpty) {
+        final festive = CustomerNewYear.enabledOf(context);
+        final count = banners.length + (festive ? 1 : 0);
+        if (count == 0) {
           return const SizedBox.shrink();
         }
 
-        _syncAutoScroll(banners.length);
+        _syncAutoScroll(count);
 
         return Column(
           children: [
@@ -4367,7 +4293,7 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
                   height: height,
                   child: PageView.builder(
                     controller: _pageController,
-                    itemCount: banners.length,
+                    itemCount: count,
                     onPageChanged: (index) {
                       if (!mounted) {
                         return;
@@ -4378,18 +4304,25 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
                       TranslationScope.watch(context);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: PromoBannerCard(banner: banners[index]),
+                        child: festive && index == 0
+                            ? TickerMode(
+                                enabled: _currentPage == 0,
+                                child: const NewYearBanner(),
+                              )
+                            : PromoBannerCard(
+                                banner: banners[index - (festive ? 1 : 0)],
+                              ),
                       );
                     },
                   ),
                 );
               },
             ),
-            if (banners.length > 1)
+            if (count > 1)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: List.generate(
-                  banners.length,
+                  count,
                   (index) => AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     margin: const EdgeInsets.symmetric(horizontal: 4),

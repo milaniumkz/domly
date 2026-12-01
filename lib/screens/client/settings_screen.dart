@@ -6,6 +6,7 @@ import '../../app/app_scope.dart';
 import '../../app/auth_gate.dart';
 import '../../localization/translation_controller.dart';
 import '../../services/firestore_data_service.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../../ui/first_run_tutorial.dart';
 
@@ -449,6 +450,14 @@ class _SettingsHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (CustomerNewYear.enabledOf(context)) ...[
+            const Positioned(
+              right: -10,
+              top: -5,
+              child: NewYearOrnaments(width: 116),
+            ),
+            const Positioned.fill(child: NewYearLights(alongBottom: true)),
+          ],
           Positioned(
             left: 24,
             top: 17,

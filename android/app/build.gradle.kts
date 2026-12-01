@@ -39,6 +39,7 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+        manifestPlaceholders["domlyLauncherIcon"] = "ic_launcher"
         manifestPlaceholders["MAPS_API_KEY"] =
             (project.findProperty("MAPS_API_KEY") as String?)
                 ?: System.getenv("MAPS_API_KEY")
@@ -50,6 +51,9 @@ android {
         create("domly") {
             dimension = "app"
             applicationId = "com.domly.customer"
+            if (System.getenv("DOMLY_NEW_YEAR_ICON") == "true") {
+                manifestPlaceholders["domlyLauncherIcon"] = "ic_launcher_new_year"
+            }
             resValue("string", "app_name", "DomLY")
         }
         create("domlyPro") {

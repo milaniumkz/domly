@@ -101,6 +101,7 @@ SQL
       echo "Deploy failed: quality_check_requests.admin_comment is missing" >&2
       exit 1
     fi
+    python3 "$CURRENT_DIR/scripts/server/sync_customer_launcher.py" "$CURRENT_DIR/frontend/releases/current/customer"
     # Financial reconciliation is a separate, explicitly authorized operation.
     # A normal release must not re-confirm historical areas or credit rewards.
     if systemctl is-active --quiet caddy; then

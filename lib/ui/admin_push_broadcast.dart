@@ -1,0 +1,412 @@
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import '../services/backend_api_service.dart';
+import '../utils/admin_date_time.dart';
+import '../utils/user_error_message.dart';
+
+typedef PushDraftAction = Future<Map<String, dynamic>> Function(
+    Map<String, dynamic>);
+typedef PushHistoryLoader = Future<List<Map<String, dynamic>>> Function(
+    int, int);
+
+class AdminPushBroadcast extends StatefulWidget {
+  const AdminPushBroadcast(
+      {super.key, this.preview, this.submit, this.loadHistory});
+  final PushDraftAction? preview, submit;
+  final PushHistoryLoader? loadHistory;
+  @override
+  State<AdminPushBroadcast> createState() => _AdminPushBroadcastState();
+}
+
+class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
+  static const labels = {
+    'customer': 'Клиенты',
+    'cleaner': 'Уборщицы',
+    'all': 'Все пользователи'
+  };
+  final _form = GlobalKey<FormState>();
+  final _title = TextEditingController(), _body = TextEditingController();
+  final _api = BackendApiService.instance;
+  String? _audience, _error, _historyError;
+  late String _requestKey;
+  bool _checking = false,
+      _reviewing = false,
+      _sending = false,
+      _loadingHistory = false,
+      _more = false;
+  Map<String, dynamic>? _pending, _result;
+  List<Map<String, dynamic>> _history = [];
+  Timer? _timer;
+  bool get _locked =>
+      _checking ||
+      _reviewing ||
+      _sending ||
+      _pending != null ||
+      _result != null;
+  @override
+  void initState() {
+    super.initState();
+    _requestKey = _newKey();
+    _loadHistory();
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!_loadingHistory && _history.length <= 20) _loadHistory();
+    });
+  }
+
+  // Web bitwise shifts are 32-bit: `1 << 32` becomes zero in JavaScript.
+  // Keep the intended 2^32 bound as an exactly representable integer literal.
+  String _newKey() =>
+      'push-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x100000000)}';
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadHistory({bool more = false}) async {
+    if (_loadingHistory) return;
+    setState(() {
+      _loadingHistory = true;
+      _historyError = null;
+    });
+    try {
+      final offset = more ? _history.length : 0;
+      final rows = await (widget.loadHistory?.call(offset, 20) ??
+          _api.getList('/admin/push-campaigns',
+              query: {'limit': '20', 'offset': '$offset'}));
+      if (!mounted) return;
+      setState(() {
+        _history = {
+          ...{
+            for (final row in more ? _history : <Map<String, dynamic>>[])
+              '${row['id']}': row
+          },
+          for (final row in rows) '${row['id']}': row
+        }.values.toList();
+        _more = rows.length == 20;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _historyError = UserErrorMessage.message(e));
+    } finally {
+      if (mounted) setState(() => _loadingHistory = false);
+    }
+  }
+
+  Future<void> _prepare() async {
+    if (_locked || !(_form.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
+    final draft = <String, dynamic>{
+      'audience': _audience,
+      'title': _title.text.trim(),
+      'body': _body.text.trim()
+    };
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      final preview = await (widget.preview?.call(draft) ??
+          _api.postMap('/admin/push-campaigns/preview', body: draft));
+      if (!mounted) return;
+      final recipients = int.tryParse('${preview['recipients']}') ?? 0;
+      if (recipients == 0) {
+        setState(() => _error = 'В выбранной группе нет пользователей.');
+        return;
+      }
+      setState(() {
+        _checking = false;
+        _reviewing = true;
+      });
+      var dialogClosed = false;
+      final accepted = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+                  title: const Text('Проверить рассылку'),
+                  content: SizedBox(
+                      width: 480,
+                      child: SingleChildScrollView(
+                          child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(
+                                'Получатели: ${labels[_audience]} · $recipients',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700)),
+                            if (_audience == 'all')
+                              const Text('Клиенты, уборщицы и администраторы.'),
+                            const SizedBox(height: 20),
+                            Text(draft['title'] as String,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold, fontSize: 18)),
+                            const SizedBox(height: 12),
+                            Text(draft['body'] as String),
+                          ]))),
+                  actions: [
+                    TextButton(
+                        onPressed: () {
+                          if (dialogClosed) return;
+                          dialogClosed = true;
+                          Navigator.pop(context, false);
+                        },
+                        child: const Text('Назад')),
+                    FilledButton(
+                        key: const ValueKey('confirm-broadcast'),
+                        onPressed: () {
+                          if (dialogClosed) return;
+                          dialogClosed = true;
+                          Navigator.pop(context, true);
+                        },
+                        child: const Text('Отправить'))
+                  ]));
+      if (accepted == true && mounted)
+        await _send({
+          ...draft,
+          'expectedRecipients': recipients,
+          'requestKey': _requestKey
+        });
+    } catch (e) {
+      if (mounted) setState(() => _error = UserErrorMessage.message(e));
+    } finally {
+      if (mounted)
+        setState(() {
+          _checking = false;
+          _reviewing = false;
+        });
+    }
+  }
+
+  Future<void> _send(Map<String, dynamic> payload) async {
+    if (_sending) return;
+    setState(() {
+      _sending = true;
+      _pending = payload;
+      _error = null;
+    });
+    try {
+      final result = await (widget.submit?.call(payload) ??
+          _api.postMap('/admin/push-campaigns', body: payload));
+      if (!mounted) return;
+      setState(() {
+        _result = result;
+        _pending = null;
+      });
+      await _loadHistory();
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          _error = UserErrorMessage.message(e);
+          // A definite client error did not create a new campaign. Keep the request key.
+          if (e is BackendApiException &&
+              e.statusCode >= 400 &&
+              e.statusCode < 500 &&
+              e.statusCode != 408 &&
+              e.statusCode != 429) _pending = null;
+        });
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _newDraft() => setState(() {
+        _title.clear();
+        _body.clear();
+        _audience = null;
+        _result = null;
+        _pending = null;
+        _error = null;
+        _requestKey = _newKey();
+        _form.currentState?.reset();
+      });
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 900),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Card(
+                        child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Form(
+                                key: _form,
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Text('Новая рассылка',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleLarge),
+                                      const SizedBox(height: 8),
+                                      const Text(
+                                          'Заголовок будет показан сверху, текст — отдельным блоком ниже. Уведомление также сохранится в приложении.'),
+                                      const SizedBox(height: 18),
+                                      DropdownButtonFormField<String>(
+                                          key:
+                                              ValueKey('audience-$_requestKey'),
+                                          initialValue: _audience,
+                                          isExpanded: true,
+                                          decoration: const InputDecoration(
+                                              labelText: 'Получатели *',
+                                              border: OutlineInputBorder()),
+                                          hint: const Text('Выберите группу'),
+                                          items: [
+                                            for (final entry in labels.entries)
+                                              DropdownMenuItem(
+                                                  value: entry.key,
+                                                  child: Text(entry.value))
+                                          ],
+                                          onChanged: _locked
+                                              ? null
+                                              : (v) =>
+                                                  setState(() => _audience = v),
+                                          validator: (v) => v == null
+                                              ? 'Выберите получателей'
+                                              : null),
+                                      const SizedBox(height: 16),
+                                      TextFormField(
+                                          key:
+                                              const ValueKey('broadcast-title'),
+                                          controller: _title,
+                                          enabled: !_locked,
+                                          maxLength: 120,
+                                          decoration: const InputDecoration(
+                                              labelText: 'Заголовок *',
+                                              border: OutlineInputBorder()),
+                                          validator: (v) =>
+                                              (v ?? '').trim().isEmpty
+                                                  ? 'Введите заголовок'
+                                                  : null),
+                                      const SizedBox(height: 8),
+                                      TextFormField(
+                                          key: const ValueKey('broadcast-body'),
+                                          controller: _body,
+                                          enabled: !_locked,
+                                          maxLength: 1500,
+                                          minLines: 4,
+                                          maxLines: 8,
+                                          decoration: const InputDecoration(
+                                              labelText: 'Текст уведомления *',
+                                              border: OutlineInputBorder()),
+                                          validator: (v) =>
+                                              (v ?? '').trim().isEmpty
+                                                  ? 'Введите текст'
+                                                  : null),
+                                      if (_error != null)
+                                        Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 8),
+                                            child: Text(_error!,
+                                                style: TextStyle(
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .error))),
+                                      if (_pending != null && !_sending) ...[
+                                        const Text(
+                                            'Результат отправки ещё не получен. Повторный запрос проверит эту же рассылку и не создаст дубликаты.'),
+                                        const SizedBox(height: 8),
+                                        FilledButton(
+                                            onPressed: () => _send(_pending!),
+                                            child:
+                                                const Text('Повторить запрос')),
+                                      ] else if (_result != null) ...[
+                                        Text(
+                                            'Рассылка сохранена. Получателей: ${_result!['recipient_count']}. Пуши отправляются в фоне.',
+                                            style: const TextStyle(
+                                                color: Color(0xFF16745C),
+                                                fontWeight: FontWeight.w600)),
+                                        const SizedBox(height: 8),
+                                        OutlinedButton(
+                                            key:
+                                                const ValueKey('new-broadcast'),
+                                            onPressed: _sending || _checking
+                                                ? null
+                                                : _newDraft,
+                                            child:
+                                                const Text('Новая рассылка')),
+                                      ] else
+                                        FilledButton.icon(
+                                            key: const ValueKey(
+                                                'prepare-broadcast'),
+                                            onPressed:
+                                                _locked ? null : _prepare,
+                                            icon: _checking || _sending
+                                                ? const SizedBox(
+                                                    width: 18,
+                                                    height: 18,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                            strokeWidth: 2))
+                                                : const Icon(
+                                                    Icons.campaign_outlined),
+                                            label: Text(_sending
+                                                ? 'Отправляем…'
+                                                : _checking
+                                                    ? 'Проверяем…'
+                                                    : 'Проверить и отправить')),
+                                    ])))),
+                    const SizedBox(height: 20),
+                    Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
+                        children: [
+                          Text('История рассылок',
+                              style: Theme.of(context).textTheme.titleLarge),
+                          TextButton.icon(
+                              onPressed:
+                                  _loadingHistory ? null : () => _loadHistory(),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Обновить'))
+                        ]),
+                    const Text(
+                        'Рассылки, созданные в этом разделе. «Обработано» показывает завершённую обработку отправки, а не прочтение пользователем.'),
+                    if (_historyError != null)
+                      Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Text(_historyError!,
+                              style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error))),
+                    if (_history.isEmpty)
+                      Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Text(_loadingHistory
+                              ? 'Загрузка…'
+                              : 'Рассылок из этого раздела пока нет.')),
+                    for (final row in _history)
+                      Card(
+                          child: ExpansionTile(
+                              title: Text('${row['title']}'),
+                              subtitle: Text(
+                                  '${labels[row['audience']] ?? row['audience']} · ${formatAdminDateTime(row['created_at'])}'),
+                              childrenPadding: const EdgeInsets.all(16),
+                              expandedCrossAxisAlignment:
+                                  CrossAxisAlignment.start,
+                              children: [
+                            Text('${row['body']}'),
+                            const SizedBox(height: 12),
+                            Text(
+                                'Отправил: ${row['created_by_name'] ?? 'Администратор'}'),
+                            const SizedBox(height: 8),
+                            Wrap(spacing: 12, runSpacing: 6, children: [
+                              Text('Получателей: ${row['recipient_count']}'),
+                              Text('Обработано: ${row['processed'] ?? 0}'),
+                              Text('В очереди: ${row['pending'] ?? 0}'),
+                              if ((int.tryParse('${row['retrying']}') ?? 0) > 0)
+                                Text('Повторная отправка: ${row['retrying']}')
+                            ]),
+                          ])),
+                    if (_more)
+                      TextButton(
+                          onPressed: _loadingHistory
+                              ? null
+                              : () => _loadHistory(more: true),
+                          child: const Text('Показать ещё')),
+                  ]))));
+}

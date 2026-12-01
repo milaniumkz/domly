@@ -1,3 +1,4 @@
+import '../../utils/cleaning_start.dart';
 import '../../ui/order_addon_price.dart';
 import '../../models/order_addon_item.dart';
 import '../../theme/domly_palette.dart';
@@ -14,6 +15,7 @@ import '../../services/firestore_data_service.dart';
 import '../../services/payment_link_service.dart';
 import '../../services/package_purchase_service.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../../ui/info_dialog.dart';
 import '../../utils/bonus_policy_utils.dart';
@@ -2337,6 +2339,9 @@ class _OrdersScreenState extends State<OrdersScreen>
         slot['paymentStatus'] == 'pending_invoice') {
       return 'Ожидание оплаты';
     }
+    if (slot['manualDispatch'] == true && slot['status'] == 'pending_assignment') {
+      return 'Исполнитель свяжется с вами';
+    }
     final status = (slot['status'] ?? '').toString().trim().toLowerCase();
     final cleanerName = (slot['cleanerName'] ?? '').toString().trim();
     final assignmentStatus =
@@ -2376,15 +2381,8 @@ class _OrdersScreenState extends State<OrdersScreen>
         normalized == 'cleaning';
   }
 
-  bool _isAwaitingStartConfirmation(Map<String, dynamic> slot) {
-    final status = (slot['status'] ?? slot['orderStatus'] ?? '')
-        .toString()
-        .trim()
-        .toLowerCase();
-    return status == 'start_pending' &&
-        slot['startRequiresCustomerConfirmation'] == true &&
-        slot['cleaningStartConfirmed'] != true;
-  }
+  bool _isAwaitingStartConfirmation(Map<String, dynamic> slot) =>
+      awaitingCustomerCleaningStart(slot);
 
   Future<void> _confirmCleaningStart(
     Map<String, dynamic> slot,
@@ -3054,7 +3052,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                                             ),
                                           ),
                                         ),
-                                        Text('Исполнителей: {p0}'.tr(params: {
+                                        if (item['manualDispatch'] != true)
+                                          Text('Исполнителей: {p0}'.tr(params: {
                                           'p0':
                                               '${item['availableCleaners'] ?? 0}'
                                         })),
@@ -3966,6 +3965,14 @@ class _OrdersFigmaHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (CustomerNewYear.enabledOf(context)) ...[
+            const Positioned(
+              right: -10,
+              top: -5,
+              child: NewYearOrnaments(width: 116),
+            ),
+            const Positioned.fill(child: NewYearLights(alongBottom: true)),
+          ],
           Positioned(
             left: 24,
             top: 17,

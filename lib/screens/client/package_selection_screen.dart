@@ -13,6 +13,7 @@ import '../../ui/info_dialog.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
 import '../../services/firestore_data_service.dart';
 import '../../services/payment_link_service.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/package_catalog_utils.dart';
@@ -256,6 +257,8 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
       'features': package['features'] is List
           ? List<String>.from(package['features'] as List)
           : null,
+      if (PackageCatalogUtils.isSpecialPackage(package))
+        ...PackageCatalogUtils.specialInfo(package),
     };
     await InfoDialog.showFromConfig(
       context,
@@ -357,7 +360,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
         (profile['addresses'] as List?)?.whereType<Map>() ?? [];
     final mapped = rawAddresses.map((raw) {
       final item = Map<String, dynamic>.from(raw);
-      final key = [
+      final key = (item['addressId'] ?? item['id'])?.toString() ?? [
         item['addressPlaceId'],
         item['houseId'],
         item['address'],
@@ -413,29 +416,29 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
         );
   }
 
+  Future<void> _chooseApartment(Map<String, dynamic> apartment) async {
+    try {
+      final id = (apartment['addressId'] ?? '').toString();
+      if (id.isNotEmpty) await _data.selectCustomerApartment(id);
+      if (!mounted) return;
+      setState(() => _selectedApartmentKey = apartment['_key']?.toString());
+      _applyApartmentArea(apartment);
+    } catch (_) {
+      if (mounted) {
+        showDomlySnackBar(context, title: 'Не удалось выбрать квартиру', type: DomlySnackBarType.error);
+      }
+    }
+  }
+
   void _applyApartmentArea(Map<String, dynamic>? apartment) {
     if (apartment == null) {
       return;
     }
-    final profileVerified = _latestProfile['areaVerified'] == true ||
-        (_latestProfile['areaStatus'] ?? '').toString().toUpperCase() ==
-            'VERIFIED';
-    if (profileVerified) {
-      final verifiedArea = PackageCatalogUtils.numValue(
-        _latestProfile['actualArea'] ??
-            _latestProfile['apartmentArea'] ??
-            _latestProfile['area'] ??
-            _latestProfile['initialArea'],
-      )?.toDouble();
-      if (verifiedArea != null && verifiedArea > 0) {
-        setState(() {
-          _area = verifiedArea;
-          _baseCleaningPrice = _localBaseCleaningPrice(verifiedArea.ceil());
-        });
-      }
-      return;
-    }
-    final apartmentArea = (apartment['area'] as num?)?.toDouble();
+    final apartmentArea = PackageCatalogUtils.numValue(
+      apartment['areaVerified'] == true
+          ? apartment['verifiedArea'] ?? apartment['area']
+          : apartment['area'],
+    )?.toDouble();
     if (apartmentArea == null || apartmentArea <= 0) {
       return;
     }
@@ -443,7 +446,6 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
       _area = apartmentArea;
       _baseCleaningPrice = _localBaseCleaningPrice(apartmentArea.ceil());
     });
-    unawaited(_persistAreaBaseline(apartmentArea));
   }
 
   void _seedAreaFromProfile(Map<String, dynamic> profile) {
@@ -451,27 +453,12 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
       return;
     }
     final apartment = _selectedApartment(profile);
-    final profileVerified = profile['areaVerified'] == true ||
-        (profile['areaStatus'] ?? '').toString().toUpperCase() == 'VERIFIED';
-    final apartmentVerified = apartment?['areaVerified'] == true ||
-        (apartment?['areaStatus'] ?? '').toString().toUpperCase() == 'VERIFIED';
-    final area = profileVerified
-        ? PackageCatalogUtils.numValue(
-            profile['actualArea'] ??
-                profile['apartmentArea'] ??
-                profile['area'] ??
-                profile['initialArea'],
-          )?.toDouble()
-        : apartmentVerified
-            ? PackageCatalogUtils.numValue(
-                apartment?['actualArea'] ?? apartment?['area'],
-              )?.toDouble()
-            : PackageCatalogUtils.numValue(
-                profile['apartmentArea'] ??
-                    profile['area'] ??
-                    apartment?['area'] ??
-                    profile['initialArea'],
-              )?.toDouble();
+    final source = apartment ?? profile;
+    final area = PackageCatalogUtils.numValue(
+      source['areaVerified'] == true
+          ? source['verifiedArea'] ?? source['area']
+          : source['area'],
+    )?.toDouble();
     if (area == null || area <= 0) {
       return;
     }
@@ -482,44 +469,6 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
   int _localBaseCleaningPrice(int area) {
     if (area <= 0) return 0;
     return area * 120;
-  }
-
-  Future<void> _persistAreaBaseline(double area) async {
-    final normalizedArea = area.ceil();
-    if (normalizedArea <= 0) {
-      return;
-    }
-    final currentProfile = _latestProfile;
-    final profileVerified = currentProfile['areaVerified'] == true ||
-        (currentProfile['areaStatus'] ?? '').toString().toUpperCase() ==
-            'VERIFIED';
-    if (profileVerified) {
-      return;
-    }
-    final existingArea = (currentProfile['apartmentArea'] as num?)?.toInt() ??
-        (currentProfile['area'] as num?)?.toInt() ??
-        0;
-    final existingInitialArea =
-        (currentProfile['initialArea'] as num?)?.toInt() ?? 0;
-    if (existingArea == normalizedArea && existingInitialArea > 0) {
-      return;
-    }
-    final payload = <String, dynamic>{
-      'apartmentArea': normalizedArea,
-      'area': normalizedArea,
-    };
-    if (existingInitialArea <= 0) {
-      payload['initialArea'] = normalizedArea;
-    }
-    try {
-      await _data.updateCustomerProfile(payload);
-      _latestProfile = {
-        ..._latestProfile,
-        ...payload,
-      };
-    } catch (_) {
-      // Area persistence is best-effort here; checkout flow should continue.
-    }
   }
 
   Future<bool> _requestProfileDataForCheckout() async {
@@ -605,48 +554,6 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
       'houseId': houseId,
       if (houseStatus.isNotEmpty) 'houseStatus': houseStatus,
     };
-    final nextAddresses = _profileApartments(_latestProfile).map((item) {
-      final currentAddress = (item['address'] ?? '').toString().trim();
-      final currentResidential =
-          (item['residentialComplex'] ?? '').toString().trim();
-      final matches = item['isPrimary'] == true ||
-          currentAddress == address ||
-          currentResidential == residential;
-      return matches
-          ? {
-              ...item,
-              'houseId': houseId,
-              if (houseStatus.isNotEmpty) 'houseStatus': houseStatus,
-            }
-          : item;
-    }).toList();
-    if (nextAddresses.isEmpty) {
-      nextAddresses.add({
-        'address': address,
-        'residentialComplex': residential,
-        'addressPlaceId': base['addressPlaceId'],
-        'addressLat': base['addressLat'],
-        'addressLng': base['addressLng'],
-        'houseId': houseId,
-        if (houseStatus.isNotEmpty) 'houseStatus': houseStatus,
-        'entrance': base['entrance'],
-        'apartment': base['apartment'],
-        'area': base['area'],
-        'isPrimary': true,
-      });
-    }
-
-    await _data.updateCustomerProfile({
-      'houseId': houseId,
-      if (houseStatus.isNotEmpty) 'houseStatus': houseStatus,
-      'addresses': nextAddresses,
-    });
-    _latestProfile = {
-      ..._latestProfile,
-      'houseId': houseId,
-      if (houseStatus.isNotEmpty) 'houseStatus': houseStatus,
-      'addresses': nextAddresses,
-    };
     return resolved;
   }
 
@@ -658,6 +565,9 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
             .toList();
 
     merged.sort((a, b) {
+      final group = (PackageCatalogUtils.isSpecialPackage(a) ? 1 : 0)
+          .compareTo(PackageCatalogUtils.isSpecialPackage(b) ? 1 : 0);
+      if (group != 0) return group;
       final aOrder =
           PackageCatalogUtils.numValue(a['sortOrder'])?.toInt() ?? 999;
       final bOrder =
@@ -694,41 +604,50 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
     return PackageCatalogUtils.numValue(package['price'])?.toInt() ?? 0;
   }
 
+  double _accountDiscount(String key) {
+    final percent = PackageCatalogUtils.numValue(_latestProfile[key]) ?? 0;
+    return percent.clamp(0, 100).toDouble();
+  }
+
   int _packageDisplayPrice(Map<String, dynamic> package) {
-    final fallbackPrice =
-        PackageCatalogUtils.numValue(package['price'])?.toInt() ?? 0;
-    final visits = _packageDisplayVisits(package);
-    final billingMonths = PackageCatalogUtils.billingPeriodMonths(package);
-    final discountRate = PackageCatalogUtils.discountRate(package);
+    final apartment = _selectedApartment(_latestProfile);
+    final area = PackageCatalogUtils.numValue(apartment?['area']) ?? _area ?? 0;
+    if (area <= 0) return _packageUnitAreaPrice(package);
 
-    if (PackageCatalogUtils.isSpecialPackage(package)) {
-      final base = PackageCatalogUtils.numValue(package['basePrice']) ?? 0;
-      final rate = PackageCatalogUtils.numValue(package['pricePerM2']) ??
-          (package['pricingType'] == 'fixed' ? 0 : fallbackPrice);
-      return ((base + rate * (_area ?? 0)) * (1 - discountRate)).round();
-    }
-
-    final area = _area?.ceil() ?? 0;
-    final areaUnitPrice = _packageUnitAreaPrice(package);
-    if (area > 0 && areaUnitPrice > 0) {
-      final packageSubtotal = areaUnitPrice * area * visits * billingMonths;
-      final discounted =
-          (packageSubtotal - (packageSubtotal * discountRate).round())
-              .clamp(0, packageSubtotal);
-      return discounted;
-    }
-
-    if (_baseCleaningPrice <= 0) {
-      return fallbackPrice;
-    }
-    final packageSubtotal = _baseCleaningPrice * visits * billingMonths;
-    final discounted =
-        (packageSubtotal - (packageSubtotal * discountRate).round())
-            .clamp(0, packageSubtotal);
-    return discounted;
+    final basePrice = PackageCatalogUtils.numValue(package['basePrice']) ?? 0;
+    final rate = PackageCatalogUtils.numValue(package['pricePerM2']);
+    final pricePerVisit = rate == null
+        ? _baseCleaningPrice
+        : basePrice + rate * area;
+    final subtotal = (pricePerVisit *
+            _packageDisplayVisits(package) *
+            PackageCatalogUtils.billingPeriodMonths(package))
+        .round();
+    final afterPackageDiscount =
+        subtotal -
+        (subtotal * PackageCatalogUtils.discountRate(package)).round();
+    final afterTierDiscount = afterPackageDiscount -
+        (afterPackageDiscount * _accountDiscount('tier_discount_percent') / 100)
+            .round();
+    return afterTierDiscount -
+        (afterTierDiscount * _accountDiscount('referralDiscountPercent') / 100)
+            .round();
   }
 
   String _packagePriceCaption(Map<String, dynamic> package) {
+    final caption = _packageBasePriceCaption(package);
+    if ((_area ?? 0) <= 0) return caption;
+    final tier = _accountDiscount('tier_discount_percent');
+    final referral = _accountDiscount('referralDiscountPercent');
+    return [
+      caption,
+      if (tier > 0) '−${tier.toStringAsFixed(tier % 1 == 0 ? 0 : 2)}%',
+      if (referral > 0)
+        '−${referral.toStringAsFixed(referral % 1 == 0 ? 0 : 2)}%',
+    ].join(' · ');
+  }
+
+  String _packageBasePriceCaption(Map<String, dynamic> package) {
     final areaUnitPrice = _packageUnitAreaPrice(package);
     final visits = _packageDisplayVisits(package);
     final billingMonths = PackageCatalogUtils.billingPeriodMonths(package);
@@ -910,13 +829,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
                                         apartments: apartments,
                                         selectedKey: selectedApartment?['_key']
                                             ?.toString(),
-                                        onSelect: (apartment) {
-                                          setState(() {
-                                            _selectedApartmentKey =
-                                                apartment['_key']?.toString();
-                                          });
-                                          _applyApartmentArea(apartment);
-                                        },
+                                        onSelect: _chooseApartment,
                                       ),
                                     );
                                   },
@@ -1104,7 +1017,6 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
       return;
     }
 
-    var price = _packageDisplayPrice(package);
     final frequencyLabel = PackageCatalogUtils.frequencyLabel(
       package,
       quarterlyVisitsPerMonth: _quarterlyVisitsPerMonth,
@@ -1137,15 +1049,17 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
           houseStatus != 'ACTIVE') {
         throw 'Этот дом еще не активирован для заказов. Выберите активный адрес.';
       }
-      if (package['requiresConsent'] == true) {
-        final quote =
-            await BackendApiService.instance.postMap('/packages/quote', body: {
-          'packageId': package['id'],
-          'area': _area,
-        });
-        price = (quote['monthlyPrice'] as num).round();
-        if (!mounted) return;
-      }
+      final quote =
+          await BackendApiService.instance.postMap('/packages/quote', body: {
+        'packageId': package['id'],
+        'area': apartment?['area'] ?? _area,
+        'cleaningsPerMonth': PackageCatalogUtils.cleaningsPerMonth(
+          package,
+          quarterlyVisitsPerMonth: _quarterlyVisitsPerMonth,
+        ),
+      });
+      final price = (quote['monthlyPrice'] as num).round();
+      if (!mounted) return;
       final paymentSelection = isDebugAutoSubmit
           ? const DomlyPaymentSelection(
               method: DomlyPaymentMethod.kaspi,
@@ -1196,6 +1110,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
           rooms: 0,
           bathrooms: 0,
           area: _area?.ceil() ?? 0,
+          addressId: (apartment?['addressId'] ?? _latestProfile['addressId'])?.toString(),
           address:
               (apartment?['address'] ?? _latestProfile['address'])?.toString(),
           residentialComplex: (apartment?['residentialComplex'] ??
@@ -1374,6 +1289,14 @@ class _PackageSelectionHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (CustomerNewYear.enabledOf(context)) ...[
+            const Positioned(
+              right: -12,
+              top: -6,
+              child: NewYearOrnaments(width: 132),
+            ),
+            const Positioned.fill(child: NewYearLights(alongBottom: true)),
+          ],
           Positioned(
             left: 8,
             top: 20,
@@ -1483,14 +1406,18 @@ class _PackagePickerCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          ...packages.map(
-            (package) {
+          ...packages.asMap().entries.map(
+            (entry) {
+              final package = entry.value;
+              final startsSpecialGroup = entry.key > 0 &&
+                  PackageCatalogUtils.isSpecialPackage(package) &&
+                  !PackageCatalogUtils.isSpecialPackage(packages[entry.key - 1]);
               final packageId = package['id']?.toString() ?? '';
               return Padding(
                 key: packageId.isEmpty
                     ? null
                     : packageKeys.putIfAbsent(packageId, GlobalKey.new),
-                padding: const EdgeInsets.only(bottom: 10),
+                padding: EdgeInsets.only(top: startsSpecialGroup ? 14 : 0, bottom: 10),
                 child: _PackageOptionRow(
                   package: package,
                   selected: packageId == selectedPackageId,

@@ -1,10 +1,11 @@
+import {dispatchWeek} from '../modules/adminDispatch';
 import {freezePackage} from '../modules/packageFreeze';
 import {refreshPackageUsage,processPackageUsageForPackage,validatePackagePeriod} from '../modules/packageUsage';
 import {packageConsentVersion} from '../modules/packageTerms';
 import {rejectAreaDocument} from '../modules/areaRejection';
 import {updateOrderAddons} from '../modules/orderAddons';
 import {packageQuote} from '../modules/packageQuote';
-import {workingScheduleWeeks,workWeekDates} from '../modules/workingSchedule';
+import {workingScheduleWeeks,workWeekDates,readWorkingSchedule} from '../modules/workingSchedule';
 import {readFileSync} from 'node:fs';
 import {defaultRequiredTasks} from '../modules/checklists';
 import sharp from 'sharp';
@@ -26,6 +27,8 @@ import {PaymentGatewayService} from '../modules/integrations';
 
 test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL},async t=>{
   const db=new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
+  // Legacy fixtures intentionally omit geographic enrollment; coverage has dedicated enabled tests.
+  await db.query("INSERT INTO app_settings(key,value) VALUES('enforceServiceZones','false') ON CONFLICT(key) DO UPDATE SET value='false'");
   const admin=randomUUID(),cleaner=randomUUID(),customer=randomUUID(),file=randomUUID();
   const catalogIds: Record<string,string> = {};
   const housePrefix='admin-address-'+randomUUID();
@@ -41,6 +44,10 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
     const res=await fetch(base+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
     return {status:res.status,json:await res.json() as any};
   }
+  async function approvedFixtureShift(worker:string,date:string,start='08:00',end='18:00') {
+    const r=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,date_trunc('week',$2::date)::date,'[]','approved') RETURNING id",[worker,date])).rows[0];
+    await db.query("INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(cleaner_id,work_date) DO UPDATE SET start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,request_id=EXCLUDED.request_id",[worker,date,start,end,r.id]);
+  }
   try {
     for(const [id,role] of [[admin,'superadmin'],[cleaner,'cleaner'],[customer,'customer']])await db.query("INSERT INTO app_users(id,phone,role,status,full_name) VALUES($1,$2,$3,'pending','Тестовая анкета')",[id,'admin-test-'+id,role]);
     await db.query('INSERT INTO cleaner_profiles(user_id) VALUES($1)',[cleaner]);
@@ -51,6 +58,260 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
 
     await db.query("INSERT INTO files(id,owner_id,bucket,object_key,public_url) VALUES($1,$2,'test',$3,'https://example.com/document')",[file,cleaner,file]);
     await db.query("INSERT INTO cleaner_documents(cleaner_id,type,file_id) VALUES($1,'selfieUrl',$2)",[cleaner,file]);
+    await t.test('dispatch preview, exceptions, conflicts, notifications and weekly shifts preserve data',async()=>{
+      const workers=[randomUUID(),randomUUID()],orders=[randomUUID(),randomUUID(),randomUUID()];
+      try{
+        for(const w of workers){
+          await db.query("INSERT INTO app_users(id,phone,full_name,role,status) VALUES($1,$2,'Диспетчерский тест','cleaner','approved')",[w,'dispatch-'+w]);
+          await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[w]);
+          for(const date of ['2048-06-01','2048-06-02'])await approvedFixtureShift(w,date,'10:00','18:00');
+        }
+        for(const [i,id] of orders.entries())await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$2,$3,'2048-06-01',$4,$5,60,100,'assigned')",[id,customer,workers[i===2?1:0],i===1?'14:00':'10:00',i===1?'15:00':'11:00']);
+        const path='/admin/calendar/orders/'+orders[0]+'/dispatch';
+        const body={date:'2048-06-02',time:'10:30',fromCleanerId:workers[0],toCleanerId:workers[1]};
+        assert.equal((await request(path,'POST',{...body,preview:true},true)).status,403);
+        const preview=await request(path,'POST',{...body,preview:true});assert.equal(preview.status,200);assert.deepEqual(preview.json.data.warnings,[]);
+        assert.equal((await db.query('SELECT scheduled_date::text AS day FROM service_orders WHERE id=$1',[orders[0]])).rows[0].day,'2048-06-01');
+        const moved=await request(path,'POST',{...body,expectedUpdatedAt:preview.json.data.revision});assert.equal(moved.status,200,JSON.stringify(moved.json));
+        assert.equal((await request(path,'POST',{...body,expectedUpdatedAt:preview.json.data.revision})).status,409);
+        const overlap=await request('/admin/calendar/orders/'+orders[1]+'/dispatch','POST',{...body,override:true,reason:'Исключение администратора'});assert.equal(overlap.status,409);assert.equal(overlap.json.code,'dispatch_overlap');
+        const exception={...body,date:'2048-06-03',time:'10:00',fromCleanerId:workers[1]};
+        const warning=await request(path,'POST',{...exception,preview:true});assert.ok(warning.json.data.warnings.length);
+        assert.equal((await request(path,'POST',exception)).status,409);
+        assert.equal((await request(path,'POST',{...exception,override:true,reason:'По согласованию с уборщицей'})).status,200);
+        const shiftPath='/admin/calendar/cleaners/'+workers[0]+'/shift';
+        const shift={date:'2048-06-01',working:false,startTime:'10:00',endTime:'18:00'};
+        const check=await request(shiftPath,'POST',{...shift,preview:true});assert.equal(check.status,200);assert.ok(check.json.data.warnings.length);
+        assert.equal((await request(shiftPath,'POST',{...shift,expectedRevision:check.json.data.revision})).status,409);
+        const save=await request(shiftPath,'POST',{...shift,expectedRevision:check.json.data.revision,override:true,reason:'Уборщица взяла выходной'});assert.equal(save.status,200,JSON.stringify(save.json));
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1 AND work_date='2048-06-01'",[workers[0]])).rows[0].n,0);
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1 AND work_date='2048-06-02'",[workers[0]])).rows[0].n,1);
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM service_orders WHERE id=ANY($1::uuid[])',[orders])).rows[0].n,3);
+        assert.equal((await request(shiftPath,'POST',{...shift,expectedRevision:check.json.data.revision,override:true,reason:'Повторное сохранение'})).status,409);
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_logs WHERE actor_id=$1 AND action='order.dispatch_changed' AND entity_id=$2",[admin,orders[0]])).rows[0].n,2);
+        assert.ok((await db.query("SELECT count(*)::int AS n FROM notifications WHERE user_id=$1 AND target_id=$2",[customer,orders[0]])).rows[0].n>=2);
+        assert.equal((await request('/admin/dashboard/reviewed-accounts','POST',{ids:[workers[0]]},true)).status,403);
+        assert.equal((await request('/admin/dashboard/reviewed-accounts','POST',{ids:[workers[0]]})).status,200);
+        assert.ok((await request('/admin/dashboard/reviewed-accounts')).json.data.ids.includes(workers[0]));
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM app_settings WHERE key LIKE 'adminReviewedAccounts:%'")).rows[0].n,0);
+
+      }finally{
+        await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[orders]);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
+      }
+    });
+    await t.test('reference editor saves a full week atomically, keeps orders and requires reasons for reviews',async()=>{
+      const worker=randomUUID(),order=randomUUID();
+      const date=new Date('2049-06-01T12:00:00Z');date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
+      const week=date.toISOString().slice(0,10),dates=workWeekDates(week),days=dates.map(date=>({date,working:true,startTime:'10:00',endTime:'18:00'}));
+      try{
+        await db.query("INSERT INTO app_users(id,phone,full_name,role,status) VALUES($1,$2,'Неделя тест','cleaner','approved')",[worker,'week-'+worker]);
+        await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
+        const original=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,$2,$3::jsonb,'approved') RETURNING id",[worker,week,JSON.stringify(days)])).rows[0];
+        for(const d of dates)await db.query("INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,$2,'10:00','18:00',$3)",[worker,d,original.id]);
+        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$2,$3,$4,'12:00','14:00',120,60,'assigned')",[order,customer,worker,dates[1]]);
+        const path='/admin/calendar/cleaners/'+worker+'/week';
+        const changed=days.map((d,i)=>({...d,working:i!==1,startTime:'10:30'}));
+        assert.equal((await request(path,'POST',{days:changed,preview:true},true)).status,403);
+        assert.equal((await request(path,'POST',{days:changed.slice(1),preview:true})).status,400);
+        const check=await request(path,'POST',{days:changed,preview:true});assert.equal(check.status,200);assert.equal(check.json.data.warnings.length,1);
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1',[worker])).rows[0].n,7);
+        const body={days:changed,expectedRevision:check.json.data.revision};
+        assert.equal((await request(path,'POST',body)).status,409);
+        const save=await request(path,'POST',{...body,override:true,reason:'Согласован выходной, заказ будет передан'});assert.equal(save.status,200,JSON.stringify(save.json));
+        const saved=(await db.query('SELECT work_date::text AS day,start_time::text,request_id FROM cleaner_working_days WHERE cleaner_id=$1 ORDER BY work_date',[worker])).rows;
+        assert.equal(saved.length,6);assert.ok(saved.every(r=>r.day!==dates[1]&&r.start_time==='10:30:00'));assert.equal(new Set(saved.map(r=>r.request_id)).size,1);
+        assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[order])).rows[0].cleaner_id,worker);
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM notifications WHERE user_id=$1 AND title_ru='График изменён администратором'",[worker])).rows[0].n,1);
+        assert.equal((await request(path,'POST',{...body,override:true,reason:'Повторное сохранение'})).status,409);
+        const again=await request(path,'POST',{days,preview:true});
+        await assert.rejects(dispatchWeek(db,{create:async()=>{throw Error('notification insert failed');}} as any,admin,worker,{days,expectedRevision:again.json.data.revision}),/notification insert failed/);
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1',[worker])).rows[0].n,6);
+        assert.equal((await db.query("SELECT count(*)::int AS n FROM cleaner_work_schedule_requests WHERE cleaner_id=$1 AND status='approved'",[worker])).rows[0].n,1);
+        await db.query("UPDATE cleaner_work_schedule_requests SET status='superseded' WHERE cleaner_id=$1 AND status='approved'",[worker]);
+        const pending=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,$2,$3::jsonb,'pending') RETURNING id",[worker,week,JSON.stringify(changed)])).rows[0];
+        const reviewPath='/admin/calendar/work-schedules/'+pending.id+'/review';
+        const preview=await request(reviewPath,'POST',{preview:true});assert.equal(preview.status,200);assert.equal(preview.json.data.warnings.length,1);
+        assert.equal((await request(reviewPath,'POST',{expectedRevision:preview.json.data.revision})).status,409);
+        assert.equal((await request(reviewPath,'POST',{expectedRevision:preview.json.data.revision,override:true,reason:'Уборка согласована отдельно'})).status,200);
+        assert.equal((await request(reviewPath,'POST',{preview:true})).status,409);
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM service_orders WHERE id=$1',[order])).rows[0].n,1);
+      }finally{await db.query('DELETE FROM service_orders WHERE id=$1',[order]);await db.query('DELETE FROM app_users WHERE id=$1',[worker]);}
+    });
+    await t.test('apartments in one building keep independent selection, packages and area documents',async()=>{
+      const addresses:string[]=[],packages=[randomUUID(),randomUUID()],pkg=randomUUID(),plan=randomUUID();
+      try {
+        for(const [apartment,area] of [['103',67],['104',89]] as const){
+          const created=await request('/addresses','POST',{city:'Астана',street:'Тестовая',house:'43',apartment,area},true);
+          assert.equal(created.status,201);addresses.push(created.json.data.id);
+        }
+        const firstAddress=addresses[0],secondAddress=addresses[1];
+        assert.equal((await request('/addresses','POST',{city:'Астана',street:'тестовая',house:'43',apartment:'103',area:67},true)).status,409);
+        await db.query('UPDATE customer_addresses SET verified_area=67 WHERE id=$1',[firstAddress]);
+        let listed=await request('/addresses','GET',undefined,true);
+        assert.equal(listed.json.data[0].id,secondAddress);
+        assert.equal(listed.json.data.filter((a:any)=>a.is_primary).length,1);
+        assert.equal(listed.json.data.find((a:any)=>a.id===secondAddress).verified_area,null);
+        const foreign=randomUUID();
+        assert.equal((await request(`/addresses/${foreign}/select`,'POST',{},true)).status,404);
+        const outsider=signAccessToken({id:cleaner,role:'customer',phone:'fixture'});
+        const denied=await fetch(base+`/addresses/${firstAddress}/select`,{method:'POST',headers:{Authorization:'Bearer '+outsider,'Content-Type':'application/json'},body:'{}'});
+        assert.equal(denied.status,404);
+        const switches=await Promise.all(addresses.map(id=>request(`/addresses/${id}/select`,'POST',{},true)));
+        assert.ok(switches.every(r=>r.status===200));
+        assert.equal((await request('/addresses','GET',undefined,true)).json.data.filter((a:any)=>a.is_primary).length,1);
+        assert.equal((await request(`/addresses/${firstAddress}/select`,'POST',{},true)).status,200);
+        listed=await request('/addresses','GET',undefined,true);
+        assert.equal(listed.json.data[0].id,firstAddress);
+        assert.equal(listed.json.data.find((a:any)=>a.id===secondAddress).apartment,'104');
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'Квартиры',4,100)",[pkg]);
+        for(const [i,id] of packages.entries())await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,4,$5,'pending_payment')",[id,customer,pkg,addresses[i],i+1]);
+        const wallets=await request('/packages/my','GET',undefined,true);
+        assert.equal(wallets.status,200);
+        for(const [i,id] of packages.entries()){
+          const wallet=wallets.json.data.find((p:any)=>p.id===id);
+          assert.equal(wallet.address_id,addresses[i]);assert.equal(wallet.available_cleanings,i+1);
+        }
+        for(const id of packages)await db.query("INSERT INTO payments(customer_id,customer_package_id,provider,status,amount) VALUES($1,$2,'manual','pending',100)",[customer,id]);
+        const purchases=await request('/orders','GET',undefined,true);
+        assert.equal(purchases.status,200);
+        for(const [i,id] of packages.entries())assert.equal(purchases.json.data.find((o:any)=>o.customer_package_id===id).address_id,addresses[i]);
+        // The selected apartment must not redirect another apartment's plan submission.
+        assert.equal((await request('/quality-checks/from-file','POST',{actualArea:89,addressId:secondAddress},true)).status,400);
+        await db.query("INSERT INTO files(id,owner_id,bucket,object_key,public_url,mime_type,size_bytes) VALUES($1,$2,'test',$3,'https://example.com/plan','image/jpeg',20)",[plan,customer,plan]);
+        const check=await request('/quality-checks/from-file','POST',{actualArea:89,addressId:secondAddress,fileId:plan},true);
+        assert.equal(check.status,201);
+        const row=check.json.data.request ?? check.json.data;
+        assert.equal(row.address_id,secondAddress);
+        listed=await request('/addresses','GET',undefined,true);
+        assert.equal(listed.json.data[0].id,firstAddress);
+        assert.equal(listed.json.data.find((a:any)=>a.id===firstAddress).verified_area,'67.00');
+        assert.equal(listed.json.data.find((a:any)=>a.id===secondAddress).verified_area,null);
+        assert.equal(listed.json.data.find((a:any)=>a.id===secondAddress).area_proof_submitted,true);
+      } finally {
+        const checks=(await db.query('SELECT id FROM quality_check_requests WHERE address_id=ANY($1::uuid[])',[addresses])).rows.map(r=>r.id);
+        await db.query('DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE target_id=ANY($1::text[]))',[checks]);
+        await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[checks]);
+        await db.query('DELETE FROM quality_check_requests WHERE address_id=ANY($1::uuid[])',[addresses]);
+        await db.query('DELETE FROM payments WHERE customer_package_id=ANY($1::uuid[])',[packages]);
+        await db.query('DELETE FROM customer_packages WHERE id=ANY($1::uuid[])',[packages]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+        await db.query('DELETE FROM customer_addresses WHERE id=ANY($1::uuid[])',[addresses]);
+        await db.query('DELETE FROM files WHERE id=$1',[plan]);
+      }
+    });
+    await t.test('admin push campaigns isolate audiences, require review and enqueue once under concurrent retries',async()=>{
+      const users=[randomUUID(),randomUUID(),randomUUID(),randomUUID()],prefix='push-test-'+randomUUID();
+      const text={title:'Заголовок рассылки',body:'Текст отдельно от заголовка.'};
+      try{
+        for(const [i,id] of users.entries())await db.query("INSERT INTO app_users(id,phone,role,status,deleted_at) VALUES($1,$2,$3,$4,$5)",[id,'push-'+id,i===1?'cleaner':'customer',i===3?'blocked':'approved',i===2?new Date():null]);
+        const before=Number((await db.query('SELECT COUNT(*)::int n FROM notifications')).rows[0].n);
+        assert.equal((await request('/admin/push-campaigns','GET',undefined,true)).status,403);
+        const cleanerAttempt=await fetch(base+'/admin/push-campaigns',{method:'POST',headers:{Authorization:'Bearer '+signAccessToken({id:cleaner,role:'cleaner',phone:'fixture'}),'Content-Type':'application/json'},body:JSON.stringify({...text,audience:'all',requestKey:prefix,expectedRecipients:1})});
+        assert.equal(cleanerAttempt.status,403);
+        assert.equal((await request('/admin/push-campaigns/preview','POST',{...text,audience:'customer'},true)).status,403);
+        assert.equal((await request('/admin/push-campaigns','POST',{...text,audience:'customer',requestKey:prefix,expectedRecipients:1},true)).status,403);
+        for(const audience of ['', 'admin', 'arbitrary'])assert.equal((await request('/admin/push-campaigns/preview','POST',{...text,audience})).status,400);
+        for(const invalid of [{title:'',body:'x'},{title:'x',body:''},{title:'x\ny',body:'z'},{title:'x',body:'я'.repeat(1500)},{title:{value:'x'},body:'z'}])assert.equal((await request('/admin/push-campaigns/preview','POST',{...invalid,audience:'customer'})).status,400);
+        const preview=await request('/admin/push-campaigns/preview','POST',{...text,audience:'customer'});
+        assert.equal(preview.status,200);
+        const expected=Number((await db.query("SELECT COUNT(*)::int n FROM app_users WHERE role='customer' AND deleted_at IS NULL")).rows[0].n);
+        assert.equal(preview.json.data.recipients,expected);
+        assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM notifications')).rows[0].n),before);
+        const body={...text,audience:'customer',requestKey:prefix+'-customer',expectedRecipients:expected};
+        const replies=await Promise.all([request('/admin/push-campaigns','POST',body),request('/admin/push-campaigns','POST',body)]);
+        for(const reply of replies)assert.ok([200,201].includes(reply.status),JSON.stringify(reply.json));
+        const campaign=replies[0].json.data;
+        assert.equal(campaign.id,replies[1].json.data.id);assert.equal(campaign.recipient_count,expected);
+        const rows=(await db.query("SELECT n.*,u.role FROM notifications n JOIN app_users u ON u.id=n.user_id WHERE n.dedupe_key=$1",['admin-push:'+campaign.id])).rows;
+        assert.equal(rows.length,expected);assert.ok(rows.every(r=>r.role==='customer'&&r.title_ru===text.title&&r.body_ru===text.body&&r.target_type==='info'));
+        assert.ok(rows.some(r=>r.user_id===users[3]));assert.ok(!rows.some(r=>r.user_id===users[2]));
+        assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM notification_deliveries WHERE notification_id=ANY($1::uuid[])',[rows.map(r=>r.id)])).rows[0].n),expected);
+        assert.equal((await request('/admin/push-campaigns','POST',{...body,body:'Другой текст'})).status,409);
+        const totalBefore=Number((await db.query('SELECT COUNT(*)::int n FROM notifications')).rows[0].n);
+        assert.equal((await request('/admin/push-campaigns','POST',{...body,requestKey:prefix+'-stale',expectedRecipients:expected+1})).status,409);
+        assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM notifications')).rows[0].n),totalBefore);
+        assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM admin_push_campaigns WHERE request_key=$1',[prefix+'-stale'])).rows[0].n),0);
+        for(const audience of ['cleaner','all']){
+          const checked=await request('/admin/push-campaigns/preview','POST',{...text,audience});
+          const sent=await request('/admin/push-campaigns','POST',{...text,audience,requestKey:prefix+'-'+audience,expectedRecipients:checked.json.data.recipients});
+          assert.equal(sent.status,201,JSON.stringify(sent.json));
+          const targets=(await db.query("SELECT u.role,u.deleted_at FROM notifications n JOIN app_users u ON u.id=n.user_id WHERE n.dedupe_key=$1",['admin-push:'+sent.json.data.id])).rows;
+          assert.ok(targets.every(r=>!r.deleted_at));
+          if(audience==='cleaner')assert.ok(targets.every(r=>r.role==='cleaner'));
+          else assert.ok(targets.some(r=>r.role==='superadmin'));
+        }
+        await db.query('UPDATE notification_deliveries SET delivered_at=NOW() WHERE notification_id=$1',[rows[0].id]);
+        const history=await request('/admin/push-campaigns?limit=100');assert.equal(history.status,200);
+        const result=history.json.data.find((r:any)=>r.id===campaign.id);
+        assert.equal(result.processed,1);assert.equal(result.pending,expected-1);assert.equal(result.title,text.title);assert.equal(result.body,text.body);
+        assert.equal(Number((await db.query("SELECT COUNT(*)::int n FROM audit_logs WHERE action='notification.broadcast_created' AND entity_id=$1 AND actor_id=$2",[campaign.id,admin])).rows[0].n),1);
+      }finally{
+        await db.query("DELETE FROM notifications n USING admin_push_campaigns c WHERE n.dedupe_key='admin-push:'||c.id::text AND c.created_by=$1 AND c.request_key LIKE $2",[admin,prefix+'%']);
+        await db.query('DELETE FROM admin_push_campaigns WHERE created_by=$1 AND request_key LIKE $2',[admin,prefix+'%']);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[users]);
+      }
+    });
+    await t.test('server supplies editable 10am drafts without saving or approving a shift',async()=>{
+      const before=Number((await db.query('SELECT COUNT(*)::int n FROM cleaner_work_schedule_requests WHERE cleaner_id=$1',[cleaner])).rows[0].n);
+      const data=await readWorkingSchedule(db,cleaner);
+      const drafts=data.requests.filter((r:any)=>r.is_default);
+      assert.equal(drafts.length,2);
+      for(const draft of drafts)for(const day of draft.days){assert.equal(day.startTime,'10:00');assert.equal(day.working,false);}
+      assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM cleaner_work_schedule_requests WHERE cleaner_id=$1',[cleaner])).rows[0].n),before);
+    });
+    await t.test('calendar transfers and swaps are atomic, respect schedules and preserve team colleagues',async()=>{
+      const workers=[randomUUID(),randomUUID(),randomUUID(),randomUUID()],orders=[randomUUID(),randomUUID(),randomUUID()];
+      const day='2039-06-15';
+      try{
+        for(const id of workers){
+          await db.query("INSERT INTO app_users(id,phone,role,status,full_name) VALUES($1,$2,'cleaner','approved','Календарь тест')",[id,'calendar-'+id]);
+          await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[id]);
+        }
+        for(const id of workers.slice(0,3))await approvedFixtureShift(id,day,'10:00','18:00');
+        for(const [i,id] of orders.slice(0,2).entries())await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$2,$3,$4,'10:00','11:00',60,100,'assigned')",[id,customer,workers[i],day]);
+        const candidates=await request('/admin/calendar/orders/'+orders[0]+'/transfer-candidates?fromCleanerId='+workers[0]);
+        assert.equal(candidates.status,200);
+        assert.deepEqual(candidates.json.data.map((c:any)=>c.id),[workers[2]]);
+        const move={orderId:orders[0],fromCleanerId:workers[0],toCleanerId:workers[2]};
+        assert.equal((await request('/admin/calendar/transfer','POST',move,true)).status,403);
+        assert.equal((await request('/admin/calendar/transfer','POST',move)).status,200);
+        assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[0]])).rows[0].cleaner_id,workers[2]);
+        assert.equal((await request('/admin/calendar/transfer','POST',move)).status,409);
+        const countBefore=(await db.query("SELECT count(*)::int n FROM notifications WHERE target_id=$1",[orders[0]])).rows[0].n;
+        const swap=await request('/admin/calendar/swap','POST',{moves:[{orderId:orders[0],fromCleanerId:workers[2],toCleanerId:workers[1]},{orderId:orders[1],fromCleanerId:workers[1],toCleanerId:workers[2]}]});
+        assert.equal(swap.status,200,JSON.stringify(swap.json));
+        assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[0]])).rows[0].cleaner_id,workers[1]);
+        assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[1]])).rows[0].cleaner_id,workers[2]);
+        assert.equal((await db.query("SELECT count(*)::int n FROM notifications WHERE target_id=$1",[orders[0]])).rows[0].n,countBefore+3);
+        const denied=await request('/admin/calendar/transfer','POST',{orderId:orders[0],fromCleanerId:workers[1],toCleanerId:workers[3]});
+        assert.equal(denied.status,409);
+        assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[0]])).rows[0].cleaner_id,workers[1]);
+        // A third appointment makes the final swap exceed daily capacity; neither side may move.
+        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$2,$3,$4,'15:00','16:00',60,170,'assigned')",[orders[2],customer,workers[1],day]);
+        await db.query('UPDATE service_orders SET area=80 WHERE id=$1',[orders[0]]);
+        const failed=await request('/admin/calendar/swap','POST',{moves:[{orderId:orders[0],fromCleanerId:workers[1],toCleanerId:workers[2]},{orderId:orders[1],fromCleanerId:workers[2],toCleanerId:workers[1]}]});
+        assert.equal(failed.status,409);
+        assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[0]])).rows[0].cleaner_id,workers[1]);
+        assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[1]])).rows[0].cleaner_id,workers[2]);
+        const exceptional=await request('/admin/calendar/swap','POST',{override:true,reason:'Согласовано с обеими уборщицами',moves:[{orderId:orders[0],fromCleanerId:workers[1],toCleanerId:workers[2]},{orderId:orders[1],fromCleanerId:workers[2],toCleanerId:workers[1]}]});
+        assert.equal(exceptional.status,200,JSON.stringify(exceptional.json));
+        const restored=await request('/admin/calendar/swap','POST',{moves:[{orderId:orders[0],fromCleanerId:workers[2],toCleanerId:workers[1]},{orderId:orders[1],fromCleanerId:workers[1],toCleanerId:workers[2]}]});
+        assert.equal(restored.status,200,JSON.stringify(restored.json));
+        await db.query('DELETE FROM service_orders WHERE id=$1',[orders[2]]);
+        await db.query("UPDATE service_orders SET area=400,required_cleaners=2,status='assigned' WHERE id=$1",[orders[0]]);
+        await db.query("INSERT INTO order_team_members(order_id,cleaner_id,slot_number,allocated_area,status) VALUES($1,$2,0,200,'accepted'),($1,$3,1,200,'accepted')",[orders[0],workers[1],workers[0]]);
+        await db.query('DELETE FROM service_orders WHERE id=$1',[orders[1]]);
+        const team=await request('/admin/calendar/transfer','POST',{orderId:orders[0],fromCleanerId:workers[1],toCleanerId:workers[2]});
+        assert.equal(team.status,200,JSON.stringify(team.json));
+        const members=(await db.query('SELECT cleaner_id FROM order_team_members WHERE order_id=$1 ORDER BY slot_number',[orders[0]])).rows;
+        assert.deepEqual(members.map(m=>m.cleaner_id),[workers[2],workers[0]]);
+        assert.equal((await db.query('SELECT required_cleaners FROM service_orders WHERE id=$1',[orders[0]])).rows[0].required_cleaners,2);
+      }finally{
+        await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[orders]);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
+      }
+    });
     await t.test('renovation seed copies the single rate once and preserves renamed administrator tariffs',async()=>{
       await db.transaction(async tx=>{
         await tx.query('CREATE TEMP TABLE catalog_packages (LIKE public.catalog_packages INCLUDING ALL) ON COMMIT DROP');
@@ -315,7 +576,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal((await service.availableCleaners(date,'18:00','21:00',undefined,db,true)).some((c:any)=>c.id===worker),true);
         const revision=await send('/cleaner/work-schedule',{weekStart:week,days:days.map(day=>({...day,startTime:'13:00'})),clientRequestId:'work-2'});
         assert.deepEqual(await service.cleanerOffers(worker),[]);
-        await assert.rejects(()=>service.acceptOffer(order,worker),(error:any)=>error.code==='outside_working_hours');
+        await assert.rejects(()=>service.acceptOffer(order,worker),(error:any)=>error.code==='cleaner_capacity_exceeded');
         assert.equal((await request('/admin/work-schedules/'+id+'/review','POST',{decision:'approved'})).status,409);
         await request('/admin/work-schedules/'+revision.json.data.id+'/review','POST',{decision:'approved'});
         const renewed=await service.offerNextCleaner(order) as any;await service.acceptOfferById(renewed.id,worker);
@@ -368,6 +629,9 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       }finally{
         await db.query('DELETE FROM notifications WHERE target_id IN (SELECT id::text FROM service_orders WHERE customer_package_id=$1)',[purchase]);
         await db.query('DELETE FROM api_idempotency WHERE user_id=$1 AND key=$2',[customer,key]);
+        await db.query('DELETE FROM notifications WHERE target_id IN (SELECT id::text FROM payments WHERE order_id IN (SELECT id FROM service_orders WHERE customer_package_id=$1))',[purchase]);
+        await db.query('DELETE FROM moon_ai_outbox WHERE payment_id IN (SELECT id FROM payments WHERE order_id IN (SELECT id FROM service_orders WHERE customer_package_id=$1))',[purchase]);
+        await db.query('DELETE FROM payments WHERE order_id IN (SELECT id FROM service_orders WHERE customer_package_id=$1)',[purchase]);
         await db.query('DELETE FROM service_orders WHERE customer_package_id=$1',[purchase]);
         await db.query('DELETE FROM customer_packages WHERE id=$1',[purchase]);
         await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
@@ -440,6 +704,8 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(Number((await db.query('SELECT price FROM order_addons WHERE order_id=$1 AND addon_id=$2',[order,special])).rows[0].price),9000);
       }finally{
         if(old)await db.query("INSERT INTO app_settings(key,value) VALUES('customerTierRules',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(old.value)]);
+        await db.query('DELETE FROM moon_ai_outbox WHERE payment_id IN (SELECT id FROM payments WHERE order_id=$1)',[order]);
+        await db.query('DELETE FROM payments WHERE order_id=$1',[order]);
         await db.query('DELETE FROM service_orders WHERE id=$1',[order]);await db.query('DELETE FROM payments WHERE id=$1',[payment]);await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);await db.query('DELETE FROM catalog_addons WHERE id=ANY($1::uuid[])',[[ordinary,special]]);await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);await db.query('DELETE FROM app_users WHERE id=$1',[user]);
       }
     });
@@ -447,29 +713,36 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       const pkg=randomUUID(),address=randomUUID(),purchase=randomUUID(),addon=randomUUID(),special=randomUUID(),busy=randomUUID();
       await db.query("UPDATE app_users SET status='approved' WHERE id=$1",[cleaner]);
       await db.query("UPDATE cleaner_profiles SET verification_status='approved' WHERE user_id=$1",[cleaner]);
+      await approvedFixtureShift(cleaner,'2039-04-02','10:00','20:00');
       try{
         await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'Slot extras',4,100)",[pkg]);
         await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Тестовая','1',100)",[address,customer]);
         await db.query("INSERT INTO catalog_addons(id,title_ru,price,duration_minutes,paid_separately) VALUES($1,'Духовка',3000,25,FALSE),($2,'Химчистка',50000,90,TRUE)",[addon,special]);
         await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,4,4,'active')",[purchase,customer,pkg,address]);
-        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,status) VALUES($1,$2,$3,'2039-04-02','13:00','14:00',60,'assigned')",[busy,customer,cleaner]);
+        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,status) VALUES($1,$2,$3,'2039-04-02','14:30','15:30',60,'assigned')",[busy,customer,cleaner]);
         const path='/scheduling/available-slots?date=2039-04-02&customerPackageId='+purchase;
         const baseSlots=await request(path,'GET',undefined,true);
         assert.ok(baseSlots.json.data.some((slot:any)=>slot.startTime==='10:00'&&slot.durationMinutes===160));
         const details=[{key:addon,quantity:2},{key:special,quantity:2}];
         const withExtras=await request(path+'&addonsDetailed='+encodeURIComponent(JSON.stringify(details)),'GET',undefined,true);
         assert.equal(withExtras.status,200,JSON.stringify(withExtras.json));
-        assert.ok(withExtras.json.data.some((slot:any)=>slot.startTime==='08:00'&&slot.endTime==='11:30'&&slot.durationMinutes===210));
+        assert.ok(withExtras.json.data.some((slot:any)=>slot.startTime==='18:00'&&slot.endTime==='21:30'&&slot.durationMinutes===210));
         assert.ok(!withExtras.json.data.some((slot:any)=>slot.startTime==='10:00'));
-        await db.query("UPDATE service_orders SET estimated_duration_minutes=552,start_time='08:00',end_time='17:12' WHERE id=$1",[busy]);
+        await db.query("UPDATE service_orders SET estimated_duration_minutes=552,start_time='10:00',end_time='19:12' WHERE id=$1",[busy]);
         const edited=await request(path+'&orderId='+busy,'GET',undefined,true);
         assert.equal(edited.status,200,JSON.stringify(edited.json));
-        assert.ok(edited.json.data.some((slot:any)=>slot.startTime==='08:00'&&slot.endTime==='17:12'&&slot.durationMinutes===552&&slot.cleanersCount===1));
+        assert.ok(edited.json.data.some((slot:any)=>slot.startTime==='10:00'&&slot.endTime==='19:12'&&slot.durationMinutes===552&&slot.cleanersCount===1));
         await db.query("INSERT INTO order_addons(order_id,addon_id,quantity,price,duration_minutes,payment_status,requires_customer_approval) VALUES($1,$2,2,1000,392,'paid',FALSE)",[busy,addon]);
         const preserved=await request(path+'&orderId='+busy+'&addonsDetailed='+encodeURIComponent(JSON.stringify([{id:addon,quantity:2}])),'GET',undefined,true);
-        assert.ok(preserved.json.data.some((slot:any)=>slot.startTime==='08:00'&&slot.endTime==='17:12'&&slot.durationMinutes===552));
-        const moved=await request('/orders/'+busy+'/reschedule','POST',{date:'2039-04-03',time:'14:00',addonsDetailed:[{id:addon,quantity:2}]},true);
-        assert.equal(moved.status,200,JSON.stringify(moved.json));assert.equal(moved.json.data.order.end_time,'23:12:00');assert.equal(Number(moved.json.data.order.estimated_duration_minutes),552);
+        assert.ok(preserved.json.data.some((slot:any)=>slot.startTime==='10:00'&&slot.endTime==='19:12'&&slot.durationMinutes===552));
+        const tooLate=await request('/orders/'+busy+'/reschedule','POST',{date:'2039-04-03',time:'14:00',addonsDetailed:[{id:addon,quantity:2}]},true);
+        assert.equal(tooLate.status,409);assert.equal(tooLate.json.code,'cleaner_capacity_exceeded');
+        const moved=await request('/orders/'+busy+'/reschedule','POST',{date:'2039-04-03',time:'10:00',addonsDetailed:[{id:addon,quantity:2}]},true);
+        assert.equal(moved.status,200,JSON.stringify(moved.json));assert.equal(moved.json.data.order.end_time,'19:12:00');assert.equal(Number(moved.json.data.order.estimated_duration_minutes),552);
+        const blockedAdmin=await request('/admin/orders/'+busy,'PATCH',{startTime:'18:00',endTime:'23:00'});
+        assert.equal(blockedAdmin.status,409);assert.equal(blockedAdmin.json.code,'cleaner_capacity_exceeded');
+        assert.equal((await db.query('SELECT start_time::text FROM service_orders WHERE id=$1',[busy])).rows[0].start_time,'10:00:00');
+
         const other=await request('/scheduling/available-slots?date=2039-04-02&orderId='+busy);assert.equal(other.status,404);
         const unavailable=await request('/scheduling/available-slots?date=2039-04-05&orderId='+busy,'GET',undefined,true);assert.deepEqual(unavailable.json.data,[]);
         for(const quantity of [0,51])assert.equal((await request(path+'&addonsDetailed='+encodeURIComponent(JSON.stringify([{id:addon,quantity}])),'GET',undefined,true)).status,400);
@@ -484,13 +757,17 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query("UPDATE cleaner_profiles SET verification_status='pending' WHERE user_id=$1",[cleaner]);
       }
     });
-    await t.test('evening slots allow late finishes and fixed extras are consumed only once',async()=>{
+    await t.test('evening slots respect approved shift end plus two hours; fixed extras are consumed only once',async()=>{
       await db.query("UPDATE app_users SET status='approved' WHERE id=$1",[cleaner]);
       await db.query("UPDATE cleaner_profiles SET verification_status='approved' WHERE user_id=$1",[cleaner]);
       try {
         const evening=await request('/scheduling/available-slots?date=2039-02-03&durationMinutes=180');
         assert.equal(evening.status,200);
-        assert.ok(evening.json.data.some((slot:any)=>slot.startTime==='18:00'&&slot.endTime==='21:00'&&slot.durationMinutes===180));
+        assert.equal(evening.json.data.some((slot:any)=>slot.startTime==='18:00'),false);
+        assert.ok(evening.json.data.some((slot:any)=>slot.startTime==='16:00'&&slot.endTime==='19:00'));
+        // A later approved shift can still take longer evening work.
+        await approvedFixtureShift(cleaner,'2039-02-03','08:00','23:00');
+        await approvedFixtureShift(cleaner,'2039-02-04','08:00','23:00');
         const longer=await request('/scheduling/available-slots?date=2039-02-03&durationMinutes=240');
         assert.equal(longer.status,200);
         assert.ok(longer.json.data.some((slot:any)=>slot.startTime==='16:00'&&slot.endTime==='20:00'));
@@ -531,6 +808,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         }
 
       } finally {
+        await db.query("UPDATE cleaner_working_days SET end_time='18:00' WHERE cleaner_id=$1 AND work_date IN ('2039-02-03','2039-02-04')",[cleaner]);
         await db.query("UPDATE app_users SET status='pending' WHERE id=$1",[cleaner]);
         await db.query("UPDATE cleaner_profiles SET verification_status='pending' WHERE user_id=$1",[cleaner]);
       }
@@ -560,6 +838,44 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(published.body_ru,body);assert.equal(published.body_kk,payload.bodyKk);
         assert.deepEqual(published.presentation,payload.presentation);
       } finally {await db.query('DELETE FROM content_pages WHERE slug=$1',[slug]);}
+    });
+    await t.test('existing client translations show live package rates without changing catalog names or quotes', async () => {
+      const nameRu='Тариф для проверки цены '+randomUUID();
+      const nameKk='Бағаны тексеру пакеті';
+      const key='t_'+createHash('sha1').update(nameRu).digest('hex').slice(0,16);
+      let packageId='';
+      try {
+        const created=await request('/admin/catalog/packages','POST',{
+          nameRu,nameKk,cleaningCount:2,months:1,basePrice:0,pricePerM2:95,
+          features:{requiresConsent:true,importantInfo:'Условия тестового пакета.',discountPercent:10},
+        });
+        assert.equal(created.status,201);
+        packageId=created.json.data.id;
+        const findLabel=(rows:any[])=>rows.find(row=>row.key===key);
+        const label=findLabel((await request('/translations')).json.data);
+        assert.equal(label.source,nameRu);
+        assert.equal(label.ru,nameRu+' · 95 ₸/м²');
+        assert.equal(label.kk,nameKk+' · 95 ₸/м²');
+        for(const endpoint of ['/app/config','/app/bootstrap']) {
+          const response=await request(endpoint);
+          assert.equal(response.status,200);
+          assert.equal(findLabel(response.json.data.translations).ru,label.ru);
+        }
+        const catalog=(await request('/catalog/packages')).json.data.find((row:any)=>row.id===packageId);
+        assert.equal(catalog.name_ru,nameRu);
+        assert.equal(catalog.name_kk,nameKk);
+        assert.equal(catalog.consentVersion,packageConsentVersion(catalog));
+        assert.equal((await packageQuote(db,{packageId,area:100})).monthlyPrice,17100);
+        assert.equal((await db.query('SELECT key FROM translations WHERE key=$1',[key])).rows.length,0);
+
+        assert.equal((await request('/admin/catalog/packages/'+packageId,'PATCH',{pricePerM2:120})).status,200);
+        assert.equal(findLabel((await request('/translations')).json.data).ru,nameRu+' · 120 ₸/м²');
+        assert.equal((await packageQuote(db,{packageId,area:100})).monthlyPrice,21600);
+        assert.equal((await request('/admin/catalog/packages/'+packageId,'PATCH',{active:false})).status,200);
+        assert.equal(findLabel((await request('/translations')).json.data),undefined);
+      } finally {
+        if(packageId)await db.query('DELETE FROM catalog_packages WHERE id=$1',[packageId]);
+      }
     });
     await t.test('text editing survives source synchronization and is protected from customers', async () => {
       const key = 'text-regression-'+randomUUID();
@@ -610,12 +926,13 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       } finally {await db.query('DELETE FROM translations WHERE key=$1',[key]);}
     });
     await t.test('cleaner key proposals persist before payment and active extras respect the next order',async()=>{
-      const worker=randomUUID(),order=randomUUID(),next=randomUUID(),addon=randomUUID(),special=randomUUID(),payment=randomUUID();
+      const worker=randomUUID(),order=randomUUID(),next=randomUUID(),addon=randomUUID(),special=randomUUID();let payment=randomUUID();
       async function propose(items:any[]){const response=await fetch(base+'/orders/'+order+'/addon-requests',{method:'POST',headers:{Authorization:'Bearer '+signAccessToken({id:worker,role:'cleaner',phone:'proposal'}),'Content-Type':'application/json'},body:JSON.stringify({addonsDetailed:items})});return {status:response.status,json:await response.json() as any};}
       try{
         await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'cleaner','approved')",[worker,'proposal-'+worker]);
         await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
-        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$3,$4,'2039-06-01','10:00','12:00',120,100,'in_progress'),($2,$3,$4,'2039-06-01','13:00','14:00',60,100,'assigned')",[order,next,customer,worker]);
+        await approvedFixtureShift(worker,'2039-06-01');
+        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$3,$4,'2039-06-01','10:00','12:00',120,100,'in_progress'),($2,$3,$4,'2039-06-01','14:30','15:30',60,100,'assigned')",[order,next,customer,worker]);
         await db.query("INSERT INTO catalog_addons(id,title_ru,price,duration_minutes,paid_separately) VALUES($1,'Духовка',3000,25,FALSE),($2,'Химчистка',50000,90,TRUE)",[addon,special]);
         const first=await propose([{key:addon,label:'Духовка',quantity:2,price:1}]);
         assert.equal(first.status,201,JSON.stringify(first.json));
@@ -639,21 +956,22 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const changed=await request('/orders/'+order+'/addons','POST',{addonsDetailed:[{id:addon,quantity:2}]},true);
         assert.equal(changed.status,200,JSON.stringify(changed.json));assert.equal(changed.json.data.order.status,'in_progress');assert.equal(changed.json.data.order.estimated_duration_minutes,170);
         const overlap=await request('/orders/'+order+'/addons','POST',{addonsDetailed:[{id:addon,quantity:3}]},true);
-        assert.equal(overlap.status,409);assert.match(JSON.stringify(overlap.json),/cleaner_unavailable/);
+        assert.equal(overlap.status,409);assert.match(JSON.stringify(overlap.json),/cleaner_unavailable|cleaner_capacity_exceeded/);
         assert.equal((await db.query('SELECT estimated_duration_minutes FROM service_orders WHERE id=$1',[order])).rows[0].estimated_duration_minutes,170);
         await request('/orders/'+order+'/addons','POST',{addonsDetailed:[]},true);
         assert.equal((await propose([{key:special,quantity:1}])).status,201);
         const approved=await request('/orders/'+order+'/addon-requests/approve','POST',{paymentMethod:'separate'},true);
         assert.equal(approved.status,200,JSON.stringify(approved.json));assert.equal(approved.json.data.payableAmount,0);
         assert.equal((await db.query('SELECT requires_customer_approval FROM order_addons WHERE order_id=$1',[order])).rows[0].requires_customer_approval,false);
-        assert.equal((await db.query('SELECT COUNT(*)::int AS n FROM payments WHERE order_id=$1',[order])).rows[0].n,0);
+        assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM payments WHERE order_id=$1 AND status<>'cancelled'",[order])).rows[0].n,0,'removed extras retain only the cancelled draft; specialist approval creates no invoice');
         const initialChecklist=await request('/orders/'+order+'/checklist','GET',undefined,true);
         assert.equal(initialChecklist.status,200);
         const checkedId=initialChecklist.json.data.items[0].id;
         await db.query('UPDATE checklist_report_items SET checked=TRUE,checked_at=NOW() WHERE id=$1',[checkedId]);
         const own=await request('/orders/'+order+'/addons','POST',{addonsDetailed:[{id:addon,quantity:2},{id:special,quantity:1}]},true);
         assert.equal(own.status,200);
-        await db.query("INSERT INTO payments(id,customer_id,order_id,provider,status,amount) VALUES($1,$2,$3,'kaspi','invoice_requested',6000)",[payment,customer,order]);
+        payment=own.json.data.payment.id;
+        await db.query("UPDATE payments SET provider='kaspi',status='invoice_requested' WHERE id=$1",[payment]);
         const confirmed=await request('/payments/'+payment+'/confirm','POST',{});
         assert.equal(confirmed.status,200,JSON.stringify(confirmed.json));
         assert.equal((await db.query('SELECT payment_status FROM order_addons WHERE order_id=$1 AND addon_id=$2',[order,addon])).rows[0].payment_status,'paid');
@@ -661,9 +979,9 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.ok(checklist.json.data.items.some((item:any)=>item.title_ru==='Доп. услуга: Духовка'&&item.required));
         assert.ok(checklist.json.data.items.some((item:any)=>item.id===checkedId&&item.checked));
       }finally{
-        await db.query('DELETE FROM moon_ai_outbox WHERE payment_id=$1',[payment]);
-        await db.query('DELETE FROM notifications WHERE target_id=$1',[payment]);
-        await db.query('DELETE FROM payments WHERE id=$1',[payment]);
+        await db.query('DELETE FROM moon_ai_outbox WHERE payment_id IN (SELECT id FROM payments WHERE order_id=$1)',[order]);
+        await db.query('DELETE FROM notifications WHERE target_id IN (SELECT id::text FROM payments WHERE order_id=$1)',[order]);
+        await db.query('DELETE FROM payments WHERE order_id=$1',[order]);
         await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[[order,next]]);
         await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[[order,next]]);
         await db.query('DELETE FROM catalog_addons WHERE id=ANY($1::uuid[])',[[addon,special]]);
@@ -799,11 +1117,15 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       const originalFetch=global.fetch;
       Object.assign(env,{bccMode:'test',bccNotifyUrl:'https://domly.kz:443/api/v1/payments/bcc/webhook',publicApiUrl:'https://domly.kz',bccNotifyUser:'',bccNotifyPassword:''});
       await db.query("INSERT INTO service_orders(id,customer_id,status,payable_amount) VALUES($1,$2,'pending_payment',350)",[orderId,customer]);
-      await db.query("INSERT INTO payments(id,customer_id,order_id,provider,status,amount) VALUES($1,$2,$3,'bcc','pending',350)",[paymentId,customer,orderId]);
+      await db.query("INSERT INTO payments(id,customer_id,order_id,provider,status,amount,payload) VALUES($1,$2,$3,'kaspi','invoice_requested',350,'{\"kind\":\"addon_edit_checkout\"}')",[paymentId,customer,orderId]);
       try {
         const methods=await request('/payments/methods');assert.equal(methods.json.data.online,true);assert.equal(methods.json.data.onlineTest,true);
+        assert.equal((await request('/payments/'+paymentId+'/bcc-session','POST',{},true)).status,400,'an already queued Kaspi surcharge cannot also open BCC');
+        assert.equal((await db.query('SELECT provider FROM payments WHERE id=$1',[paymentId])).rows[0].provider,'kaspi');
+        await db.query("UPDATE payments SET status='pending' WHERE id=$1",[paymentId]);
         const session=await request('/payments/'+paymentId+'/bcc-session','POST',{},true);
         assert.equal(session.status,200);
+        assert.equal((await db.query('SELECT payload FROM payments WHERE id=$1',[paymentId])).rows[0].payload.addonCheckoutSelected,true);
         assert.match(session.json.data.paymentHtml,/test3ds.bcc.kz:5445/);
         assert.equal(session.json.data.testMode,true);
         const reference=session.json.data.providerPayload.ORDER;
@@ -1084,6 +1406,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       try {
         await db.query("INSERT INTO app_users(id,phone,role,status,full_name) VALUES($1,$2,'customer','approved','Клиент заказа'),($3,$4,'cleaner','approved','Уборщица заказа')",[owner,phone,worker,'admin-order-worker-'+worker]);
         await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
+        await approvedFixtureShift(worker,'2038-01-01');
         await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,apartment,area) VALUES($1,$2,'Астана','Тестовая','1','12',100)",[address,owner]);
         await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'Пакет заказа',4,800)",[pkg]);
         await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,4,4,'active')",[purchase,owner,pkg,address]);
@@ -1183,6 +1506,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
     await t.test('rescheduling and cancellation notify both parties and retain history',async()=>{
       const order=randomUUID();
       await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,status,scheduled_date,start_time,end_time,estimated_duration_minutes) VALUES($1,$2,$3,'assigned','2031-01-01','10:00','12:00',120)",[order,customer,cleaner]);
+      await approvedFixtureShift(cleaner,'2031-01-02');
       try {
         const move=await request(`/orders/${order}/reschedule`,'POST',{date:'2031-01-02',time:'13:00'},true);
         assert.equal(move.status,200);
@@ -1227,6 +1551,46 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[[order,late]]);
       }
     });
+    await t.test('verification uploads survive reopening without sending drafts for review or approving a selfie',async()=>{
+      const worker=randomUUID(),other=randomUUID(),files:string[]=[];
+      for(const id of [worker,other])await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'cleaner','pending')",[id,'verification-draft-'+id]);
+      await db.query('INSERT INTO cleaner_profiles(user_id) VALUES($1)',[worker]);
+      const token=signAccessToken({id:worker,role:'cleaner',phone:'fixture'});
+      const profile=async(id=worker)=>(await (await fetch(base+'/cleaner/profile',{headers:{Authorization:'Bearer '+signAccessToken({id,role:'cleaner',phone:'fixture'})}})).json() as any).data.profile;
+      const upload=async(type:string)=>{
+        const pixels=Buffer.from(Array.from({length:640*480*3},(_,i)=>((Math.floor(i/3)%640)>>2)%2===((Math.floor(i/(640*3)))>>2)%2?210:40));
+        const bytes=await sharp(pixels,{raw:{width:640,height:480,channels:3}}).jpeg().toBuffer();
+        const form=new FormData();form.append('folder','cleaner_verification/'+worker);form.append('documentType',type);form.append('file',new Blob([new Uint8Array(bytes)],{type:'image/jpeg'}),'verification.jpg');
+        const response=await fetch(base+'/files',{method:'POST',headers:{Authorization:'Bearer '+token},body:form});assert.equal(response.status,201);
+        const row=(await response.json() as any).data;files.push(row.id);return row;
+      };
+      try {
+        const first=await upload('selfie');
+        assert.ok((await profile()).selfieUrl);assert.equal((await profile()).profile_photo_url,null);
+        assert.equal((await profile(other)).selfieUrl,undefined);
+        assert.equal((await db.query('SELECT COUNT(*)::int n FROM cleaner_documents WHERE cleaner_id=$1',[worker])).rows[0].n,0);
+        assert.equal((await db.query('SELECT COUNT(*)::int n FROM notifications WHERE target_id=$1',[worker])).rows[0].n,0);
+        const second=await upload('selfie');assert.notEqual(second.id,first.id);
+        assert.equal((await db.query("SELECT file_id FROM cleaner_verification_drafts WHERE cleaner_id=$1 AND document_type='selfieUrl'",[worker])).rows[0].file_id,second.id);
+        const stored=(await db.query('SELECT public_url FROM files WHERE id=$1',[second.id])).rows[0].public_url;
+        assert.equal((await db.query('SELECT verification_status FROM cleaner_profiles WHERE user_id=$1',[worker])).rows[0].verification_status,'pending');
+        const invalid=await fetch(base+'/cleaner/verification',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({selfieUrl:stored,idDocumentUrl:'https://example.com/not-owned'})});assert.equal(invalid.status,400);
+        assert.equal((await db.query('SELECT COUNT(*)::int n FROM cleaner_verification_drafts WHERE cleaner_id=$1',[worker])).rows[0].n,1);
+        const sent=await fetch(base+'/cleaner/verification',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({selfieUrl:stored})});assert.equal(sent.status,201);
+        assert.equal((await db.query('SELECT COUNT(*)::int n FROM cleaner_verification_drafts WHERE cleaner_id=$1',[worker])).rows[0].n,0);
+        assert.ok((await profile()).selfieUrl);assert.equal((await profile()).profile_photo_url,null);
+        await db.query("UPDATE cleaner_documents SET status='rejected' WHERE cleaner_id=$1",[worker]);assert.equal((await profile()).selfieUrl,undefined);
+      } finally {
+        await db.query('DELETE FROM notifications WHERE target_id=$1',[worker]);
+        await db.query('DELETE FROM cleaner_documents WHERE cleaner_id=$1',[worker]);
+        await db.query('DELETE FROM cleaner_verification_drafts WHERE cleaner_id=$1',[worker]);
+        await db.query('DELETE FROM tech_files WHERE file_id=ANY($1::uuid[])',[files]);
+        await db.query('DELETE FROM files WHERE id=ANY($1::uuid[])',[files]);
+        await db.query('DELETE FROM cleaner_profiles WHERE user_id=$1',[worker]);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[[worker,other]]);
+      }
+    });
+
     await t.test('uploads and photo reports use signed media across customer, Pro and admin without opening private storage',async()=>{
       const order=randomUUID();let uploaded:any;
       const token=signAccessToken({id:cleaner,role:'cleaner',phone:'fixture'});
@@ -1269,7 +1633,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       const token=signAccessToken({id:cleaner,role:'cleaner',phone:'fixture'});
       const outsider=signAccessToken({id:other,role:'cleaner',phone:'fixture'});
       async function review(asCleaner:boolean,rating:number) {
-        if(!asCleaner)return request('/reviews','POST',{orderId:order,rating,cleanerId:other},true);
+        if(!asCleaner)return request('/reviews','POST',{orderId:order,rating,comment:'Тестовый отзыв клиента',cleanerId:other},true);
         const res=await fetch(base+'/reviews',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({orderId:order,rating})});
         return {status:res.status,json:await res.json() as any};
       }
@@ -1283,13 +1647,30 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const pro=await review(true,4);assert.equal(pro.status,201);assert.equal(pro.json.data.author_role,'cleaner');
         assert.equal((await review(true,4)).status,200);
         const client=await review(false,5);assert.equal(client.status,201);assert.equal(client.json.data.cleaner_id,cleaner);
+        const received=(await (await fetch(base+'/reviews',{headers:{Authorization:'Bearer '+token}})).json() as any).data;
+        assert.ok(received.some((r:any)=>r.id===client.json.data.id&&r.author_role==='customer'&&r.comment==='Тестовый отзыв клиента'));
+        const notice=(await db.query("SELECT * FROM notifications WHERE user_id=$1 AND dedupe_key=$2",[cleaner,'received-review:'+client.json.data.id])).rows[0];
+        assert.equal(notice.target_type,'user');assert.equal(notice.target_id,'review:'+client.json.data.id);
+        assert.ok(notice.body_ru.includes('Тестовый отзыв клиента'));assert.ok(notice.body_ru.includes('Профиль → Рейтинг'));
+        const hidden=(await (await fetch(base+'/reviews',{headers:{Authorization:'Bearer '+outsider}})).json() as any).data;
+        assert.equal(hidden.some((r:any)=>r.id===client.json.data.id),false);
+        await db.query("INSERT INTO notifications(user_id,title_ru,body_ru,target_type,target_id) VALUES($1,'legacy','old','review',$2),($3,'legacy-other','unchanged','review',$4)",[cleaner,client.json.data.id,customer,pro.json.data.id]);
+        await db.query("INSERT INTO notifications(role,title_ru,body_ru,target_type,target_id) VALUES('admin','legacy-admin','unchanged','review',$1)",[client.json.data.id]);
+        const backfill=readFileSync('sql/schema.sql','utf8').split('-- Backfill received-review notification links for already installed Pro clients.')[1].split('-- End received-review notification backfill.')[0];
+        await db.query(backfill);await db.query(backfill);
+        const legacy=(await db.query("SELECT * FROM notifications WHERE title_ru='legacy' AND user_id=$1",[cleaner])).rows[0];
+        assert.equal(legacy.target_type,'user');assert.equal(legacy.target_id,'review:'+client.json.data.id);assert.ok(legacy.body_ru.includes('Тестовый отзыв клиента'));
+        const others=(await db.query("SELECT * FROM notifications WHERE title_ru IN ('legacy-other','legacy-admin') AND target_id=ANY($1::text[])",[[pro.json.data.id,client.json.data.id]])).rows;
+        assert.equal(others.length,2);assert.ok(others.every((n:any)=>n.target_type==='review'&&n.body_ru==='unchanged'));
+
+
         assert.equal((await review(false,5)).status,200);
         assert.equal(Number((await db.query('SELECT COUNT(*) AS count FROM reviews WHERE order_id=$1',[order])).rows[0].count),2);
         assert.equal(Number((await db.query('SELECT rating FROM app_users WHERE id=$1',[customer])).rows[0].rating),4);
         assert.equal(Number((await db.query('SELECT rating FROM app_users WHERE id=$1',[cleaner])).rows[0].rating),5);
       } finally {
         const reviews=(await db.query('SELECT id FROM reviews WHERE order_id=$1',[order])).rows.map((r:any)=>r.id);
-        if(reviews.length)await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[reviews]);
+        if(reviews.length)await db.query("DELETE FROM notifications WHERE target_id=ANY($1::text[]) OR dedupe_key=ANY($2::text[])",[reviews.flatMap((id:any)=>[id,'review:'+id]),reviews.map((id:any)=>'received-review:'+id)]);
         await db.query('DELETE FROM reviews WHERE order_id=$1',[order]);
         await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
         await db.query('DELETE FROM app_users WHERE id=$1',[other]);
@@ -1558,43 +1939,152 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
       }
     });
-    await t.test('renovation duration and lead policy reach quote, availability and created order without a client update',async()=>{
-      const pkg=randomUUID(),address=randomUUID(),purchase=randomUUID(),worker=randomUUID();let visit='';
+    await t.test('calendar is an admin-only consistent month of complete jobs, team shares and approved schedules',async()=>{
+      const a=randomUUID(),b=randomUUID(),c=randomUUID(),jobs=[randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()],day='2044-06-03';
+      try{
+        for(const id of [a,b,c]){
+          await db.query("INSERT INTO app_users(id,phone,role,status,full_name) VALUES($1,$2,'cleaner','approved','Calendar fixture')",[id,'calendar-'+id]);
+          await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[id]);
+        }
+        await approvedFixtureShift(a,day);await approvedFixtureShift(b,day);
+        await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,'2044-05-30','[]','pending')",[c]);
+        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,status,area,required_cleaners,labor_duration_minutes) VALUES($1,$2,$3,$4,'08:00','13:20',320,'in_progress',400,2,640)",[jobs[0],customer,a,day]);
+        for(const [slot,id] of [a,b].entries())await db.query("INSERT INTO order_team_members(order_id,cleaner_id,slot_number,allocated_area,status) VALUES($1,$2,$3,200,'in_progress')",[jobs[0],id,slot]);
+        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,status,area) VALUES($1,$5,$6,$7,'14:00','15:00',60,'completed',30),($2,$5,$6,$7,'15:00','16:00',60,'cancelled',999),($3,$5,NULL,$7,'16:00','17:00',60,'waiting_cleaner',80),($4,$5,$6,'2044-05-31','18:00','12:00',1080,'assigned',15)",[jobs[1],jobs[2],jobs[3],jobs[4],customer,a,day]);
+        await db.query("INSERT INTO order_offers(order_id,cleaner_id,status,expires_at) VALUES($1,$2,'offered',NOW()+INTERVAL '10 minutes')",[jobs[3],c]);
+        await db.query("UPDATE app_users SET status='blocked' WHERE id=$1",[b]);
+        const url='/admin/calendar?from=2044-06-01&to=2044-06-30';
+        assert.equal((await request(url,'GET',undefined,true)).status,403);
+        const denied=await fetch(base+url,{headers:{Authorization:'Bearer '+signAccessToken({id:a,role:'cleaner',phone:'fixture'})}});assert.equal(denied.status,403);
+        assert.equal((await fetch(base+url)).status,401);
+        const response=await request(url);assert.equal(response.status,200,JSON.stringify(response.json));
+        const data=response.json.data,own=data.orders.filter((o:any)=>jobs.includes(o.id));
+        assert.equal(own.length,5);assert.ok(own.every((o:any)=>o.customer_name&&o.service_date));
+        assert.equal(data.areaNorm,220);assert.equal(data.areaMaximum,250);
+        assert.equal(data.assignments.filter((m:any)=>m.order_id===jobs[0]).length,2);
+        assert.equal(data.assignments.filter((m:any)=>m.order_id===jobs[0]).reduce((n:number,m:any)=>n+Number(m.allocated_area),0),400);
+        assert.ok(data.cleaners.some((u:any)=>u.id===b));
+        assert.ok(data.workingDays.some((w:any)=>w.cleaner_id===a&&w.service_date===day&&w.start_time==='08:00'));
+        assert.equal(data.approvedWeeks.some((w:any)=>w.cleaner_id===c),false);
+        assert.equal(data.orders.find((o:any)=>o.id===jobs[3]).offers[0].cleaner_id,c);
+        const bounded=await request('/admin/calendar?from=2044-06-01&to=2044-06-01');assert.equal(bounded.json.data.orders.some((o:any)=>o.id===jobs[4]),true);assert.equal(bounded.json.data.orders.some((o:any)=>o.id===jobs[0]),false);
+        for(const query of ['from=2044-02-30&to=2044-03-01','from=2044-06-30&to=2044-06-01','from=2044-01-01&to=2044-12-31','from=0000-01-01&to=0000-01-02'])assert.equal((await request('/admin/calendar?'+query)).status,400);
+        const unchanged=(await db.query('SELECT status,area FROM service_orders WHERE id=$1',[jobs[0]])).rows[0];assert.equal(unchanged.status,'in_progress');assert.equal(Number(unchanged.area),400);
+      }finally{
+        await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[jobs]);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[[a,b,c]]);
+      }
+    });
+    await t.test('large booking API reserves a whole team, consumes one visit and exposes both participants to installed Pro clients',async()=>{
+      const address=randomUUID(),pkg=randomUUID(),purchase=randomUUID(),workers=[randomUUID(),randomUUID(),randomUUID(),randomUUID()],day='2043-06-03';
+      const key='team-api-'+randomUUID();let visit='';
+      async function pro(id:string,path:string,method='GET',body?:object){
+        const res=await fetch(base+path,{method,headers:{Authorization:'Bearer '+signAccessToken({id,role:'cleaner',phone:'team-fixture'}),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+        return {status:res.status,json:await res.json() as any};
+      }
+      try{
+        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area,verified_area) VALUES($1,$2,'Астана','Team API','1',600,600)",[address,customer]);
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,price_per_m2) VALUES($1,'Team API fixture',4,1,0,95)",[pkg]);
+        await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,4,4,'active')",[purchase,customer,pkg,address]);
+        for(const worker of workers){
+          await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'cleaner','approved')",[worker,'team-api-'+worker]);
+          await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
+          await approvedFixtureShift(worker,day);
+        }
+        const slots=await request('/scheduling/available-slots?date='+day+'&customerPackageId='+purchase,'GET',undefined,true);
+        assert.equal(slots.status,200);assert.ok(slots.json.data.length>0);
+        const first=slots.json.data.find((s:any)=>s.startTime==='10:00');assert.equal(first.requiredCleaners,3);assert.equal(first.durationMinutes,320);
+        const empty=await request('/scheduling/available-slots?date=2043-06-04&customerPackageId='+purchase,'GET',undefined,true);assert.deepEqual(empty.json.data,[]);
+        const body={customerPackageId:purchase,date:day,startTime:'10:00',idempotencyKey:key};
+        const created=await request('/orders','POST',body,true);assert.equal(created.status,201,JSON.stringify(created.json));visit=created.json.data.order.id;
+        assert.equal(created.json.data.order.required_cleaners,3);assert.equal(created.json.data.order.estimated_duration_minutes,320);
+        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[purchase])).rows[0].available_cleanings,3);
+        assert.equal((await request('/orders','POST',body,true)).json.data.order.id,visit);
+        const blocked=await request('/orders','POST',{...body,idempotencyKey:key+'-second'},true);assert.equal(blocked.status,409);
+        let offers=(await db.query("SELECT f.* FROM order_offers f JOIN order_team_members m ON m.order_id=f.order_id AND m.cleaner_id=f.cleaner_id WHERE f.order_id=$1 AND f.status='offered' ORDER BY m.slot_number",[visit])).rows;assert.equal(offers.length,3);
+        const refused=offers[2];
+        const declined=await pro(refused.cleaner_id,'/cleaner/offers/'+refused.id+'/decline','POST',{});assert.equal(declined.status,200);
+        const replacementOffer=(await db.query("SELECT f.* FROM order_offers f JOIN order_team_members m ON m.order_id=f.order_id AND m.cleaner_id=f.cleaner_id WHERE f.order_id=$1 AND m.slot_number=2 AND f.status='offered'",[visit])).rows[0];
+        assert.ok(replacementOffer);assert.notEqual(replacementOffer.cleaner_id,refused.cleaner_id);
+        assert.equal((await db.query("SELECT COUNT(*)::int n FROM notifications WHERE user_id=$1 AND target_type='order_offer' AND target_id=$2",[replacementOffer.cleaner_id,visit])).rows[0].n,1);
+        offers=(await db.query("SELECT * FROM order_offers WHERE order_id=$1 AND status='offered'",[visit])).rows;
+        for(const offer of offers)assert.equal((await pro(offer.cleaner_id,'/cleaner/offers/'+offer.id+'/accept','POST',{})).status,200);
+        for(const offer of offers){
+          const list=await pro(offer.cleaner_id,'/orders');const own=list.json.data.find((o:any)=>o.id===visit);
+          assert.ok(own);assert.equal(own.cleaner_id,offer.cleaner_id);assert.equal(Number(own.area),200);assert.equal(own.team_members.length,3);
+          const calendar=await pro(offer.cleaner_id,'/cleaner/orders');assert.ok(calendar.json.data.some((o:any)=>o.id===visit));
+          const detail=await pro(offer.cleaner_id,'/orders/'+visit+'/details');assert.equal(detail.status,200);assert.equal(detail.json.data.order.cleaner_id,offer.cleaner_id);
+          const checklist=await pro(offer.cleaner_id,'/orders/'+visit+'/checklist');assert.equal(checklist.status,200);assert.equal(checklist.json.data.report.cleaner_id,offer.cleaner_id);
+        }
+        const memberRows=(await db.query('SELECT * FROM order_team_members WHERE order_id=$1 ORDER BY slot_number',[visit])).rows;
+        const replacement=workers.find(id=>!memberRows.some(m=>m.cleaner_id===id))!;
+        const assigned=await request('/admin/orders/'+visit+'/assign-cleaner','POST',{cleanerId:replacement,teamSlot:memberRows[0].slot_number});assert.equal(assigned.status,200,JSON.stringify(assigned.json));
+        const preserved=(await db.query('SELECT * FROM order_team_members WHERE order_id=$1 ORDER BY slot_number',[visit])).rows;
+        assert.equal(preserved[0].cleaner_id,replacement);assert.deepEqual(preserved.slice(1).map(m=>m.cleaner_id),memberRows.slice(1).map(m=>m.cleaner_id));
+        const moved=await request('/orders/'+visit+'/reschedule','POST',{date:'2043-06-04',startTime:'10:00'},true);assert.equal(moved.status,409);
+        assert.equal((await db.query('SELECT scheduled_date::text AS service_day FROM service_orders WHERE id=$1',[visit])).rows[0].service_day,day);
+      }finally{
+        if(visit){await db.query('DELETE FROM notifications WHERE target_id=$1',[visit]);await db.query('DELETE FROM service_orders WHERE id=$1',[visit]);}
+        await db.query('DELETE FROM customer_packages WHERE id=$1',[purchase]);await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
+      }
+    });
+    for(const systemKey of ['post_renovation','general_cleaning']) await t.test(`${systemKey} uses four starts from the day after tomorrow with manual dispatch`,async()=>{
+      const pkg=randomUUID(),address=randomUUID(),purchase=randomUUID();let visit='';
       try{
         await db.query(`INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,price_per_m2,features)
-          VALUES($1,'Renovation timing fixture',1,1,0,850,'{"systemKey":"post_renovation"}')`,[pkg]);
-        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Timing','1',67)",[address,customer]);
+          VALUES($1,'Special cleaning fixture',1,1,0,850,$2)`,[pkg,JSON.stringify({systemKey})]);
+        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Timing','1',20)",[address,customer]);
         await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,1,1,'active')",[purchase,customer,pkg,address]);
-        await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'cleaner','approved')",[worker,'renovation-'+worker]);
-        await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
-        const schedule=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,'2039-01-31','[]','approved') RETURNING id",[worker])).rows[0];
-        await db.query("INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,'2039-02-03','08:00','18:00',$2)",[worker,schedule.id]);
-        const local=new Date(Date.now()+5*3600000);
-        if(local.getUTCHours()*60+local.getUTCMinutes()>8*60){
-          const date=new Date(Date.now()+29*3600000).toISOString().slice(0,10);
-          const time=String(Math.max(8,Math.min(18,local.getUTCHours()-1))).padStart(2,'0')+':00';
-          const early=await request('/orders','POST',{customerPackageId:purchase,date,startTime:time},true);
-          assert.equal(early.status,400,JSON.stringify(early.json));assert.equal(early.json.code,'renovation_booking_24_hours');
-        }
-        const quote=await request('/packages/quote','POST',{packageId:pkg,area:67},true);
-        assert.equal(quote.json.data.estimatedDurationMinutes,1675);assert.equal(quote.json.data.minimumBookingLeadHours,24);
-        const slots=await request('/scheduling/available-slots?date=2039-02-03&customerPackageId='+purchase,'GET',undefined,true);
-        assert.equal(slots.status,200);assert.ok(slots.json.data.length>0);
-        assert.ok(slots.json.data.every((s:any)=>s.durationMinutes===1675));
-        const booked=await request('/orders','POST',{customerPackageId:purchase,date:'2039-02-03',startTime:'08:00'},true);
-        assert.equal(booked.status,201,JSON.stringify(booked.json));visit=booked.json.data.order.id;
-        assert.equal(booked.json.data.order.estimated_duration_minutes,1675);
-        assert.equal(booked.json.data.order.end_time,'11:55:00');
-        const end=(await db.query('SELECT cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)::text AS end FROM service_orders WHERE id=$1',[visit])).rows[0].end;
-        assert.equal(end,'2039-02-04 11:55:00');
-        await db.query("UPDATE service_orders SET estimated_duration_minutes=107,end_time='09:47' WHERE id=$1",[visit]);
-        const moved=await request('/orders/'+visit+'/reschedule','POST',{date:'2039-02-04',startTime:'08:00'},true);
+        const tomorrow=new Date(Date.now()+29*3600000).toISOString().slice(0,10);
+        const dayAfterTomorrow=new Date(Date.now()+53*3600000).toISOString().slice(0,10);
+        const slotsPath=(date:string)=>'/scheduling/available-slots?date='+date+'&customerPackageId='+purchase;
+        const booking=(date:string,startTime:string)=>request('/orders','POST',{customerPackageId:purchase,date,startTime},true);
+
+        const early=await booking(tomorrow,'09:00');
+        assert.equal(early.status,400,JSON.stringify(early.json));
+        assert.equal(early.json.code,'special_cleaning_from_day_after_tomorrow');
+        const tomorrowSlots=await request(slotsPath(tomorrow),'GET',undefined,true);
+        assert.equal(tomorrowSlots.status,200);
+        assert.deepEqual(tomorrowSlots.json.data,[]);
+        const available=await request(slotsPath(dayAfterTomorrow),'GET',undefined,true);
+        assert.equal(available.status,200,JSON.stringify(available.json));
+        assert.deepEqual(available.json.data.map((slot:any)=>slot.startTime),['09:00','10:00','11:00','12:00']);
+        assert.ok(available.json.data.every((slot:any)=>slot.manualDispatch===true));
+
+        const late=await booking(dayAfterTomorrow,'13:00');
+        assert.equal(late.status,400,JSON.stringify(late.json));
+        assert.equal(late.json.code,'special_cleaning_start_time');
+        const quote=await request('/packages/quote','POST',{packageId:pkg,area:20},true);
+        assert.equal(quote.status,200,JSON.stringify(quote.json));
+        assert.equal(quote.json.data.monthlyPrice,17000);
+        if(systemKey==='post_renovation')assert.equal(quote.json.data.estimatedDurationMinutes,500);
+
+        const booked=await booking(dayAfterTomorrow,'09:00');
+        assert.equal(booked.status,201,JSON.stringify(booked.json));
+        const {order,offer}=booked.json.data;
+        visit=order.id;
+        assert.equal(order.manual_dispatch,true);
+        assert.equal(order.cleaner_id,null);
+        assert.equal(offer,null);
+        const adminDetails=await request('/admin/orders/'+visit+'/details');
+        assert.equal(adminDetails.status,200,JSON.stringify(adminDetails.json));
+        assert.equal(adminDetails.json.data.order.customer_phone,'admin-test-'+customer);
+        assert.equal(adminDetails.json.data.order.manual_dispatch,true);
+        assert.deepEqual(adminDetails.json.data.offers,[]);
+        assert.equal((await db.query('SELECT 1 FROM order_team_members WHERE order_id=$1',[visit])).rowCount,0);
+        assert.equal((await db.query('SELECT 1 FROM order_offers WHERE order_id=$1',[visit])).rowCount,0);
+        assert.equal((await db.query(`SELECT 1 FROM notifications WHERE target_id=$1 AND user_id=$2 AND title_ru='Запись на уборку принята'`,[visit,customer])).rowCount,1);
+
+        const movedEarly=await request('/orders/'+visit+'/reschedule','POST',{date:tomorrow,startTime:'12:00'},true);
+        assert.equal(movedEarly.json.code,'special_cleaning_from_day_after_tomorrow');
+        const moved=await request('/orders/'+visit+'/reschedule','POST',{date:dayAfterTomorrow,startTime:'12:00'},true);
         assert.equal(moved.status,200,JSON.stringify(moved.json));
-        assert.equal(moved.json.data.estimated_duration_minutes,1675);
+        assert.equal(moved.json.data.start_time,'12:00:00');
       }finally{
         if(visit){await db.query('DELETE FROM notifications WHERE target_id=$1',[visit]);await db.query('DELETE FROM order_offers WHERE order_id=$1',[visit]);await db.query('DELETE FROM service_orders WHERE id=$1',[visit]);}
         await db.query('DELETE FROM customer_packages WHERE id=$1',[purchase]);await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
-        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);await db.query('DELETE FROM app_users WHERE id=$1',[worker]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
       }
     });
     await t.test('post renovation rejects addon quotes while other tariffs retain addon support',async()=>{
@@ -1991,8 +2481,61 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM files WHERE id=$1',[ownFile]);
       }
     });
+    await t.test('quality visit time reaches existing admin cards and details in Astana local time',async()=>{
+      const check=randomUUID();
+      try {
+        await db.query("INSERT INTO quality_check_requests(id,customer_id,requested_area,status) VALUES($1,$2,89,'pending')",[check,customer]);
+        const unscheduled=(await request('/admin/quality')).json.data.find((row:any)=>row.id===check);
+        assert.equal(unscheduled.preferredDate,null);assert.equal(unscheduled.preferredTime,null);
+        // The bot stores a timestamp; installed admin clients consume these two aliases.
+        await db.query("UPDATE quality_check_requests SET status='scheduled',scheduled_at='2039-01-04T21:30:00Z' WHERE id=$1",[check]);
+        const list=await request('/admin/quality');assert.equal(list.status,200);
+        const card=list.json.data.find((row:any)=>row.id===check);
+        const details=await request('/admin/quality-checks/'+check+'/details');assert.equal(details.status,200);
+        for(const row of [card,details.json.data.qualityCheck]){
+          assert.equal(row.preferredDate,'05.01.2039');assert.equal(row.preferredTime,'02:30');
+          assert.equal(new Date(row.scheduled_at).toISOString(),'2039-01-04T21:30:00.000Z');
+        }
+        assert.equal(card.review_status,'scheduled');assert.equal(card.status,'open');
+        assert.equal((await request('/admin/quality-checks/'+check+'/details','GET',undefined,true)).status,403);
+      } finally {await db.query('DELETE FROM quality_check_requests WHERE id=$1',[check]);}
+    });
+
+    await t.test('21:00 cutoff removes next-morning slots and rejects stale booking and reschedule requests',async t=>{
+      const worker=randomUUID(),order=randomUUID();
+      try {
+        await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'cleaner','approved')",[worker,'night-cutoff-'+worker]);
+        await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
+        const schedule=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,'2039-07-04','[]','approved') RETURNING id",[worker])).rows[0];
+        await db.query("INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,'2039-07-06','10:00','18:00',$2)",[worker,schedule.id]);
+        await db.query("INSERT INTO service_orders(id,customer_id,status,scheduled_date,start_time,end_time) VALUES($1,$2,'waiting_cleaner','2039-07-07','10:00','10:00')",[order,customer]);
+        t.mock.timers.enable({apis:['Date'],now:Date.parse('2039-07-05T20:59:59+05:00')});
+        const path='/scheduling/available-slots?date=2039-07-06&durationMinutes=90';
+        const before=await request(path,'GET',undefined,true);assert.equal(before.status,200);
+        assert.ok(before.json.data.some((row:any)=>row.startTime==='10:00'));
+        t.mock.timers.setTime(Date.parse('2039-07-05T21:00:00+05:00'));
+        const after=await request(path,'GET',undefined,true);assert.equal(after.status,200);
+        assert.ok(after.json.data.some((row:any)=>row.startTime==='12:00'));
+        assert.ok(after.json.data.every((row:any)=>row.startTime>='12:00'));
+        for(const time of ['10:00','11:59']){
+          const denied=await request('/orders','POST',{customerPackageId:randomUUID(),date:'2039-07-06',startTime:time},true);
+          assert.equal(denied.status,400);assert.equal(denied.json.code,'next_morning_booking_closed');
+          const moved=await request('/orders/'+order+'/reschedule','POST',{date:'2039-07-06',startTime:time},true);
+          assert.equal(moved.status,400);assert.equal(moved.json.code,'next_morning_booking_closed');
+        }
+        const unchanged=(await db.query('SELECT scheduled_date::text,start_time::text FROM service_orders WHERE id=$1',[order])).rows[0];
+        assert.equal(unchanged.scheduled_date,'2039-07-07');assert.equal(unchanged.start_time,'10:00:00');
+      } finally {
+        t.mock.timers.reset();
+        await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+        await db.query('DELETE FROM cleaner_profiles WHERE user_id=$1',[worker]);
+        await db.query('DELETE FROM app_users WHERE id=$1',[worker]);
+      }
+    });
+
     await t.test('concurrent admin assignments cannot double-book a cleaner',async()=>{
       const ids=[randomUUID(),randomUUID()];
+      await approvedFixtureShift(cleaner,'2035-01-01');
       try {
         for(const id of ids)await db.query("INSERT INTO service_orders(id,customer_id,status,scheduled_date,start_time,end_time) VALUES($1,$2,'pending_assignment','2035-01-01','10:00','12:00')",[id,customer]);
         const results=await Promise.all(ids.map(id=>request('/admin/orders/'+id+'/assign-cleaner','POST',{cleanerId:cleaner})));
@@ -2006,6 +2549,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
 
     await t.test('concurrent rescheduling cannot double-book an assigned cleaner',async()=>{
       const ids=[randomUUID(),randomUUID()];
+      await approvedFixtureShift(cleaner,'2035-02-03');
       try {
         for(let i=0;i<ids.length;i++)await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,status,scheduled_date,start_time,end_time,estimated_duration_minutes) VALUES($1,$2,$3,'assigned',$4,'10:00','12:00',120)",[ids[i],customer,cleaner,'2035-02-0'+(i+1)]);
         const results=await Promise.all(ids.map(id=>request('/orders/'+id+'/reschedule','POST',{date:'2035-02-03',startTime:'10:00'},true)));
@@ -2030,6 +2574,28 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       assert.equal((await request('/complaints','GET',undefined,true)).status,200);
       const res=await request('/admin/complaints');assert.equal(res.status,200);assert.ok(res.json.data.some((row:any)=>row.customer_id===customer));
       assert.equal((await request('/complaints')).status,403);
+      const order=randomUUID(),address=randomUUID(),complaint=randomUUID();
+      try {
+        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Тестовая','1',67)",[address,customer]);
+        const booked=(await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,address_id,scheduled_date,start_time,end_time,estimated_duration_minutes,status,area) VALUES($1,$2,$3,$4,'2030-02-02','10:00','12:00',120,'completed',67) RETURNING numeric_id",[order,customer,cleaner,address])).rows[0];
+        await db.query("INSERT INTO complaints(id,customer_id,order_id,title,body) VALUES($1,$2,$3,'Связанный заказ','Полный текст жалобы')",[complaint,customer,order]);
+        const listed=await request('/admin/complaints');
+        const row=listed.json.data.find((r:any)=>r.id===complaint);
+        assert.equal(row.order_id,order);assert.equal(String(row.order_number),String(booked.numeric_id));
+        assert.equal(row.customer_name,'Тестовая анкета');assert.equal(row.cleaner_name,'Тестовая анкета');assert.equal(row.start_time,'10:00:00');
+        const search=await request('/admin/complaints?search='+booked.numeric_id);assert.ok(search.json.data.some((r:any)=>r.id===complaint));
+        const detail=await request('/admin/complaints/'+complaint+'/details');assert.equal(detail.status,200);
+        assert.equal(detail.json.data.complaint.order_id,order);assert.equal(String(detail.json.data.complaint.order_number),String(booked.numeric_id));
+        assert.equal(detail.json.data.complaint.cleaner_name,'Тестовая анкета');assert.equal(detail.json.data.complaint.body,'Полный текст жалобы');
+        assert.equal((await request('/admin/complaints/'+complaint+'/details','GET',undefined,true)).status,403);
+        assert.ok(listed.json.data.some((r:any)=>r.customer_id===customer&&r.order_id===null));
+        for(const query of ['?status=open','?dateFrom=2000-01-01&dateTo=2099-01-01','?search=absent&offset=1&limit=2'])assert.equal((await request('/admin/complaints'+query)).status,200);
+      } finally {
+        await db.query('DELETE FROM complaints WHERE id=$1',[complaint]);
+        await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+        await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
+      }
+
     });
   } finally {
     await new Promise<void>(resolve=>server.close(()=>resolve()));
@@ -2081,7 +2647,8 @@ test('purchase idempotency and legacy payment callback authentication',{skip:!pr
     }
     assert.equal((await hook(env.kaspiWebhookToken)).status,200);assert.equal((await hook(env.kaspiWebhookToken)).status,200);
     const cp=(await db.query('SELECT status,available_cleanings FROM customer_packages WHERE customer_id=$1',[customer])).rows[0];assert.equal(cp.status,'active');assert.equal(cp.available_cleanings,1);
-    const orderBody={customerPackageId:rows[0].data.customerPackage.id,date:new Date(Date.now()+29*3600000).toISOString().slice(0,10),startTime:'08:00',idempotencyKey:randomUUID()};
+    // Use the day after tomorrow in Kazakhstan so the 21:00 cutoff cannot reject the fixture.
+    const orderBody={customerPackageId:rows[0].data.customerPackage.id,date:new Date(Date.now()+(48+5)*3600000).toISOString().slice(0,10),startTime:'10:00',idempotencyKey:randomUUID()};
     for(const stage of ['notification','idempotency']) {
       const fail='fail_order_completion_'+randomUUID().replace(/-/g,'');
       const table=stage==='notification'?'notifications':'api_idempotency';
@@ -2177,4 +2744,138 @@ test('health database timeout returns 503 and the same process recovers',async()
   const url='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/health';
   try{assert.equal((await fetch(url)).status,503);fail=false;assert.equal((await fetch(url)).status,200);}
   finally{await new Promise<void>(r=>server.close(()=>r()));}
+});
+
+test('90 minute gaps start in December; actual cleaner workload is admin-only and team-aware', {skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL},async()=>{
+ const db=new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
+ const {cleanerWorkloadRouter,workloadRange}=await import('../http/routes/cleanerWorkload');
+ await db.query("INSERT INTO app_settings(key,value) VALUES('enforceServiceZones','false') ON CONFLICT(key) DO UPDATE SET value='false'");
+ const ids={admin:randomUUID(),customer:randomUUID(),cleaner:randomUUID(),other:randomUUID()};
+ const orders:string[]=[];const addon=randomUUID();
+ const app=express();app.use(express.json(),cleanerWorkloadRouter(db),errorHandler);const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
+ const base='http://127.0.0.1:'+(server.address() as AddressInfo).port;
+ async function add(date:string,start:string,end:string,status='assigned',area=89,worker:string|null=ids.cleaner){const id=randomUUID();orders.push(id);await db.query('INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,status,area) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[id,ids.customer,worker,date,start,end,status,area]);return id;}
+ async function gap(date:string,start:string,end:string,exclude:string|null=null){return (await db.query('SELECT domly_cleaner_gap_allowed($1,$2,$3,$4,NULL,$5) allowed',[ids.cleaner,date,start,end,exclude])).rows[0].allowed;}
+ try{
+  for(const [key,id]of Object.entries(ids))await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,$3,'approved')",[id,'workload-'+id,key==='admin'?'superadmin':key==='customer'?'customer':'cleaner']);
+  assert.throws(()=>workloadRange({from:'2026-02-30',to:'2026-12-01'}));
+  assert.throws(()=>workloadRange({from:'2026-12-02',to:'2026-12-01'}));
+  const november=await add('2026-11-29','11:00','13:00');assert.equal(await gap('2026-11-29','13:00','14:00'),true);
+  const december=await add('2026-12-01','11:00','13:00');
+  assert.equal(await gap('2026-12-01','14:29','15:00'),false);assert.equal(await gap('2026-12-01','14:30','15:00'),true);
+  assert.equal(await gap('2026-12-01','08:00','09:30'),true);assert.equal(await gap('2026-12-01','08:00','09:31'),false);
+  assert.equal(await gap('2026-12-01','11:00','13:00',december),true);
+  await db.query("UPDATE service_orders SET status='cancelled' WHERE id=$1",[december]);assert.equal(await gap('2026-12-01','12:00','13:00'),true);
+  const night=await add('2026-11-30','22:00','23:30');assert.equal(await gap('2026-12-01','00:59','02:00'),false);assert.equal(await gap('2026-12-01','01:00','02:00'),true);
+  const pending=await add('2026-12-03','11:00','13:00','pending_assignment',89,null);
+  const {pendingBookingCount}=await import('../modules/botBookingCapacity');
+  assert.equal(await pendingBookingCount(db,'2026-12-03','14:29',60),1);assert.equal(await pendingBookingCount(db,'2026-12-03','14:30',60),0);
+  const solo=await add('2026-12-02','08:00','10:30','completed');await db.query("UPDATE service_orders SET estimated_duration_minutes=125,started_at='2026-12-02 08:00+05',completed_at='2026-12-02 10:30+05' WHERE id=$1",[solo]);
+  const team=await add('2026-12-02','13:00','15:00','in_progress',500,null);await db.query('UPDATE service_orders SET required_cleaners=2 WHERE id=$1',[team]);
+  await db.query("INSERT INTO order_team_members(order_id,cleaner_id,slot_number,allocated_area,status,started_at,completed_at) VALUES($1,$2,0,250,'completed','2026-12-02 13:00+05','2026-12-02 15:00+05'),($1,$3,1,250,'in_progress','2026-12-02 13:00+05',NULL)",[team,ids.cleaner,ids.other]);
+  await add('2026-12-02','16:00','17:00','completed',50);
+  await db.query("INSERT INTO catalog_addons(id,title_ru,price) VALUES($1,'Тестовая услуга статистики',9999)",[addon]);
+  // Snapshot prices, quantities, rejected proposals, specialist work, and unfinished team members.
+  for(const [order,quantity,price,status,separate,approval] of [
+    [solo,2,700,'paid',false,false],[solo,1,999,'pending',false,false],
+    [solo,1,999,'paid',true,false],[solo,1,999,'paid',false,true],
+    [solo,1,999,'cancelled',false,false],[team,3,100.01,'paid',false,false],
+    [december,1,999,'paid',false,false],
+  ] as const) await db.query('INSERT INTO order_addons(order_id,addon_id,quantity,price,payment_status,paid_separately,requires_customer_approval) VALUES($1,$2,$3,$4,$5,$6,$7)',[order,addon,quantity,price,status,separate,approval]);
+  const request=async(role:'superadmin'|'customer')=>fetch(base+'/admin/cleaner-workload?from=2026-12-02&to=2026-12-02',{headers:{Authorization:'Bearer '+signAccessToken({id:role==='superadmin'?ids.admin:ids.customer,role,phone:'fixture'})}});
+  assert.equal((await request('customer')).status,403);
+  const response=await request('superadmin');assert.equal(response.status,200);const data=(await response.json() as any).data;
+  const cleaner=data.cleaners.find((r:any)=>r.id===ids.cleaner),other=data.cleaners.find((r:any)=>r.id===ids.other);
+  assert.equal(Number(cleaner.cleaned_area),389);assert.equal(cleaner.completed_count,3);assert.equal(Number(cleaner.actual_minutes),270);assert.equal(cleaner.missing_time_count,1);
+  assert.equal(Number(other.cleaned_area),0);assert.equal(Number(other.actual_minutes),0);
+  assert.equal(Number(cleaner.scheduled_minutes),305,'estimated minutes and legacy clock ranges are summed separately from actual time');
+  assert.equal(Number(other.scheduled_minutes),0);
+  assert.equal(Number(cleaner.addon_count),5,'quantity is summed, not the number of rows');
+  assert.equal(Number(cleaner.addon_amount),1550.02,'historical unit prices and exact team share, no catalog repricing');
+  assert.equal(cleaner.addons.length,2);
+  assert.equal(Number(cleaner.addons.find((a:any)=>a.order_id===solo).amount),1400);
+  assert.equal(Number(cleaner.addons.find((a:any)=>a.order_id===team).amount),150.02);
+  assert.equal(cleaner.addons[0].title,'Тестовая услуга статистики');
+  assert.equal(Number(other.addon_count),0,'unfinished participants have no performed addons');
+  assert.equal(Number(other.addon_amount),0);
+  assert.deepEqual(other.addons,[]);
+  assert.equal(Number(cleaner.worked_days),1,'three cleanings on the same date count as one workday');
+  assert.equal(Number(other.worked_days),0,'unfinished work does not count as a completed workday');
+  const late=await add('2026-12-02','23:30','01:00','completed',20);
+  await db.query("UPDATE service_orders SET started_at='2026-12-02 20:00Z',completed_at='2026-12-02 21:00Z' WHERE id=$1",[late]);
+  await db.query("INSERT INTO order_addons(order_id,addon_id,quantity,price,payment_status,requires_customer_approval) VALUES($1,$2,1,50,'paid',FALSE)",[late,addon]);
+  const cancelled=await add('2026-12-04','08:00','10:00','cancelled',100);
+  await db.query("UPDATE service_orders SET started_at='2026-12-04 08:00+05',completed_at='2026-12-04 10:00+05' WHERE id=$1",[cancelled]);
+  const expanded=await fetch(base+'/admin/cleaner-workload?from=2026-12-02&to=2026-12-04',{headers:{Authorization:'Bearer '+signAccessToken({id:ids.admin,role:'superadmin',phone:'fixture'})}});
+  assert.equal(expanded.status,200);
+  const expandedRow=((await expanded.json() as any).data.cleaners as any[]).find(r=>r.id===ids.cleaner);
+  assert.equal(Number(expandedRow.worked_days),2,'completion dates use Astana time, including the midnight boundary; cancelled work is excluded');
+  assert.equal(Number(expandedRow.completed_count),4);
+  assert.equal(Number(expandedRow.addon_count),6,'period follows Astana completion date');
+  assert.equal(Number(expandedRow.addon_amount),1600.02);
+  assert.equal(Number(expandedRow.scheduled_minutes),395,'overnight clock fallback is 90 minutes, without cancelled jobs');
+
+ }finally{
+  await db.query('DELETE FROM order_team_members WHERE order_id=ANY($1::uuid[])',[orders]);await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[orders]);await db.query('DELETE FROM catalog_addons WHERE id=$1',[addon]);await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[Object.values(ids)]);await new Promise<void>(r=>server.close(()=>r()));await db.close();
+ }
+});
+
+test('expiry promotion preserves monthly credits and booking, pauses reminders, resumes once, and announces to every role', {skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL},async()=>{
+ const {setExpiryPromotion,announceExpiryPromotion}=await import('../modules/packageExpiryPromotion');
+ const {refreshPackageUsage,validatePackagePeriod,processPackageUsageForPackage,packageBookingCapacity}=await import('../modules/packageUsage');
+ const db=new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
+ const old=(await db.query("SELECT value FROM app_settings WHERE key='packageExpiryPromotion'")).rows[0];
+ const users=[randomUUID(),randomUUID(),randomUUID(),randomUUID()],deleted=randomUUID(),pkg=randomUUID(),purchase=randomUUID(),quarter=randomUUID(),booking=randomUUID();
+ const oldZone=(await db.query("SELECT value FROM app_settings WHERE key='enforceServiceZones'")).rows[0];
+ let campaignId='';const notifications=new NotificationService(db,{send:async()=>({sent:0})} as any);
+ const time=(s:string)=>Date.parse(s+'T10:00:00+05:00');
+ try{
+  await db.query("INSERT INTO app_settings(key,value) VALUES('enforceServiceZones','false') ON CONFLICT(key) DO UPDATE SET value='false'");
+  for(const [i,role]of ['customer','cleaner','admin','superadmin'].entries())await db.query('INSERT INTO app_users(id,phone,role) VALUES($1,$2,$3)',[users[i],'expiry-promo-'+users[i],role]);
+  await db.query("INSERT INTO app_users(id,phone,role,deleted_at) VALUES($1,$2,'customer',NOW())",[deleted,'expiry-promo-'+deleted]);
+  await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price) VALUES($1,$2,4,1,0)",[pkg,'Promo fixture '+pkg]);
+  await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months,period_start,period_end,status) VALUES($1,$2,$3,4,4,1,'2026-12-01','2027-01-01','active')",[purchase,users[0],pkg]);
+  await db.query("INSERT INTO payments(customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,'manual','paid',1000,'2026-12-01 10:00+05')",[users[0],purchase]);
+  await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months,period_start,period_end,status) VALUES($1,$2,$3,6,4,3,'2026-11-01','2027-02-01','active')",[quarter,users[0],pkg]);
+  await db.query("INSERT INTO payments(customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,'manual','paid',1000,'2026-11-01 10:00+05')",[users[0],quarter]);
+  await db.query(`INSERT INTO customer_package_periods(customer_package_id,period_index,starts_at,ends_at,quota,legacy_used,expired_cleanings)
+   VALUES($1,0,'2026-11-01 10:00+05','2026-12-01 10:00+05',2,1,1),($1,1,'2026-12-01 10:00+05','2027-01-01 10:00+05',2,0,0),($1,2,'2027-01-01 10:00+05','2027-02-01 10:00+05',2,0,0)`,[quarter]);
+  const promotion=await setExpiryPromotion(db,true,time('2026-12-20'));campaignId=promotion.campaign!.id;
+  assert.equal((await setExpiryPromotion(db,true,time('2026-12-21'))).campaign!.id,campaignId,'activation retries do not create another campaign');
+  let state=await refreshPackageUsage(db,purchase,time('2027-02-10'));
+  const q=await refreshPackageUsage(db,quarter,time('2027-02-10'));assert.equal(Number(q.pkg.available_cleanings),4);assert.equal(Number(q.periods[0].expired_cleanings),1,'past burnt credits are not restored; the quarterly monthly remainder is protected');
+  assert.equal(state.expiryPaused,true);assert.equal(state.pkg.status,'active');assert.equal(Number(state.pkg.available_cleanings),4);
+  assert.equal(Number(state.periods[0].expired_cleanings),0);
+  assert.equal(packageBookingCapacity(state.periods,'2027-03-01','12:00',undefined,state.expiryPaused),4,'dates after the original end remain bookable');
+  await validatePackagePeriod(db,purchase,'2027-03-01','12:00',undefined,time('2027-02-10'));
+  let warnings=0;await processPackageUsageForPackage(db,{create:async()=>{warnings++;return null;}} as any,purchase,time('2026-12-25'));assert.equal(warnings,0);
+  await db.query("INSERT INTO service_orders(id,customer_id,customer_package_id,status,scheduled_date,start_time,end_time) VALUES($1,$2,$3,'pending_assignment','2027-03-01','12:00','13:00')",[booking,users[0],purchase]);
+  await db.query('UPDATE customer_packages SET available_cleanings=3 WHERE id=$1',[purchase]);
+  state=await refreshPackageUsage(db,purchase,time('2027-02-10'));assert.equal(Number(state.periods[0].used),1,'paused bookings allocate an existing credit, not a free visit');
+  assert.equal(packageBookingCapacity(state.periods,'2027-03-02','12:00',undefined,true),3);
+  await db.query("UPDATE service_orders SET status='cancelled' WHERE id=$1",[booking]);await db.query('UPDATE customer_packages SET available_cleanings=4 WHERE id=$1',[purchase]);
+  const token=signAccessToken({id:users[0],role:'customer',phone:'fixture'});
+  const app=express();app.use(express.json(),buildV1Router({db,notifications} as any),errorHandler);const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
+  try{const response=await fetch('http://127.0.0.1:'+(server.address() as AddressInfo).port+'/packages/my',{headers:{Authorization:'Bearer '+token}});assert.equal(response.status,200);const row=((await response.json() as any).data as any[]).find(r=>r.id===purchase);assert.equal(row.period_end,null);assert.equal(row.expiry_paused,true,'installed clients do not hide dates based on the old deadline');}finally{await new Promise<void>(r=>server.close(()=>r()));}
+  await announceExpiryPromotion(db,notifications,promotion.campaign!);await announceExpiryPromotion(db,notifications,promotion.campaign!);
+  const sent=(await db.query('SELECT user_id,body_ru FROM notifications WHERE dedupe_key=$1',['package-expiry-promo:'+campaignId])).rows;
+  for(const id of users)assert.equal(sent.filter(n=>n.user_id===id).length,1,'all roles, even without packages, get one personal notification');
+  assert.ok(!sent.some(n=>n.user_id===deleted));assert.ok(sent.every(n=>n.body_ru.includes('мы сделали для вас исключение')&&!n.body_ru.includes('сообщим дополнительно')));
+  const raw=(await db.query('SELECT id FROM notifications WHERE dedupe_key=$1 AND user_id=$2',['package-expiry-promo:'+campaignId,users[0]])).rows[0];
+  await notifications.deliver({...raw,user_id:users[0],role:null},{userId:users[0],titleRu:'Уборки скоро сгорят',bodyRu:'Old warning',dedupeKey:'package-period-fixture-reminder-1'},{throwOnError:true});
+  // During the pause no deadline is debited, including the final package date.
+  await setExpiryPromotion(db,false,time('2027-01-10'));
+  state=await refreshPackageUsage(db,purchase,time('2027-01-11'));assert.equal(state.pkg.status,'active');assert.equal(Number(state.pkg.available_cleanings),4);
+  assert.equal(new Date(state.periods[0].ends_at).getTime(),time('2027-01-22'),'the 21-day campaign extends the deadline, without catch-up burning');
+  state=await refreshPackageUsage(db,purchase,time('2027-01-12'));assert.equal(new Date(state.periods[0].ends_at).getTime(),time('2027-01-22'),'resume is idempotent');
+  state=await refreshPackageUsage(db,purchase,time('2027-01-23'));assert.equal(state.pkg.status,'expired');assert.equal(Number(state.pkg.available_cleanings),0,'normal expiry still works when explicitly resumed');
+  await setExpiryPromotion(db,true,time('2027-01-24'));
+  const expired=await refreshPackageUsage(db,purchase,time('2027-01-24'));assert.equal(expired.pkg.status,'expired');assert.equal(Number(expired.pkg.available_cleanings),0,'an already expired package is not resurrected by a new campaign');
+ }finally{
+  if(oldZone)await db.query("UPDATE app_settings SET value=$1::jsonb WHERE key='enforceServiceZones'",[JSON.stringify(oldZone.value)]);else await db.query("DELETE FROM app_settings WHERE key='enforceServiceZones'");
+  if(old)await db.query("UPDATE app_settings SET value=$1::jsonb WHERE key='packageExpiryPromotion'",[JSON.stringify(old.value)]);else await db.query("DELETE FROM app_settings WHERE key='packageExpiryPromotion'");
+  await db.query('DELETE FROM notifications WHERE dedupe_key=$1',['package-expiry-promo:'+campaignId]);
+  await db.query('DELETE FROM service_orders WHERE id=$1',[booking]);await db.query('DELETE FROM payments WHERE customer_package_id=ANY($1::uuid[])',[[purchase,quarter]]);await db.query('DELETE FROM customer_packages WHERE id=ANY($1::uuid[])',[[purchase,quarter]]);
+  await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[[...users,deleted]]);await db.close();
+ }
 });

@@ -1,12 +1,14 @@
+import {recoverAddonCheckouts} from '../modules/addonCheckoutRecovery';
+import {queuePackageRenewals} from '../modules/packageRenewal';
 import {processPackageUsage} from '../modules/packageUsage';
-import {approvedWorkStartSql} from '../modules/workingSchedule';
+import {cleanerSlotAllowedSql,orderAreaSql} from '../modules/cleanerCapacity';
 import {anonymizeExpiredAccountDeletions} from '../modules/accountDeletion';
 import {processNotificationDeliveries} from '../modules/notificationDelivery';
 import {translateKazakh,sendLocalizedPush} from '../localization';
 import {technicalTick} from '../technical/runtime';
 import {StorageService} from '../modules/integrations';
 import {observeWorker} from '../technical/jobs';
-import {processMoonOutbox} from '../modules/moonAi';
+import {processMoonOutbox,notifyMoonInvoiceFailures} from '../modules/moonAi';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { env, validateEnvForRuntime } from '../common/env';
@@ -81,7 +83,7 @@ workers.push(new Worker('cleaner-alarms', async (job) => {
   const active=(await db.query(`SELECT 1 FROM order_offers f JOIN service_orders o ON o.id=f.order_id
     WHERE f.order_id=$1 AND f.cleaner_id=$2 AND f.status='offered' AND f.expires_at>NOW()
     AND o.status IN ('pending_assignment','waiting_cleaner') AND o.cleaner_id IS NULL
-    AND ${approvedWorkStartSql('f.cleaner_id','o.scheduled_date','o.start_time')} LIMIT 1`,[orderId,cleanerId])).rows.length;
+    AND ${cleanerSlotAllowedSql('f.cleaner_id','o.scheduled_date','o.start_time','o.end_time','o.estimated_duration_minutes',"domly_order_cleaner_area(o.id,f.cleaner_id)",'o.id')} LIMIT 1`,[orderId,cleanerId])).rows.length;
   if(!active)return;
 
   await sendLocalizedPush(db,fcm,{userId:cleanerId,titleRu:titleRu ?? 'Новый заказ',bodyRu:bodyRu ?? 'Вам поступил новый заказ. Откройте приложение.'},{
@@ -102,7 +104,7 @@ workers.push(new Worker('payments', async (job) => {
 }, { connection }));
 
 workers.push(new Worker('maintenance', async (job) => {
-  if(job.name==='package-month-expiry'){await processPackageUsage(db,notificationService);return;}
+  if(job.name==='package-month-expiry'){await processPackageUsage(db,notificationService);await queuePackageRenewals(db);return;}
   if(job.name==='anonymize-deleted-accounts'){await anonymizeExpiredAccountDeletions(db);return;}
   if (job.name === 'cleanup-expired-auth') {
     const otp = (await db.query<{ count: string }>(
@@ -146,7 +148,7 @@ workers.push(new Worker('maintenance', async (job) => {
      RETURNING order_id, cleaner_id`,
   )).rows;
   const waiting=(await db.query<{id:string}>(`SELECT o.id FROM service_orders o
-    WHERE o.status IN ('pending_assignment','waiting_cleaner') AND o.cleaner_id IS NULL AND o.payable_amount<=0
+    WHERE o.status IN ('pending_assignment','waiting_cleaner') AND o.cleaner_id IS NULL AND o.payable_amount<=0 AND NOT o.manual_dispatch
     AND NOT EXISTS(SELECT 1 FROM order_offers f WHERE f.order_id=o.id AND f.status='offered' AND f.expires_at>NOW())
     ORDER BY o.updated_at,o.id LIMIT 100`)).rows;
   const orderIds = [...new Set([...expired.map(row => row.order_id),...waiting.map(row => row.id)])];
@@ -164,13 +166,13 @@ workers.push(new Worker('maintenance', async (job) => {
     )).rows.map((row) => row.cleaner_id);
     const offer = await scheduling.offerNextCleaner(orderId, excluded, ttlMinutes) as any;
     if (offer) {
-      await notifyUser(
-        offer.cleaner_id,
+      for(const memberOffer of offer.teamOffers??[offer])await notifyUser(
+        memberOffer.cleaner_id,
         'Новый заказ',
         'Вам поступил новый заказ на подтверждение.',
         'order_offer',
         orderId,
-        `order-offer-${orderId}-${offer.cleaner_id}-${new Date(offer.expires_at).toISOString()}`,
+        `order-offer-${orderId}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
       );
     } else {
       await notifyRole(
@@ -199,7 +201,7 @@ void maintenanceQueue.add('expire-order-offers', {}, {
   removeOnComplete: true,
 });
 
-workers.push(new Worker('moon-ai', async()=>{await processMoonOutbox(db);},{connection}));
+workers.push(new Worker('moon-ai', async()=>{try{await recoverAddonCheckouts(db,notificationService);}catch{console.warn('[addon-checkout] Recovery deferred; normal invoice delivery continues');}await processMoonOutbox(db);await notifyMoonInvoiceFailures(db,notificationService);},{connection}));
 void (async()=>{
   for(const job of await moonQueue.getRepeatableJobs())if(job.name==='moon-ai-outbox'&&Number(job.every)!==2000)await moonQueue.removeRepeatableByKey(job.key);
   await moonQueue.add('moon-ai-outbox', {}, {jobId:'moon-ai-outbox',repeat:{every:2000},removeOnComplete:true});

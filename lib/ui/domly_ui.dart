@@ -10,6 +10,7 @@ import '../app/app_scope.dart';
 import '../localization/translation_controller.dart';
 import '../services/firestore_data_service.dart';
 import '../utils/user_error_message.dart';
+import 'customer_new_year.dart';
 import 'tutorial_targets.dart';
 
 export '../localization/translation_controller.dart';
@@ -259,6 +260,14 @@ class DomlyShell extends StatelessWidget {
 
     final shouldShowBackButton =
         showBackButton ?? _shouldShowShellBackButton(context);
+    final route = ModalRoute.of(context)?.settings.name ?? '';
+    final customerRoute =
+        route == '/client' || route.startsWith('/client/') || route == '/notifications';
+    final showSnow = customerRoute && CustomerNewYear.enabledOf(context);
+    final page = child;
+    // Paint page-wide fills before snow, while keeping the cards in front.
+    final backgroundPage = customerRoute && page is ColoredBox ? page : null;
+    final content = backgroundPage?.child ?? page;
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: LayoutBuilder(
@@ -291,7 +300,15 @@ class DomlyShell extends StatelessWidget {
                 height: constraints.maxHeight,
                 child: Stack(
                   children: [
-                    child,
+                    if (backgroundPage != null)
+                      Positioned.fill(
+                        child: ColoredBox(color: backgroundPage.color),
+                      ),
+                    if (showSnow)
+                      const Positioned.fill(
+                        child: NewYearPageDecoration(),
+                      ),
+                    content,
                     if (shouldShowBackButton) const _DomlyShellBackButton(),
                   ],
                 ),
@@ -772,6 +789,15 @@ class DomlyHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (CustomerNewYear.enabledOf(context))
+            const Positioned(
+              right: -5,
+              top: -9,
+              child: Opacity(
+                opacity: .66,
+                child: NewYearOrnaments(width: 85),
+              ),
+            ),
           Padding(padding: padding, child: child),
         ],
       ),

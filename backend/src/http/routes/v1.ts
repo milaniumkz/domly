@@ -1,5 +1,12 @@
+import {adminPushCampaignRouter} from '../../modules/adminPushCampaigns';
+import {cleanerWorkloadRouter} from './cleanerWorkload';
+import {adminCalendarRouter} from './adminCalendar';
+import {planCleaningTeam,reserveCleaningTeam,CleaningTeamPlan,teamDurationAfterAddonChange,assertTeamInterval} from '../../modules/cleaningTeam';
+import {assertCleanerCapacity} from '../../modules/cleanerCapacity';
+import {saveCleanerVerificationDraft,cleanerVerificationFields} from '../../modules/cleanerVerificationDrafts';
+import {customerCrmRouter} from './customerCrm';
 import {refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity} from '../../modules/packageUsage';
-import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation} from '../../modules/packageTerms';
+import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation, isManuallyDispatchedCleaning, packageAllowsAddons} from '../../modules/packageTerms';
 import {apartmentNumber} from '../../modules/addressFields';
 import {rejectAreaDocument} from '../../modules/areaRejection';
 import {areaPlanEvidenceJoin,areaPlanEvidenceColumns} from '../../modules/areaPlanEvidence';
@@ -12,13 +19,15 @@ import {cleaningDurationMinutes,durationAfterAddonChange} from '../../modules/cl
 import {cancelHomePurchase,resumeHomePurchase} from '../../modules/homePurchase';
 import { formatAddonRecord, formatServiceDescription } from '../../modules/serviceDescription';
 import {PublicTextCatalog} from '../../modules/publicTextCatalog';
+import {withCatalogPriceTranslations} from '../../modules/catalogPriceTranslations';
 import {freezePackage} from '../../modules/packageFreeze';
+import {adminCancelledSales} from '../../modules/adminCancelledSales';
 import {adminPaymentHistory} from '../../modules/adminPaymentHistory';
 import { customerMonthlyProgress,normalizeCustomerTierRules,customerTierDiscount,discountedServicePrice } from '../../modules/customerProgress';
 import {addonBonusPercent,topUpPendingBonus} from '../../modules/bonusPolicy';
 import {idempotent,idempotentTransaction} from '../../common/idempotency';
 import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
-import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, hasBookingLeadTime, validateBookingLeadTime} from '../../modules/bookingValidation';
+import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestSpecialCleaningDate, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
 import {revokeRealtimeSessions} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
 import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueAssistantMessage, acceptMoonChatEvent, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
@@ -32,6 +41,8 @@ import { qualifyReferral, referralDiscount } from '../../modules/referrals';
 import { packageQuote } from '../../modules/packageQuote';
 import { mobileRouter } from './mobile';
 import {botRouter} from './bot';
+import {botOrderingRouter} from './botOrdering';
+import {bookingLock,checkBotBookingCapacity} from '../../modules/botBookingCapacity';
 import { Router, urlencoded } from 'express';
 import fs from 'fs/promises';
 import multer from 'multer';
@@ -222,7 +233,8 @@ export function buildV1Router(deps: {
   };
 
   const normalizeMoonAiKaspiStatus = (payload: Record<string, unknown>) => {
-    const raw = String(payload.status ?? '').toLowerCase().trim();
+    const received = String(payload.status ?? '').toLowerCase().trim();
+    const raw = received==='cancel'?'cancelled':received;
     if (!['invoice_sent','paid','rejected','cancelled'].includes(raw)) throw new ApiError(400,'invalid_payment_status','Неизвестный статус Moon AI.');
     return raw as 'invoice_sent'|'paid'|'rejected'|'cancelled';
   };
@@ -244,13 +256,13 @@ export function buildV1Router(deps: {
     const ttlMinutes = Number(settings.cleanerOfferTtlMinutes ?? 2);
     const offer = await deps.scheduling.offerNextCleaner(orderId, excludeCleanerIds, ttlMinutes) as any;
     if (!offer) return null;
-    await deps.notifications.create({
-      userId: offer.cleaner_id,
+    for(const memberOffer of offer.teamOffers??[offer])await deps.notifications.create({
+      userId: memberOffer.cleaner_id,
       titleRu: 'Новый заказ',
       bodyRu: 'Вам поступил новый заказ на подтверждение.',
       targetType: 'order_offer',
       targetId: orderId,
-      dedupeKey: `order-offer-${orderId}-${offer.cleaner_id}-${new Date(offer.expires_at).toISOString()}`,
+      dedupeKey: `order-offer-${orderId}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
     });
     return offer;
   };
@@ -381,7 +393,7 @@ export function buildV1Router(deps: {
     }
     if (payment.order_id) {
       await deps.db.query(`UPDATE service_orders SET status=CASE WHEN status='pending_payment' THEN CASE WHEN cleaner_id IS NULL THEN 'pending_assignment' ELSE 'assigned' END ELSE status END, payable_amount=0, updated_at=NOW() WHERE id=$1 AND status<>'cancelled'`, [payment.order_id]);
-      await deps.db.query('UPDATE checklist_reports SET requirements_initialized=FALSE WHERE order_id=$1',[payment.order_id]);
+      await deps.db.query(`UPDATE checklist_reports SET requirements_initialized=FALSE WHERE order_id=$1 AND NOT EXISTS(SELECT 1 FROM order_team_members tm WHERE tm.order_id=$1 AND tm.cleaner_id=checklist_reports.cleaner_id AND tm.status='completed')`,[payment.order_id]);
       await deps.db.query(`UPDATE order_addons SET payment_status='paid' WHERE order_id=$1 AND payment_status='pending' AND paid_separately=FALSE AND requires_customer_approval IS DISTINCT FROM TRUE`, [payment.order_id]);
       const assigned = first<any>((await deps.db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[payment.order_id])).rows);
       if (!assigned?.cleaner_id) await offerNextCleanerAndNotify(payment.order_id);
@@ -574,6 +586,9 @@ export function buildV1Router(deps: {
       [req.user!.id, env.minioBucket, objectKey, req.file.mimetype, req.file.size, publicUrl],
     )).rows);
     await registerUploadedFile(deps.db,req,row);
+    if(req.user!.role==='cleaner' && /^cleaner_(verification|documents)(\/|$)/.test(rawFolder)) {
+      await saveCleanerVerificationDraft(deps.db,req.user!.id,String(req.body.documentType??''),(row as any).id);
+    }
     ok(res, row, 201);
   }));
 
@@ -625,7 +640,7 @@ export function buildV1Router(deps: {
     const user = first((await deps.db.query(`SELECT * FROM app_users WHERE id=$1`, [req.params.id])).rows);
     if (!user) throw new ApiError(404, 'not_found', 'Пользователь не найден.');
     const addresses = (await deps.db.query(`SELECT * FROM customer_addresses WHERE user_id=$1 ORDER BY is_primary DESC`, [req.params.id])).rows;
-    const orders = (await deps.db.query(`SELECT * FROM service_orders WHERE customer_id=$1 OR cleaner_id=$1 ORDER BY created_at DESC LIMIT 50`, [req.params.id])).rows;
+    const orders = (await deps.db.query(`SELECT * FROM service_orders WHERE customer_id=$1 OR domly_order_has_cleaner(id,$1) ORDER BY created_at DESC LIMIT 50`, [req.params.id])).rows;
     const payments = (await deps.db.query(`SELECT * FROM payments WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 50`, [req.params.id])).rows;
     const bonuses = (await deps.db.query(`SELECT * FROM bonus_transactions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100`, [req.params.id])).rows;
     ok(res, { user, addresses, orders, payments, bonuses });
@@ -717,7 +732,15 @@ export function buildV1Router(deps: {
 
   router.post('/addresses', auth(['customer']), asyncHandler(async (req, res) => {
     const address = addressPayload(req.body ?? {});
-    const row = first((await deps.db.query(
+    const row = await deps.db.transaction(async tx => {
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE', [req.user!.id]);
+      const duplicate = first((await tx.query(`SELECT id FROM customer_addresses WHERE user_id=$1
+        AND lower(trim(city))=lower(trim($2)) AND lower(trim(street))=lower(trim($3))
+        AND lower(trim(house))=lower(trim($4)) AND lower(trim(COALESCE(apartment,'')))=lower(trim(COALESCE($5::text,'')))`,
+        [req.user!.id, address.city, address.street, address.house, address.apartment])).rows);
+      if (duplicate) throw new ApiError(409, 'apartment_exists', 'Эта квартира уже добавлена. Выберите её в профиле.');
+      await tx.query('UPDATE customer_addresses SET is_primary=FALSE WHERE user_id=$1', [req.user!.id]);
+      return first((await tx.query(
       `INSERT INTO customer_addresses
        (user_id, city, settlement, street, house, apartment, entrance, floor, intercom, access_comment, area, latitude, longitude, residential_complex, is_primary)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,TRUE)
@@ -739,6 +762,7 @@ export function buildV1Router(deps: {
         address.residentialComplex,
       ],
     )).rows);
+    });
     ok(res, row, 201);
   }));
 
@@ -747,6 +771,18 @@ export function buildV1Router(deps: {
       `SELECT a.*, (lower(regexp_replace(a.city,'[[:space:].-]','','g')) IN ('астана','astana','нурсултан','nursultan')) AS service_available, EXISTS (SELECT 1 FROM quality_check_requests q WHERE q.address_id=a.id AND q.document_file_id IS NOT NULL AND q.status IN ('pending','approved')) AS area_proof_submitted FROM customer_addresses a WHERE user_id=$1 ORDER BY is_primary DESC, created_at DESC`,
       [req.user!.id],
     )).rows);
+  }));
+
+  // Selection is account-wide so all clients use the same apartment for new purchases.
+  router.post('/addresses/:id/select', auth(['customer']), asyncHandler(async (req, res) => {
+    const selected = await deps.db.transaction(async tx => {
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE', [req.user!.id]);
+      const address = first((await tx.query('SELECT id FROM customer_addresses WHERE id=$1 AND user_id=$2', [req.params.id, req.user!.id])).rows);
+      if (!address) throw new ApiError(404, 'not_found', 'Квартира не найдена.');
+      await tx.query('UPDATE customer_addresses SET is_primary=(id=$2::uuid) WHERE user_id=$1', [req.user!.id, req.params.id]);
+      return address;
+    });
+    ok(res, selected);
   }));
 
   router.patch('/addresses/:id', auth(['customer']), asyncHandler(async (req, res) => {
@@ -829,7 +865,8 @@ export function buildV1Router(deps: {
 
   router.get('/packages/my', auth(['customer']), asyncHandler(async (req, res) => {
     const active=(await deps.db.query("SELECT id FROM customer_packages WHERE customer_id=$1 AND status='active'",[req.user!.id])).rows;
-    for(const pkg of active)await refreshPackageUsage(deps.db,pkg.id);
+    const paused=new Set<string>();
+    for(const pkg of active)if((await refreshPackageUsage(deps.db,pkg.id)).expiryPaused)paused.add(pkg.id);
     ok(res, (await deps.db.query(
       `SELECT cp.*, p.name_ru, p.name_kk, p.description_ru, p.description_kk, p.cleaning_count, p.months, a.city, a.street, a.house, a.apartment, COALESCE(a.verified_area,a.area) AS address_area
        FROM customer_packages cp
@@ -838,7 +875,7 @@ export function buildV1Router(deps: {
        WHERE cp.customer_id=$1
        ORDER BY cp.created_at DESC`,
       [req.user!.id],
-    )).rows);
+    )).rows.map(row=>paused.has(row.id)?{...row,period_end:null,expiry_paused:true}:row));
   }));
 
   router.patch('/packages/my/:id', auth(['customer']), asyncHandler(async (req,res) => {
@@ -879,7 +916,9 @@ export function buildV1Router(deps: {
     const {limit,offset}=pageParams(req.query);
     const filter=req.query.status?String(req.query.status):null;
     ok(res,(await deps.db.query(`SELECT r.*,u.full_name AS cleaner_name,u.phone AS cleaner_phone,
-      reviewer.full_name AS reviewer_name FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id
+      reviewer.full_name AS reviewer_name,
+      (SELECT prior.days FROM cleaner_work_schedule_requests prior WHERE prior.cleaner_id=r.cleaner_id AND prior.week_start=r.week_start AND prior.created_at<r.created_at ORDER BY prior.created_at DESC,prior.id DESC LIMIT 1) AS previous_days
+      FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id
       LEFT JOIN app_users reviewer ON reviewer.id=r.reviewed_by WHERE ($1::text IS NULL OR r.status=$1)
       ORDER BY (r.status='pending') DESC,r.created_at DESC,r.id LIMIT $2 OFFSET $3`,[filter,limit,offset])).rows);
   }));
@@ -914,7 +953,7 @@ export function buildV1Router(deps: {
       `SELECT z.* FROM cleaner_zones cz JOIN service_zones z ON z.id=cz.zone_id WHERE cz.cleaner_id=$1 ORDER BY z.city, z.name_ru`,
       [req.user!.id],
     )).rows;
-    ok(res, { profile, documents, zones });
+    ok(res, { profile:profile?{...profile,...await cleanerVerificationFields(deps.db,req.user!.id)}:profile, documents, zones });
   }));
 
   router.patch('/cleaner/profile', auth(['cleaner']), asyncHandler(async (req, res) => {
@@ -1033,9 +1072,10 @@ export function buildV1Router(deps: {
       if (!file) throw new ApiError(400, 'invalid_document', 'Загрузите собственное фото или документ через приложение.');
       ownedDocuments.push({item, file});
     }
+    const submitted=await deps.db.transaction(async tx=>{
     const savedDocuments = [];
     for (const {item, file} of ownedDocuments) {
-      const document = first((await deps.db.query(
+      const document = first((await tx.query(
         `INSERT INTO cleaner_documents (cleaner_id, type, file_id, status)
          VALUES ($1,$2,$3,'pending')
          RETURNING *`,
@@ -1043,13 +1083,16 @@ export function buildV1Router(deps: {
       )).rows);
       savedDocuments.push({ file, document });
     }
-    const profile = first((await deps.db.query(
+    const profile = first((await tx.query(
       `INSERT INTO cleaner_profiles (user_id, registration_status, verification_status)
        VALUES ($1,'pending','pending')
        ON CONFLICT (user_id) DO UPDATE SET registration_status='pending', verification_status='pending', updated_at=NOW()
        RETURNING *`,
       [req.user!.id],
     )).rows);
+    await tx.query('DELETE FROM cleaner_verification_drafts WHERE cleaner_id=$1 AND file_id=ANY($2::uuid[])',[req.user!.id,ownedDocuments.map(({file})=>file.id)]);
+    return {profile,documents:savedDocuments};
+    });
     await deps.notifications.createAdminEvent({
       event: 'new_cleaner',
       titleRu: 'Новая уборщица на проверку',
@@ -1058,7 +1101,7 @@ export function buildV1Router(deps: {
       targetId: req.user!.id,
       dedupeKey: `cleaner-verification-${req.user!.id}`,
     });
-    ok(res, { ok: true, cleanerId: req.user!.id, status: 'pending', profile, documents: savedDocuments }, 201);
+    ok(res, { ok: true, cleanerId: req.user!.id, status: 'pending', ...submitted }, 201);
   }));
 
   router.get('/catalog/packages', asyncHandler(async (_req, res) => {
@@ -1247,8 +1290,13 @@ export function buildV1Router(deps: {
     }, 201);
   }));
 
-  const publicTexts = new PublicTextCatalog(async () => (await deps.db.query(
-    'SELECT key, ru, kk, source, namespace, updated_at FROM translations ORDER BY namespace, key')).rows);
+  const publicTexts = new PublicTextCatalog(async () => {
+    const [translations, packages] = await Promise.all([
+      deps.db.query('SELECT key, ru, kk, source, namespace, updated_at FROM translations ORDER BY namespace, key'),
+      deps.db.query('SELECT * FROM catalog_packages WHERE active=TRUE ORDER BY cleaning_count, base_price'),
+    ]);
+    return withCatalogPriceTranslations(translations.rows, packages.rows);
+  });
   router.get('/translations', asyncHandler(async (_req, res) => {
     const catalog = await publicTexts.get();
     res.set('ETag', catalog.etag).set('Cache-Control', 'no-cache').vary('Accept-Encoding').set('Content-Type', 'application/json; charset=utf-8');
@@ -1315,8 +1363,9 @@ export function buildV1Router(deps: {
   router.get('/app/config', asyncHandler(async (req, res) => {
     const lang = String(req.query.lang ?? 'ru');
     const settings = await readAppSettings(deps.db);
-    const translations = (await deps.db.query(`SELECT key, ru, kk, namespace FROM translations`)).rows;
+    const translationRows = (await deps.db.query(`SELECT key, ru, kk, source, namespace, updated_at FROM translations ORDER BY namespace, key`)).rows;
     const packages = (await deps.db.query(`SELECT * FROM catalog_packages WHERE active=TRUE ORDER BY cleaning_count, base_price`)).rows.map(publicCatalogPackage);
+    const translations = withCatalogPriceTranslations(translationRows, packages);
     const addonGroups = (await deps.db.query(`SELECT * FROM addon_groups WHERE active=TRUE ORDER BY sort_order`)).rows;
     const addons = (await deps.db.query(`SELECT * FROM catalog_addons WHERE active=TRUE ORDER BY sort_order, title_ru`)).rows.map(formatAddonRecord);
     const banners = (await deps.db.query(`SELECT banners.*, COALESCE(banners.image_url,(SELECT public_url FROM files WHERE id=banners.image_file_id)) AS image_url FROM banners WHERE active=TRUE ORDER BY placement, sort_order`)).rows;
@@ -1335,14 +1384,23 @@ export function buildV1Router(deps: {
     });
   }));
 
+  router.get('/app/seasonal-theme', asyncHandler(async (_req, res) => {
+    const row = first<{ value: unknown }>((await deps.db.query(
+      "SELECT value FROM app_settings WHERE key='customerNewYearTheme'",
+    )).rows);
+    res.set('Cache-Control', 'no-store');
+    ok(res, { enabled: row?.value === true });
+  }));
+
   router.get('/app/bootstrap', asyncHandler(async (req, res) => {
     const lang = String(req.query.lang ?? 'ru');
     const settingsRows = (await deps.db.query<{ key: string; value: any; updated_at: Date }>(
       `SELECT key, value, updated_at FROM app_settings ORDER BY key`,
     )).rows;
     const settings = settingsRows.reduce((acc: Record<string, unknown>, row) => ({ ...acc, [row.key]: row.value }), {});
-    const translations = (await deps.db.query(`SELECT key, ru, kk, source, namespace, updated_at FROM translations ORDER BY namespace, key`)).rows;
+    const translationRows = (await deps.db.query(`SELECT key, ru, kk, source, namespace, updated_at FROM translations ORDER BY namespace, key`)).rows;
     const packages = (await deps.db.query(`SELECT * FROM catalog_packages WHERE active=TRUE ORDER BY cleaning_count, base_price`)).rows.map(publicCatalogPackage);
+    const translations = withCatalogPriceTranslations(translationRows, packages);
     const addonGroups = (await deps.db.query(`SELECT * FROM addon_groups WHERE active=TRUE ORDER BY sort_order`)).rows;
     const addons = (await deps.db.query(
       `SELECT a.*, g.title_ru AS group_title_ru, g.title_kk AS group_title_kk
@@ -1430,7 +1488,7 @@ export function buildV1Router(deps: {
     ok(res, { kaspi: Boolean(env.moonAiEnabled && env.moonAiChannelUrl && env.moonAiChannelApiKey), online: bccReady(),onlineTest:bccConfig().test });
   }));
 
-  router.post('/packages/purchase', auth(['customer']), idempotent(deps.db,'package_purchase'), asyncHandler(async (req, res) => {
+  const purchasePackage = async (req: any) => {
     if (req.body.paymentMethod === 'online' && !bccReady()) throw new ApiError(503, 'online_payment_unavailable', 'Онлайн-оплата пока недоступна. Выберите Kaspi.kz.');
     const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number; name_ru: string; features: any }>((await deps.db.query(
       `SELECT * FROM catalog_packages WHERE id=$1 AND active=TRUE`,
@@ -1465,7 +1523,7 @@ export function buildV1Router(deps: {
     await deps.notifications.createAdminEvent({
       event: 'new_payment',
       titleRu: 'Новая заявка на оплату',
-      bodyRu: `Клиент покупает пакет на сумму ${total} ₸.`,
+      bodyRu: `${req.botOrdering ? 'Бот MooonAI оформляет клиенту' : 'Клиент покупает'} пакет на сумму ${total} ₸.`,
       targetType: 'payment',
       targetId: (payment.payment as any).id,
       dedupeKey: `payment-${(payment.payment as any).id}`,
@@ -1484,26 +1542,32 @@ export function buildV1Router(deps: {
         targetType: 'area_verification', targetId: address.id, dedupeKey: `area-reminder-${address.id}`,
       });
     }
-    ok(res, { customerPackage, ...payment });
-  }));
+    return { customerPackage, ...payment };
+  };
+  router.post('/packages/purchase', auth(['customer']), idempotent(deps.db,'package_purchase'), asyncHandler(async(req,res)=>{ok(res,await purchasePackage(req));}));
 
-  router.post('/orders', auth(['customer']), idempotent(deps.db, 'order_create', {recoverPending: true}), asyncHandler(async (req, res) => {
+  const createOrder = async (req: any) => {
     const result = await idempotentTransaction(deps.db, req, async () => {
-    validateBookingStart(req.body.date, req.body.startTime);
+    await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
+    // Same lock order as assignment: cleaner before order/package.
+    if(req.botOrdering)await deps.db.query("SELECT id FROM app_users WHERE role='cleaner' ORDER BY id FOR UPDATE");
     const customerPackage = first<{ id: string; package_id: string; address_id: string; available_cleanings: number; total_cleanings: number; status: string; purchase_config: any; freeze_until?: string }>((await deps.db.query(
       `SELECT *,freeze_until::text AS freeze_until FROM customer_packages WHERE id=$1 AND customer_id=$2 FOR UPDATE`,
       [req.body.customerPackageId, req.user!.id],
     )).rows);
+    const tariff = await purchaseTariff(deps.db,customerPackage?.id);
+    const manualDispatch = isManuallyDispatchedCleaning(tariff);
+    if (manualDispatch) validateSpecialCleaningBooking(req.body.date, req.body.startTime);
+    else validateBookingStart(req.body.date, req.body.startTime);
     if (!customerPackage || customerPackage.status !== 'active') throw new ApiError(402, 'payment_required', 'Сначала подтвердите оплату пакета.');
     if (customerPackage.freeze_until && String(req.body.date) < String(customerPackage.freeze_until).slice(0,10)) throw new ApiError(409,'package_frozen','Пакет заморожен на выбранную дату.');
     if (customerPackage.available_cleanings <= 0) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
     await validatePackagePeriod(deps.db,customerPackage.id,String(req.body.date),String(req.body.startTime));
-    const tariff = await purchaseTariff(deps.db,customerPackage.id);
-    if (isPostRenovation(tariff)) validateBookingLeadTime(String(req.body.date),String(req.body.startTime),24);
     const prepaid = await prepaidBookingAddons(deps.db,customerPackage);
     const prepaidIds = new Set((Array.isArray(req.body.addonsDetailed) && req.body.addonsDetailed.length ? prepaid : (customerPackage.purchase_config?.addons ?? [])).map((item:any)=>item.id));
     const requestedAddons = Array.isArray(req.body.addonsDetailed) && req.body.addonsDetailed.length
       ? req.body.addonsDetailed : (Array.isArray(req.body.addonIds) ? req.body.addonIds.map((id: string)=>({id})) : []);
+    if(manualDispatch && !packageAllowsAddons(tariff) && requestedAddons.length)throw new ApiError(400,'addons_not_allowed','Для этого тарифа допуслуги не выбираются.');
     const tierPercent=await customerTierDiscount(deps.db,req.user!.id);
     const serviceAddress=(await deps.db.query('SELECT COALESCE(verified_area,area) AS area FROM customer_addresses WHERE id=$1',[customerPackage.address_id])).rows[0];
     const catalogAddons = requestedAddons.length
@@ -1521,9 +1585,25 @@ export function buildV1Router(deps: {
       return {...addon,quantity,price:addon.paid_separately?unit:discountedServicePrice(unit,tierPercent)};
     }).filter(addon=>!prepaidIds.has(addon.id));
     const addonAmount = addons.reduce((sum: number, row) => sum + (row.paid_separately ? 0 : Number(row.price)*row.quantity), 0);
-    const duration = await estimateCleaningDurationMinutes(deps.db, customerPackage.address_id, addons, tariff) + prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes ?? 0)),0);
-    validateBookingHours(String(req.body.startTime), duration);
+    let duration = await estimateCleaningDurationMinutes(deps.db, customerPackage.address_id, addons, tariff) + prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes ?? 0)),0);
+    let teamPlan:CleaningTeamPlan|null=null;
+    if(!manualDispatch && Number(serviceAddress?.area??50)>250){
+      teamPlan=await planCleaningTeam(deps.db,{date:String(req.body.date),startTime:String(req.body.startTime),
+        area:Number(serviceAddress?.area??50),laborMinutes:duration});
+      if(!teamPlan)throw new ApiError(409,'slot_unavailable','На выбранное время нет свободной команды. Выберите другую дату или время.');
+      duration=teamPlan.durationMinutes;
+    }
+    if (!manualDispatch) validateBookingHours(String(req.body.startTime), duration);
     const end = addMinutes(String(req.body.startTime), duration);
+    if(req.botOrdering && addonAmount>0)throw new ApiError(409,'addons_payment_required','Оплатите допуслуги в составе пакета до бронирования ботом.');
+    const overlappingTeam=!manualDispatch && !teamPlan && (await deps.db.query(`SELECT 1 FROM order_team_members tm JOIN service_orders so ON so.id=tm.order_id
+      WHERE so.status NOT IN ('cancelled','completed','draft') AND so.scheduled_date+so.start_time<$1::date+$2::time+$3::int*INTERVAL '1 minute'
+      AND cleaning_end_at(so.scheduled_date,so.start_time,so.end_time,so.estimated_duration_minutes)>$1::date+$2::time LIMIT 1`,[req.body.date,req.body.startTime,duration])).rows.length>0;
+    if(!manualDispatch && (req.botOrdering || overlappingTeam) && !teamPlan){
+      const free=await deps.scheduling.availableCleaners(String(req.body.date),String(req.body.startTime),end,undefined,deps.db,true,duration,Number(serviceAddress?.area??50));
+      await checkBotBookingCapacity(deps.db,req.user!.id,String(req.body.date),String(req.body.startTime),duration,free.length);
+      if(addonAmount>0)throw new ApiError(409,'addons_payment_required','Оплатите допуслуги в составе пакета до бронирования ботом.');
+    }
     const initialStatus = addonAmount > 0 ? 'pending_payment' : 'pending_assignment';
     const row = await deps.db.transaction(async (tx) => {
       const reserved = first((await tx.query(
@@ -1536,10 +1616,11 @@ export function buildV1Router(deps: {
       if (!reserved) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
       const created = first<{ id: string }>((await tx.query(
         `INSERT INTO service_orders
-         (customer_id, customer_package_id, address_id, package_id, scheduled_date, start_time, end_time, estimated_duration_minutes, addon_amount, total_amount, payable_amount, status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$9,$10) RETURNING *`,
-        [req.user!.id, customerPackage.id, customerPackage.address_id, customerPackage.package_id, req.body.date, req.body.startTime, end, duration, addonAmount, initialStatus],
+         (customer_id, customer_package_id, address_id, package_id, scheduled_date, start_time, end_time, estimated_duration_minutes, addon_amount, total_amount, payable_amount, status, area, manual_dispatch)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$9,$10,$11,$12) RETURNING *`,
+        [req.user!.id, customerPackage.id, customerPackage.address_id, customerPackage.package_id, req.body.date, req.body.startTime, end, duration, addonAmount, initialStatus,Number(serviceAddress?.area??50),manualDispatch],
       )).rows);
+      if(teamPlan)await reserveCleaningTeam(tx,created!.id,teamPlan);
       for (const addon of addons) {
         await tx.query(
           `INSERT INTO order_addons (order_id, addon_id, quantity, price, duration_minutes, payment_status,paid_separately,requires_customer_approval) VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)`,
@@ -1551,22 +1632,35 @@ export function buildV1Router(deps: {
           VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)`, [created!.id,addon.id,Number(addon.price),addon.separate?0:addon.durationMinutes ?? 0,addon.quantity,addon.separate?'draft':'paid',addon.separate===true]);
       }
       await refreshPackageUsage(deps.db,customerPackage.id);
-      return created;
+      return teamPlan ? (await tx.query<{id:string}>('SELECT * FROM service_orders WHERE id=$1',[created!.id])).rows[0] : created;
     });
     await deps.notifications.createAdminEvent({
       event: 'new_order',
-      titleRu: 'Новый заказ',
-      bodyRu: `Клиент оформил заказ на ${req.body.date} ${req.body.startTime}.`,
+      titleRu: manualDispatch ? 'Заявка на специальную уборку' : 'Новый заказ',
+      bodyRu: manualDispatch
+        ? `${tariff.name_ru} на ${req.body.date} в ${req.body.startTime}. Передайте контакт исполнителю вручную.`
+        : `${req.botOrdering ? 'Бот MooonAI оформил клиенту' : 'Клиент оформил'} заказ на ${req.body.date} ${req.body.startTime}.`,
       targetType: 'order',
       targetId: row!.id,
       dedupeKey: `order-${row!.id}`,
     });
     await notifySpecialistAddons(deps.db,deps.notifications,row!.id);
-    const offer = addonAmount > 0 ? null : await offerNextCleanerAndNotify(row!.id);
+    if (manualDispatch) await deps.notifications.create({
+      userId: req.user!.id,
+      titleRu: 'Запись на уборку принята',
+      bodyRu: 'Исполнитель свяжется с вами, чтобы уточнить детали заказа.',
+      titleKk: 'Тазалауға жазылу қабылданды',
+      bodyKk: 'Орындаушы тапсырыс мәліметтерін нақтылау үшін сізбен байланысады.',
+      targetType: 'order',
+      targetId: row!.id,
+      dedupeKey: `special-cleaning-${row!.id}`,
+    });
+    const offer = manualDispatch || addonAmount > 0 ? null : await offerNextCleanerAndNotify(row!.id);
     return { order: row, offer };
     }, 201);
-    ok(res, result, 201);
-  }));
+    return result;
+  };
+  router.post('/orders', auth(['customer']), idempotent(deps.db, 'order_create', {recoverPending: true}), asyncHandler(async(req,res)=>{ok(res,await createOrder(req),201);}));
 
   router.post('/orders/:id/pay', auth(['customer']), asyncHandler(async (req, res) => {
     if (req.body.provider === 'bcc' && !bccReady()) throw new ApiError(503, 'online_payment_unavailable', 'Онлайн-оплата пока недоступна. Выберите Kaspi.kz.');
@@ -1594,7 +1688,7 @@ export function buildV1Router(deps: {
     const previousPayment = (await deps.db.query('SELECT * FROM payments WHERE order_id=$1 ORDER BY created_at DESC LIMIT 1',[order.id])).rows[0];
     if (previousPayment?.status === 'invoice_requested') throw new ApiError(409,'invoice_active','Предыдущий счёт ещё активен. Отмените его в Kaspi перед повторной оплатой.');
     let resumed = previousPayment?.status === 'pending' ? (await deps.db.query(
-      "UPDATE payments SET provider=$2,invoice_phone=$3,updated_at=NOW() WHERE id=$1 AND status='pending' RETURNING *",
+      "UPDATE payments SET provider=$2,invoice_phone=$3,payload=CASE WHEN payload->>'kind'='addon_edit_checkout' THEN payload||jsonb_build_object('addonCheckoutSelected',true) ELSE payload END,updated_at=NOW() WHERE id=$1 AND status='pending' RETURNING *",
       [previousPayment.id, req.body.provider ?? 'kaspi', req.body.invoicePhone ?? null],
     )).rows[0] : null;
     if (resumed && req.body.useBonus === true) resumed = await topUpPendingBonus(deps.db,resumed.id,Number(req.body.requestedBonus ?? 0),await addonBonusPercent(deps.db,order.id)) ?? resumed;
@@ -1640,7 +1734,9 @@ export function buildV1Router(deps: {
 
   router.get('/cleaner/orders', auth(['cleaner']), asyncHandler(async (req, res) => {
     const rows = (await deps.db.query(
-      `SELECT o.*, o.id AS order_id, o.numeric_id AS order_number,
+      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+        'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
+        FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, o.id AS order_id, o.numeric_id AS order_number,
               cu.full_name AS customer_name, cu.phone AS customer_phone,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.entrance, ca.access_comment, COALESCE(ca.verified_area,ca.area,o.area) AS area, ca.verified_area,
               pkg.name_ru AS package_name_ru, pkg.name_kk AS package_name_kk,
@@ -1654,10 +1750,11 @@ export function buildV1Router(deps: {
        JOIN app_users cu ON cu.id=o.customer_id
        LEFT JOIN customer_addresses ca ON ca.id=o.address_id
        LEFT JOIN catalog_packages pkg ON pkg.id=o.package_id
-       WHERE o.cleaner_id=$1
+       WHERE domly_order_has_cleaner(o.id,$1)
        ORDER BY o.scheduled_date DESC NULLS LAST, o.start_time DESC NULLS LAST, o.created_at DESC, o.id DESC`,
       [req.user!.id],
     )).rows;
+    await personalizeTeamOrders(deps.db,rows,req.user!.id);
     ok(res, rows);
   }));
 
@@ -1665,8 +1762,8 @@ export function buildV1Router(deps: {
     const row = await deps.scheduling.acceptOfferById(String(req.params.id), req.user!.id);
     await deps.notifications.create({
       userId: (row as any).customer_id,
-      titleRu: 'Уборщица назначена',
-      bodyRu: 'Уборщица приняла ваш заказ.',
+      titleRu: Number((row as any).required_cleaners)>1 ? (row as any).status==='assigned'?'Команда назначена':'Команда формируется' : 'Уборщица назначена',
+      bodyRu: Number((row as any).required_cleaners)>1 ? (row as any).status==='assigned'?'Все участники команды приняли ваш заказ.':'Участник команды принял заказ. Ждём остальных участников.' : 'Уборщица приняла ваш заказ.',
       targetType: 'order',
       targetId: (row as any).id,
     });
@@ -1680,13 +1777,13 @@ export function buildV1Router(deps: {
     )).rows);
     const nextOffer = await deps.scheduling.declineOfferById(String(req.params.id), req.user!.id);
     if (nextOffer) {
-      await deps.notifications.create({
-        userId: (nextOffer as any).cleaner_id,
+      for(const memberOffer of (nextOffer as any).teamOffers??[nextOffer])await deps.notifications.create({
+        userId: memberOffer.cleaner_id,
         titleRu: 'Новый заказ',
         bodyRu: 'Вам поступил новый заказ на подтверждение.',
         targetType: 'order_offer',
         targetId: (nextOffer as any).order_id,
-        dedupeKey: `order-offer-${(nextOffer as any).order_id}-${(nextOffer as any).cleaner_id}-${new Date((nextOffer as any).expires_at).toISOString()}`,
+        dedupeKey: `order-offer-${(nextOffer as any).order_id}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
       });
     } else {
       await deps.notifications.createAdminEvent({
@@ -1705,8 +1802,8 @@ export function buildV1Router(deps: {
     const row = await deps.scheduling.acceptOffer(String(req.params.id), req.user!.id);
     await deps.notifications.create({
       userId: (row as any).customer_id,
-      titleRu: 'Уборщица назначена',
-      bodyRu: 'Уборщица приняла ваш заказ.',
+      titleRu: Number((row as any).required_cleaners)>1 ? (row as any).status==='assigned'?'Команда назначена':'Команда формируется' : 'Уборщица назначена',
+      bodyRu: Number((row as any).required_cleaners)>1 ? (row as any).status==='assigned'?'Все участники команды приняли ваш заказ.':'Участник команды принял заказ. Ждём остальных участников.' : 'Уборщица приняла ваш заказ.',
       targetType: 'order',
       targetId: String(req.params.id),
     });
@@ -1716,13 +1813,13 @@ export function buildV1Router(deps: {
   router.post('/orders/:id/offers/decline', auth(['cleaner']), asyncHandler(async (req, res) => {
     const nextOffer = await deps.scheduling.declineOffer(String(req.params.id), req.user!.id);
     if (nextOffer) {
-      await deps.notifications.create({
-        userId: (nextOffer as any).cleaner_id,
+      for(const memberOffer of (nextOffer as any).teamOffers??[nextOffer])await deps.notifications.create({
+        userId: memberOffer.cleaner_id,
         titleRu: 'Новый заказ',
         bodyRu: 'Вам поступил новый заказ на подтверждение.',
         targetType: 'order_offer',
         targetId: String(req.params.id),
-        dedupeKey: `order-offer-${String(req.params.id)}-${(nextOffer as any).cleaner_id}-${new Date((nextOffer as any).expires_at).toISOString()}`,
+        dedupeKey: `order-offer-${String(req.params.id)}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
       });
     } else {
       await deps.notifications.createAdminEvent({
@@ -1738,9 +1835,11 @@ export function buildV1Router(deps: {
   }));
 
   router.get('/orders', auth(), asyncHandler(async (req, res) => {
-    const where = req.user!.role === 'cleaner' ? 'o.cleaner_id=$1' : 'o.customer_id=$1';
+    const where = req.user!.role === 'cleaner' ? 'domly_order_has_cleaner(o.id,$1)' : 'o.customer_id=$1';
     const orders = (await deps.db.query(
-      `SELECT o.*, (SELECT status FROM payments WHERE order_id=o.id ORDER BY created_at DESC LIMIT 1) AS latest_payment_status, p.name_ru AS package_name_ru, p.name_kk AS package_name_kk,
+      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+        'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
+        FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, (SELECT status FROM payments WHERE order_id=o.id ORDER BY created_at DESC LIMIT 1) AS latest_payment_status, p.name_ru AS package_name_ru, p.name_kk AS package_name_kk,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.entrance, ca.area,
               cu.full_name AS customer_name, cu.phone AS customer_phone,
               cl.full_name AS cleaner_name, cl.phone AS cleaner_phone,
@@ -1760,8 +1859,9 @@ export function buildV1Router(deps: {
        ORDER BY o.created_at DESC`,
       [req.user!.id],
     )).rows;
+    if(req.user!.role==='cleaner')await personalizeTeamOrders(deps.db,orders,req.user!.id);
     if (req.user!.role === 'customer') {
-      const purchases = (await deps.db.query(`SELECT pay.id, pay.customer_id, pay.customer_package_id,
+      const purchases = (await deps.db.query(`SELECT pay.id, pay.customer_id, pay.customer_package_id, cp.address_id,
         pay.status AS latest_payment_status, CASE WHEN pay.status='paid' THEN 'pending_assignment' ELSE 'pending_payment' END AS status,
         pay.amount AS total_amount, pay.amount AS payable_amount, pay.created_at, pay.updated_at,
         pkg.name_ru AS package_name_ru, cp.total_cleanings, ca.city, ca.street, ca.house, ca.apartment, ca.area,
@@ -1780,7 +1880,9 @@ export function buildV1Router(deps: {
   router.get('/orders/:id/details', auth(), asyncHandler(async (req, res) => {
     const isAdmin = req.user!.role === 'admin' || req.user!.role === 'superadmin';
     const order = first((await deps.db.query(
-      `SELECT o.*, p.name_ru AS package_name_ru, p.name_kk AS package_name_kk,
+      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+        'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
+        FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, p.name_ru AS package_name_ru, p.name_kk AS package_name_kk,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.entrance, ca.area,
               cu.full_name AS customer_name, cu.phone AS customer_phone,
               cl.full_name AS cleaner_name, cl.phone AS cleaner_phone
@@ -1789,7 +1891,7 @@ export function buildV1Router(deps: {
        LEFT JOIN customer_addresses ca ON ca.id=o.address_id
        LEFT JOIN app_users cu ON cu.id=o.customer_id
        LEFT JOIN app_users cl ON cl.id=o.cleaner_id
-       WHERE o.id=$1 AND ($2::boolean OR o.customer_id=$3 OR o.cleaner_id=$3)`,
+       WHERE o.id=$1 AND ($2::boolean OR o.customer_id=$3 OR domly_order_has_cleaner(o.id,$3))`,
       [req.params.id, isAdmin, req.user!.id],
     )).rows);
     if (!order) throw new ApiError(404, 'not_found', 'Заказ не найден.');
@@ -1805,6 +1907,7 @@ export function buildV1Router(deps: {
       `SELECT * FROM payments WHERE order_id=$1 ORDER BY created_at DESC`,
       [req.params.id],
     )).rows;
+    if(req.user!.role==='cleaner')await personalizeTeamOrders(deps.db,[order],req.user!.id);
     ok(res, { order, addons, payments });
   }));
 
@@ -1840,14 +1943,14 @@ export function buildV1Router(deps: {
       targetId: order.id,
       dedupeKey: `order-cancelled-${order.id}-customer`,
     });
-    if (order.cleaner_id) {
+    for(const recipient of new Set([order.cleaner_id,...(await tx.query<{cleaner_id:string}>('SELECT cleaner_id FROM order_team_members WHERE order_id=$1',[order.id])).rows.map(m=>m.cleaner_id)].filter(Boolean))) {
       await deps.notifications.create({
-        userId: order.cleaner_id,
+        userId: recipient,
         titleRu: 'Заказ отменён',
         bodyRu: 'Клиент или админ отменил заказ.',
         targetType: 'order',
         targetId: order.id,
-        dedupeKey: `order-cancelled-${order.id}-cleaner`,
+        dedupeKey: `order-cancelled-${order.id}-cleaner-${recipient}`,
       });
     }
     await deps.notifications.createAdminEvent({
@@ -1881,6 +1984,7 @@ export function buildV1Router(deps: {
 
   router.post('/orders/:id/checklist', auth(['cleaner', 'admin', 'superadmin']), asyncHandler(async (req, res) => {
     const order = await getVisibleOrder(deps.db, String(req.params.id), req.user!);
+    if(req.user!.role==='cleaner' && (order as any).team_member_status==='completed')throw new ApiError(409,'part_completed','Ваша часть уборки уже завершена.');
     if (req.user!.role === 'cleaner' && (order as any).cleaner_id !== req.user!.id) {
       throw new ApiError(403, 'forbidden', 'Нет доступа к этому заказу.');
     }
@@ -1902,15 +2006,16 @@ export function buildV1Router(deps: {
 
   router.patch('/orders/:id/checklist/items/:itemId', auth(['cleaner', 'admin', 'superadmin']), asyncHandler(async (req, res) => {
     const order = await getVisibleOrder(deps.db, String(req.params.id), req.user!);
+    if(req.user!.role==='cleaner' && (order as any).team_member_status==='completed')throw new ApiError(409,'part_completed','Ваша часть уборки уже завершена.');
     if (req.user!.role === 'cleaner' && (order as any).cleaner_id !== req.user!.id) {
       throw new ApiError(403, 'forbidden', 'Этот чек-лист доступен только назначенной уборщице.');
     }
     const row = first((await deps.db.query(
       `UPDATE checklist_report_items i SET checked=$3, checked_at=CASE WHEN $3 THEN NOW() ELSE NULL END
        FROM checklist_reports r
-       WHERE i.report_id=r.id AND r.order_id=$1 AND i.id=$2
+       WHERE i.report_id=r.id AND r.order_id=$1 AND i.id=$2 AND ($4::uuid IS NULL OR r.cleaner_id=$4)
        RETURNING i.*`,
-      [req.params.id, req.params.itemId, req.body.checked === true],
+      [req.params.id, req.params.itemId, req.body.checked === true,req.user!.role==='cleaner'?req.user!.id:null],
     )).rows);
     if (!row) throw new ApiError(404, 'not_found', 'Пункт чек-листа не найден.');
     await deps.notifications.create({
@@ -1925,17 +2030,18 @@ export function buildV1Router(deps: {
 
   router.get('/orders/:id/photo-report', auth(), asyncHandler(async (req, res) => {
     const order = await getVisibleOrder(deps.db, String(req.params.id), req.user!);
-    const row = first((await deps.db.query(
+    const photoTable=Number((order as any).required_cleaners)>1?'team_photo_reports':'photo_reports';
+    const reports = (await deps.db.query(
       `SELECT pr.*, u.full_name AS cleaner_name, u.phone AS cleaner_phone
-       FROM photo_reports pr
+       FROM ${photoTable} pr
        LEFT JOIN app_users u ON u.id=pr.cleaner_id
-       WHERE pr.order_id=$1`,
-      [req.params.id],
-    )).rows);
+       WHERE pr.order_id=$1 AND ($2::uuid IS NULL OR pr.cleaner_id=$2) ORDER BY pr.created_at`,
+      [req.params.id,req.user!.role==='cleaner'?req.user!.id:null],
+    )).rows;
     const anyOrder = order as any;
     const canSubmit = anyOrder.status === 'in_progress'
       && (!anyOrder.start_requires_customer_confirmation || anyOrder.cleaning_start_confirmed === true);
-    ok(res, { report: row ?? null, canSubmit });
+    ok(res, { report: reports[0] ?? null, reports, canSubmit });
   }));
 
   router.post('/orders/:id/photo-report', auth(['cleaner', 'admin', 'superadmin']), asyncHandler(async (req, res) => {
@@ -1955,10 +2061,11 @@ export function buildV1Router(deps: {
     if (keys.some((key: string | null) => !key)) throw new ApiError(400,'invalid_photos','Загрузите фотографии через приложение.');
     const uploaded = (await deps.db.query(`SELECT object_key FROM files WHERE bucket=$1 AND owner_id=$2 AND mime_type LIKE 'image/%' AND object_key=ANY($3::text[])`, [env.minioBucket,req.user!.id,[...new Set(keys)]])).rows;
     if (uploaded.length !== new Set(keys).size) throw new ApiError(400,'invalid_photos','Фото не найдены или принадлежат другому пользователю. Загрузите их повторно.');
+    const teamPhotos=Number(anyOrder.required_cleaners)>1;
     const row = first((await deps.db.query(
-      `INSERT INTO photo_reports (order_id, cleaner_id, photo_urls)
+      `INSERT INTO ${teamPhotos?'team_photo_reports':'photo_reports'} (order_id, cleaner_id, photo_urls)
        VALUES ($1,$2,$3)
-       ON CONFLICT (order_id) DO UPDATE SET
+       ON CONFLICT (${teamPhotos?'order_id,cleaner_id':'order_id'}) DO UPDATE SET
          cleaner_id=EXCLUDED.cleaner_id,
          photo_urls=EXCLUDED.photo_urls,
          updated_at=NOW()
@@ -1989,11 +2096,11 @@ export function buildV1Router(deps: {
     if (nextStatus === 'assigned' && Number((order as any).payable_amount) > 0) throw new ApiError(409, 'payment_required', 'Сначала оплатите допуслуги.');
     if (nextStatus === 'assigned' && !['pending_assignment', 'waiting_cleaner', 'assigned'].includes((order as any).status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ нельзя назначить повторно.');
     if (nextStatus === 'assigned') {
-      if ((order as any).status === 'assigned' && (!req.body.cleanerId || req.body.cleanerId === (order as any).cleaner_id)) { ok(res, order); return; }
+      if (req.body.teamSlot===undefined && (order as any).status === 'assigned' && (!req.body.cleanerId || req.body.cleanerId === (order as any).cleaner_id)) { ok(res, order); return; }
       const cleanerId = req.body.cleanerId ?? (order as any).cleaner_id;
       if (req.user!.role === 'cleaner' && cleanerId !== req.user!.id) throw new ApiError(403,'forbidden','Нельзя назначить заказ другой уборщице.');
       if (!cleanerId) throw new ApiError(400, 'cleaner_required', 'Выберите уборщицу для назначения заказа.');
-      const assignment = await deps.scheduling.assignOrder(String(req.params.id), cleanerId, req.user!.id, req.body.comment);
+      const assignment = await deps.scheduling.assignOrder(String(req.params.id), cleanerId, req.user!.id, req.body.comment,req.body.teamSlot===undefined?undefined:Number(req.body.teamSlot));
       const row = assignment.order;
       if (!assignment.changed) { ok(res, row); return; }
       await deps.notifications.create({
@@ -2034,6 +2141,8 @@ export function buildV1Router(deps: {
     )).rows);
     if (!order) throw new ApiError(404, 'not_found', 'Заказ не найден.');
     const row = await deps.db.atomic(()=>deps.db.transaction(async tx => {
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[order.customer_id]);
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
       // Lock the package before orders to serialize credit allocation with expiry.
       if(order.customer_package_id)await refreshPackageUsage(deps.db,order.customer_package_id);
       if (order.cleaner_id) await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[order.cleaner_id]);
@@ -2042,9 +2151,10 @@ export function buildV1Router(deps: {
       if (!['pending_assignment', 'waiting_cleaner', 'assigned', 'pending_payment'].includes(current.status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ уже нельзя перенести.');
       const date = req.body.date ?? req.body.scheduledDate ?? (current.scheduled_date instanceof Date ? current.scheduled_date.toISOString().slice(0,10) : String(current.scheduled_date).slice(0,10));
       const startTime = req.body.time ?? req.body.startTime ?? current.start_time;
-      validateBookingStart(date,startTime);
       const tariff=await purchaseTariff(tx,current.customer_package_id);
-      if(isPostRenovation(tariff))validateBookingLeadTime(String(date),String(startTime),24);
+      const manualDispatch = current.manual_dispatch || isManuallyDispatchedCleaning(tariff);
+      if (manualDispatch) validateSpecialCleaningBooking(date, startTime);
+      else validateBookingStart(date, startTime);
       if (current.customer_package_id) {
         await validatePackagePeriod(deps.db,current.customer_package_id,String(date),String(startTime),current.id);
         const pkg = (await tx.query('SELECT freeze_until::text AS freeze_until FROM customer_packages WHERE id=$1 FOR UPDATE',[current.customer_package_id])).rows[0];
@@ -2056,11 +2166,21 @@ export function buildV1Router(deps: {
         addonsResult=await updateOrderAddons(deps.db,current.id,current.customer_id,req.body.addonsDetailed,deps.notifications);
         Object.assign(current,addonsResult.order);
       }
-      const duration = await estimateOrderDuration(tx,current,tariff);
-      validateBookingHours(String(startTime),duration);
+      let duration = await estimateOrderDuration(tx,current,tariff);
+      const teamMembers=(await tx.query<any>('SELECT * FROM order_team_members WHERE order_id=$1 ORDER BY slot_number',[current.id])).rows;
+      if(teamMembers.length){
+        if(teamMembers.some(m=>!m.cleaner_id))throw new ApiError(409,'team_incomplete','Дождитесь назначения всей команды перед переносом.');
+        const crew=teamMembers.map(m=>m.cleaner_id);
+        const plan=await planCleaningTeam(tx,{date:String(date),startTime:String(startTime),area:Number(current.area),laborMinutes:duration,
+          excludeOrderId:current.id,requiredCleanerIds:crew,expandForTime:isPostRenovation(tariff)});
+        if(!plan || plan.requiredCleaners!==crew.length)throw new ApiError(409,'team_unavailable','Команда занята в это время. Выберите другую дату или время.');
+        duration=plan.durationMinutes;
+      }
+      if (!manualDispatch) validateBookingHours(String(startTime),duration);
       const endTime = addMinutes(String(startTime),duration);
-      if (current.cleaner_id) {
-        const overlap = first((await tx.query(`SELECT id FROM service_orders
+      if (current.cleaner_id && !teamMembers.length) {
+        await assertCleanerCapacity(tx,current.cleaner_id,date,String(startTime),endTime,duration,current.id);
+        const overlap = first((await tx.query(`SELECT id FROM cleaner_order_workloads
           WHERE cleaner_id=$1 AND status NOT IN ('cancelled','completed')
           AND scheduled_date+start_time<cleaning_end_at($2::date,$3::time,$4::time,$6::int)
           AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$2::date+$3::time AND id<>$5 LIMIT 1`,
@@ -2073,9 +2193,9 @@ export function buildV1Router(deps: {
       return req.body.addonsDetailed!==undefined?{order:updated,payableAmount:addonsResult.payableAmount}:updated;
     }));
     await deps.notifications.create({userId:order.customer_id,titleRu:'Время уборки изменено',bodyRu:'Дата или время вашего заказа изменены.',targetType:'order',targetId:String(req.params.id)});
-    if (order.cleaner_id) {
+    for(const recipient of new Set([order.cleaner_id,...(await deps.db.query<{cleaner_id:string}>('SELECT cleaner_id FROM order_team_members WHERE order_id=$1',[order.id])).rows.map(m=>m.cleaner_id)].filter(Boolean))) {
       await deps.notifications.create({
-        userId: order.cleaner_id,
+        userId: recipient,
         titleRu: 'Время уборки изменено',
         bodyRu: 'Клиент изменил дату или время уборки.',
         targetType: 'order',
@@ -2095,12 +2215,13 @@ export function buildV1Router(deps: {
     )).rows);
     if (!order) throw new ApiError(404, 'not_found', 'Заказ не найден.');
     if (req.user!.role === 'customer' && order.customer_id !== req.user!.id) throw new ApiError(403, 'forbidden', 'Нет доступа к заказу.');
-    if (req.user!.role === 'cleaner' && order.cleaner_id !== req.user!.id) throw new ApiError(403, 'forbidden', 'Нет доступа к заказу.');
-    const targetUserId = target === 'customer' ? order.customer_id : order.cleaner_id;
-    if (!targetUserId) throw new ApiError(400, 'target_not_assigned', 'Получатель ещё не назначен.');
+    if (req.user!.role === 'cleaner' && !(await deps.db.query('SELECT domly_order_has_cleaner($1,$2) allowed',[order.id,req.user!.id])).rows[0]?.allowed) throw new ApiError(403, 'forbidden', 'Нет доступа к заказу.');
+    const recipients=target==='customer'?[order.customer_id]:[...new Set([order.cleaner_id,...(await deps.db.query<{cleaner_id:string}>("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND status IN ('accepted','in_progress','completed')",[order.id])).rows.map(m=>m.cleaner_id)].filter((id):id is string=>Boolean(id)))];
+    if (!recipients.length) throw new ApiError(400, 'target_not_assigned', 'Получатель ещё не назначен.');
     const type = String(req.body.type ?? 'order_update');
-    const notification = await deps.notifications.create({
-      userId: targetUserId,
+    const deliveries=[];
+    for(const recipient of recipients)deliveries.push(await deps.notifications.create({
+      userId: recipient,
       titleRu: String(req.body.titleRu ?? 'Изменение по заказу'),
       titleKk: req.body.titleKk ?? null,
       bodyRu: String(req.body.bodyRu ?? `Заказ №${order.numeric_id} обновлён.`),
@@ -2108,15 +2229,17 @@ export function buildV1Router(deps: {
       targetType: type,
       targetId: order.id,
       dedupeKey: req.body.dedupeKey ?? `${type}-${order.id}-${Date.now()}`,
-    });
-    ok(res, { orderId: order.id, notification });
+    }));
+    ok(res, { orderId: order.id, notification:deliveries[0], notifications:deliveries });
   }));
 
   router.post('/orders/:id/addon-requests', auth(['cleaner','admin','superadmin']), asyncHandler(async(req,res)=>{
     const saved=await deps.db.atomic(async()=>{
-      const order=first<any>((await deps.db.query('SELECT o.*,COALESCE(a.verified_area,a.area,o.area) AS service_area FROM service_orders o LEFT JOIN customer_addresses a ON a.id=o.address_id WHERE o.id=$1 FOR UPDATE OF o',[req.params.id])).rows);
+      const order=first<any>((await deps.db.query(`SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+        'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
+        FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members,COALESCE(a.verified_area,a.area,o.area) AS service_area FROM service_orders o LEFT JOIN customer_addresses a ON a.id=o.address_id WHERE o.id=$1 FOR UPDATE OF o`,[req.params.id])).rows);
       if(!order)throw new ApiError(404,'not_found','Заказ не найден.');
-      if(req.user!.role==='cleaner'&&order.cleaner_id!==req.user!.id)throw new ApiError(403,'forbidden','Нет доступа к заказу.');
+      if(req.user!.role==='cleaner'&&!(await deps.db.query('SELECT domly_order_has_cleaner($1,$2) allowed',[order.id,req.user!.id])).rows[0]?.allowed)throw new ApiError(403,'forbidden','Нет доступа к заказу.');
       if(['completed','cancelled'].includes(order.status))throw new ApiError(409,'order_not_editable','Этот заказ нельзя изменить.');
       const selected=req.body.addonsDetailed;
       if(!Array.isArray(selected)||!selected.length||selected.length>100)throw new ApiError(400,'invalid_addons','Выберите доп. услуги.');
@@ -2148,6 +2271,7 @@ export function buildV1Router(deps: {
 
   router.post('/orders/:id/addon-requests/approve', auth(['customer', 'admin', 'superadmin']), asyncHandler(async (req, res) => {
     const result=await deps.db.atomic(async()=>{
+    await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
     const admin = ['admin', 'superadmin'].includes(req.user!.role);
     const order = first<any>((await deps.db.query(
       `SELECT * FROM service_orders WHERE id=$1 AND ($2::boolean=TRUE OR customer_id=$3) FOR UPDATE`,
@@ -2162,9 +2286,15 @@ export function buildV1Router(deps: {
     const amount = Number(addonTotal?.amount ?? 0);
     const accepted=(await deps.db.query("SELECT COALESCE(SUM(duration_minutes),0) AS minutes,COALESCE(SUM(price*quantity),0) AS amount FROM order_addons WHERE order_id=$1 AND requires_customer_approval=TRUE AND payment_status='pending' AND paid_separately=FALSE",[order.id])).rows[0];
     const minutes=Number(accepted.minutes);
-    const duration=durationAfterAddonChange(order,0,minutes);
-    if(minutes>0&&order.cleaner_id&&order.scheduled_date&&order.start_time){
-      const conflict=(await deps.db.query(`SELECT id FROM service_orders WHERE cleaner_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed')
+    const team=(await deps.db.query<any>('SELECT * FROM order_team_members WHERE order_id=$1',[order.id])).rows;
+    const timing=team.length?teamDurationAfterAddonChange(order,0,minutes,team.filter(m=>m.status!=='completed').length):null;
+    const duration=timing?.duration??durationAfterAddonChange(order,0,minutes);
+    if(timing && minutes>0){
+      await assertTeamInterval(deps.db,order,duration);
+      await deps.db.query('UPDATE service_orders SET labor_duration_minutes=$2 WHERE id=$1',[order.id,timing.labor]);
+    }
+    if(!team.length&&minutes>0&&order.cleaner_id&&order.scheduled_date&&order.start_time){
+      const conflict=(await deps.db.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed')
         AND scheduled_date+start_time<$3::date+$4::time+$5::int*INTERVAL '1 minute'
         AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$3::date+$4::time LIMIT 1`,[order.cleaner_id,order.id,order.scheduled_date,order.start_time,duration])).rows;
       if(conflict.length)throw new ApiError(409,'cleaner_unavailable','Для допуслуг недостаточно времени до следующего заказа уборщицы.');
@@ -2175,7 +2305,7 @@ export function buildV1Router(deps: {
         WHERE order_id=$1 AND requires_customer_approval=TRUE AND payment_status IN ('draft','pending') RETURNING id`,[order.id])).rows;
       if(free.length){
         if(minutes>0&&order.start_time)await deps.db.query(`UPDATE service_orders SET estimated_duration_minutes=$2,end_time=start_time+$2::int*INTERVAL '1 minute',updated_at=NOW() WHERE id=$1`,[order.id,duration]);
-        await deps.db.query('UPDATE checklist_reports SET requirements_initialized=FALSE WHERE order_id=$1',[order.id]);
+        await deps.db.query(`UPDATE checklist_reports SET requirements_initialized=FALSE WHERE order_id=$1 AND NOT EXISTS(SELECT 1 FROM order_team_members tm WHERE tm.order_id=$1 AND tm.cleaner_id=checklist_reports.cleaner_id AND tm.status='completed')`,[order.id]);
         return {requestId:order.id,payableAmount:0,paymentId:null,approved:true};
       }
       const active=(await deps.db.query("SELECT * FROM payments WHERE order_id=$1 AND status IN ('pending','invoice_requested') AND payload->>'kind'='addon_request_payment' ORDER BY created_at DESC LIMIT 1",[order.id])).rows[0];
@@ -2262,11 +2392,12 @@ export function buildV1Router(deps: {
     ok(res, rows);
   }));
 
-  router.get('/scheduling/available-slots', auth(), asyncHandler(async (req, res) => {
+  const availableSlots = async (req: any) => {
     const date = String(req.query.date);
-    if (!isBookableDate(date)) { ok(res, []); return; }
+    const now = Date.now();
+    if (!isBookableDate(date,now)) return [];
     const settings = await readAppSettings(deps.db);
-    const slots = Array.isArray(settings.slotStartTimes) ? settings.slotStartTimes.map(String) : ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    const slots = Array.isArray(settings.slotStartTimes) ? settings.slotStartTimes.map(String) : ['10:00', '12:00', '14:00', '16:00', '18:00'];
     const addonIds = String(req.query.addonIds ?? '').split(',').map((id) => id.trim()).filter(Boolean);
     let detailed:any[]|null=null;
     if(req.query.addonsDetailed!==undefined){
@@ -2290,12 +2421,14 @@ export function buildV1Router(deps: {
       ? Number(req.query.durationMinutes)
       : await estimateCleaningDurationMinutes(deps.db, req.query.addressId ? String(req.query.addressId) : undefined, addons);
     let editedOrder:any;
+    let slotAddressId=req.query.addressId?String(req.query.addressId):null;
     let tariff:any;
     let usage:any;
     if(req.query.orderId){
       editedOrder=first<any>((await deps.db.query('SELECT * FROM service_orders WHERE id=$1 AND customer_id=$2',[String(req.query.orderId),req.user!.id])).rows);
       if(!editedOrder)throw new ApiError(404,'not_found','Заказ не найден.');
       if(!['assigned','waiting_cleaner','pending_assignment','pending_payment'].includes(editedOrder.status))throw new ApiError(409,'order_not_editable','Этот заказ нельзя перенести.');
+      slotAddressId=editedOrder.address_id;
       tariff=await purchaseTariff(deps.db,editedOrder.customer_package_id);
       if(editedOrder.customer_package_id){
         usage=await refreshPackageUsage(deps.db,editedOrder.customer_package_id);
@@ -2318,6 +2451,7 @@ export function buildV1Router(deps: {
     }else if(req.query.customerPackageId){
       const purchase=first<any>((await deps.db.query('SELECT id,address_id,purchase_config FROM customer_packages WHERE id=$1 AND customer_id=$2',[String(req.query.customerPackageId),req.user!.id])).rows);
       if(!purchase)throw new ApiError(404,'not_found','Пакет не найден.');
+      slotAddressId=purchase.address_id;
       tariff=await purchaseTariff(deps.db,purchase.id);
       usage=await refreshPackageUsage(deps.db,purchase.id);
       const prepaid=await prepaidBookingAddons(deps.db,purchase);
@@ -2325,17 +2459,46 @@ export function buildV1Router(deps: {
       const extra=addons.filter(item=>!prepaidIds.has(item.id));
       duration=await estimateCleaningDurationMinutes(deps.db,purchase.address_id,extra,tariff)+prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes??0)),0);
     }
-    const intervals = slots.filter((start: string) => {
-      if(!fitsBookingHours(start,duration)|| (isPostRenovation(tariff)&&!hasBookingLeadTime(date,start,24)))return false;
+    const manualDispatch = editedOrder?.manual_dispatch || isManuallyDispatchedCleaning(tariff);
+    if (manualDispatch && date < earliestSpecialCleaningDate(now)) return [];
+    const intervals = (manualDispatch ? specialCleaningStartTimes : slots).filter((start: string) => {
+      if (!manualDispatch && (!isBookableStart(date,start,now) || !fitsBookingHours(start,duration))) return false;
       if(!usage?.managed)return true;
       const period=bookingPeriod(usage.periods,date,start);
-      if(!period || new Date(period.ends_at).getTime()<=Date.now())return false;
-      return packageBookingCapacity(usage.periods,date,start,editedOrder?.usage_period_id)>0;
+      if(!usage.expiryPaused&&(!period || new Date(period.ends_at).getTime()<=Date.now()))return false;
+      return packageBookingCapacity(usage.periods,date,start,editedOrder?.usage_period_id,usage.expiryPaused)>0;
     }).map((start: string) => ({startTime: start, endTime: addMinutes(start, duration), durationMinutes: duration}));
-    const counts = await deps.scheduling.availableSlotCounts(date, intervals, req.query.zoneId ? String(req.query.zoneId) : undefined,{excludeOrderId:editedOrder?.id,cleanerId:editedOrder?.cleaner_id});
+    if (manualDispatch) return intervals.map(slot => ({...slot, manualDispatch: true}));
+    const slotArea=editedOrder?.labor_duration_minutes?Number(editedOrder.area):slotAddressId?Number((await deps.db.query('SELECT COALESCE(verified_area,area) area FROM customer_addresses WHERE id=$1',[slotAddressId])).rows[0]?.area??50):50;
+    if(slotArea>250 || Number(editedOrder?.required_cleaners)>1){
+      const required=editedOrder?(await deps.db.query<{cleaner_id:string}>("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND cleaner_id IS NOT NULL",[editedOrder.id])).rows.map(r=>r.cleaner_id):[];
+      const planned=await Promise.all(intervals.map(async interval=>{
+        const plan=await planCleaningTeam(deps.db,{date,startTime:interval.startTime,area:slotArea,laborMinutes:duration,
+          excludeOrderId:editedOrder?.id,requiredCleanerIds:required,
+          zoneId:req.query.zoneId?String(req.query.zoneId):undefined});
+        return plan && (!required.length || plan.requiredCleaners===required.length)?{startTime:interval.startTime,endTime:plan.endTime,durationMinutes:plan.durationMinutes,
+          laborDurationMinutes:plan.laborMinutes,requiredCleaners:plan.requiredCleaners,cleanersCount:plan.requiredCleaners}:null;
+      }));
+      return planned.filter(Boolean);
+    }
+    const counts = await deps.scheduling.availableSlotCounts(date, intervals, req.query.zoneId ? String(req.query.zoneId) : undefined,{excludeOrderId:editedOrder?.id,cleanerId:editedOrder?.cleaner_id,area:slotArea});
     const available = counts.filter(slot => slot.cleanersCount > 0).map(slot => ({...slot, durationMinutes: duration}));
-    ok(res, available);
-  }));
+    return available;
+  };
+  router.get('/scheduling/available-slots', auth(), asyncHandler(async(req,res)=>{ok(res,await availableSlots(req));}));
+  router.use(adminCalendarRouter(deps.db,deps.notifications));
+  router.use(adminPushCampaignRouter(deps.db));
+  router.use(cleanerWorkloadRouter(deps.db));
+  router.use(customerCrmRouter(deps.db));
+  router.use(botOrderingRouter(deps.db,{purchasePackage,createOrder,availableSlots,verifyPayment:async(payment:any)=>{
+    if(payment.provider==='bcc'){
+      const result=await reconcileBccPayment(deps.db,deps.paymentGateway,payment);
+      if(result.testMode)throw new ApiError(409,'test_payment','Тестовый платёж не активирует пакет.');
+      payment=result.payment;
+    }
+    if(payment.status==='paid')await applyPaidPayment(payment);
+    return payment;
+  }}));
 
   router.get('/payouts', auth(['cleaner']), asyncHandler(async (req, res) => {
     ok(res, (await deps.db.query(`SELECT * FROM payouts WHERE cleaner_id=$1 ORDER BY created_at DESC`, [req.user!.id])).rows);
@@ -2345,7 +2508,7 @@ export function buildV1Router(deps: {
     const payoutType = String(req.body.payoutType ?? 'manual').trim() || 'manual';
     const balance = first<{ balance: string }>((await deps.db.query(
       `SELECT COALESCE(SUM(total_amount),0)::text AS balance
-       FROM service_orders
+       FROM cleaner_order_workloads
        WHERE cleaner_id=$1 AND status='completed'`,
       [req.user!.id],
     )).rows);
@@ -2433,7 +2596,7 @@ export function buildV1Router(deps: {
               cu.full_name AS customer_name, cu.phone AS customer_phone
        FROM service_orders o
        LEFT JOIN app_users cu ON cu.id=o.customer_id
-       WHERE o.cleaner_id=$1
+       WHERE domly_order_has_cleaner(o.id,$1)
        ORDER BY o.scheduled_date DESC, o.start_time DESC LIMIT 100`,
       [(payout as any).cleaner_id],
     )).rows;
@@ -2452,7 +2615,7 @@ export function buildV1Router(deps: {
   router.patch('/admin/orders/:id', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const status = req.body.status ?? req.body.orderStatus;
     if (status != null) {
-      if (Object.keys(req.body).some(key => !['status','orderStatus','comment','reason','cleanerId'].includes(key))) throw new ApiError(400,'mixed_update','Изменяйте статус отдельно от других полей заказа.');
+      if (Object.keys(req.body).some(key => !['status','orderStatus','comment','reason','cleanerId','teamSlot'].includes(key))) throw new ApiError(400,'mixed_update','Изменяйте статус отдельно от других полей заказа.');
       req.body.status = status;
       await changeOrderStatus(req, res);
       return;
@@ -2478,10 +2641,23 @@ export function buildV1Router(deps: {
     }
     if (!updates.length) throw new ApiError(400, 'empty_update', 'Нет данных для обновления заказа.');
     values.push(new Date());
-    const row = first((await deps.db.query(
-      `UPDATE service_orders SET ${updates.join(', ')}, updated_at=$${values.length} WHERE id=$1 RETURNING *`,
-      values,
-    )).rows);
+    const row = await deps.db.transaction(async tx=>{
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
+      const owner=(await tx.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[req.params.id])).rows[0];
+      if(owner?.cleaner_id)await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.cleaner_id]);
+      const current=(await tx.query('SELECT * FROM service_orders WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];
+      if(current && (await tx.query('SELECT id FROM order_team_members WHERE order_id=$1 LIMIT 1',[current.id])).rows.length && ['cleanerId','scheduledDate','startTime','endTime'].some(k=>Object.prototype.hasOwnProperty.call(req.body,k)))throw new ApiError(409,'team_update_route','Используйте назначение участника команды или перенос заказа: доступность должна проверяться для всей команды.');
+      if(current&&current.cleaner_id!==owner?.cleaner_id)throw new ApiError(409,'order_changed','Назначение изменилось. Обновите заказ.');
+      const updated=first<any>((await tx.query(`UPDATE service_orders SET ${updates.join(', ')},updated_at=$${values.length} WHERE id=$1 RETURNING *`,values)).rows);
+      if(updated?.cleaner_id&&!['cancelled','completed'].includes(updated.status)&&['scheduledDate','startTime','endTime'].some(k=>Object.prototype.hasOwnProperty.call(req.body,k))){
+        await assertCleanerCapacity(tx,updated.cleaner_id,updated.scheduled_date,updated.start_time,updated.end_time,Number(updated.estimated_duration_minutes),updated.id);
+        const busy=(await tx.query(`SELECT id FROM cleaner_order_workloads o WHERE o.cleaner_id=$1 AND o.id<>$2 AND o.status NOT IN ('cancelled','completed')
+          AND o.scheduled_date+o.start_time<cleaning_end_at($3::date,$4::time,$5::time,$6::int)
+          AND cleaning_end_at(o.scheduled_date,o.start_time,o.end_time,o.estimated_duration_minutes)>$3::date+$4::time LIMIT 1`,[updated.cleaner_id,updated.id,updated.scheduled_date,updated.start_time,updated.end_time,updated.estimated_duration_minutes])).rows[0];
+        if(busy)throw new ApiError(409,'cleaner_unavailable','Это время уже занято другим заказом.');
+      }
+      return updated;
+    });
     if (!row) throw new ApiError(404, 'not_found', 'Заказ не найден. Обновите страницу.');
     await recordAudit('order.updated', 'order', String(req.params.id), { fields: Object.keys(req.body) }, req.user?.id);
     ok(res, row);
@@ -2562,8 +2738,11 @@ export function buildV1Router(deps: {
       return;
     }
     const updated = first((await deps.db.query(
-      `UPDATE payments SET provider='bcc', updated_at=NOW()
+      `UPDATE payments SET provider='bcc',
+         payload=CASE WHEN payload->>'kind'='addon_edit_checkout' THEN payload||jsonb_build_object('addonCheckoutSelected',true) ELSE payload END,
+         updated_at=NOW()
        WHERE id=$1 AND status IN ('pending','invoice_requested')
+         AND (payload->>'kind' IS DISTINCT FROM 'addon_edit_checkout' OR provider<>'kaspi' OR status<>'invoice_requested')
        RETURNING *`,
       [req.params.id],
     )).rows);
@@ -2699,6 +2878,7 @@ export function buildV1Router(deps: {
       paymentId: req.body.paymentId ?? undefined,
     });
     await recordAudit('payment.webhook.moon_ai_kaspi', 'payment', result.payment?.id ?? null, {
+      actorKind:'bot',actorName:'MooonAI',customerId:result.payment?.customer_id,
       status, resolution: result.resolution, duplicate: result.duplicate,
     });
     if (result.resolution !== 'matched') {
@@ -2720,6 +2900,17 @@ export function buildV1Router(deps: {
         userId: result.payment.customer_id, titleRu: labels[status][0], bodyRu: labels[status][1],
         targetType: 'payments', targetId: result.payment.id, dedupeKey: `moon-status:${result.callbackId}`,
       });
+    }
+    if(status==='cancelled'&&result.payment?.status==='cancelled'){
+      await deps.notifications.createAdminEvent({event:'new_payment',titleRu:'Отменён счёт Kaspi',
+        bodyRu:`Счёт на ${result.payment.amount} ₸ отменён. Подробности в разделе «Отменённые счета и заказы».`,
+        targetType:'payment',targetId:result.payment.id,dedupeKey:`kaspi-cancelled:${result.payment.id}`});
+      const effects=(await deps.db.query("SELECT payload->'kaspiCancellation' effects FROM payments WHERE id=$1",[result.payment.id])).rows[0]?.effects;
+      for(const id of effects?.readyOrderIds??[])await offerNextCleanerAndNotify(id);
+      for(const id of effects?.cancelledOrderIds??[]){
+        const cleaner=(await deps.db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[id])).rows[0]?.cleaner_id;
+        if(cleaner)await deps.notifications.create({userId:cleaner,titleRu:'Заказ отменён',bodyRu:'Счёт Kaspi отменён, уборка снята с расписания.',targetType:'order',targetId:id,dedupeKey:`kaspi-order-cancelled:${id}`});
+      }
     }
     if (result.payment?.status === 'paid') await applyPaidPayment(result.payment);
     ok(res, {accepted: true, resolution: result.resolution, duplicate: result.duplicate, status});
@@ -2834,7 +3025,9 @@ export function buildV1Router(deps: {
 
   router.get('/admin/orders/:id/details', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const order = first((await deps.db.query(
-      `SELECT o.*, LEFT(o.start_time::text,5) AS start_time, LEFT(o.end_time::text,5) AS end_time,
+      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+        'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
+        FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, LEFT(o.start_time::text,5) AS start_time, LEFT(o.end_time::text,5) AS end_time,
               cu.full_name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
               cl.full_name AS cleaner_name, cl.phone AS cleaner_phone,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.entrance, ca.floor, ca.intercom, ca.access_comment, ca.area AS profile_area, ca.verified_area,
@@ -2868,7 +3061,8 @@ export function buildV1Router(deps: {
     )).rows;
     const history = (await deps.db.query(`SELECT h.*,u.full_name AS actor_name FROM order_status_history h
       LEFT JOIN app_users u ON u.id=h.actor_id WHERE h.order_id=$1 ORDER BY h.created_at,h.id`,[req.params.id])).rows;
-    ok(res, { order, addons, payments, offers, history });
+    const photoReports=(await deps.db.query(`SELECT * FROM photo_reports WHERE order_id=$1 UNION ALL SELECT * FROM team_photo_reports WHERE order_id=$1`,[req.params.id])).rows;
+    ok(res, { order, addons, payments, offers, history, photoReports });
   }));
 
   router.get('/admin/payments/:id/details', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
@@ -2890,7 +3084,7 @@ export function buildV1Router(deps: {
       [(payment as any).order_id],
     )).rows;
     const audit = (await deps.db.query(
-      `SELECT al.*, actor.full_name AS actor_name, actor.phone AS actor_phone
+      `SELECT al.*, CASE WHEN al.payload->>'actorKind'='bot' THEN 'Бот MooonAI' ELSE actor.full_name END AS actor_name, actor.phone AS actor_phone
        FROM audit_logs al
        LEFT JOIN app_users actor ON actor.id=al.actor_id
        WHERE al.entity_type='payment' AND al.entity_id=$1
@@ -2922,9 +3116,10 @@ export function buildV1Router(deps: {
     )).rows;
     const orders = (await deps.db.query(
       `SELECT id, numeric_id, scheduled_date, start_time, end_time, status, area, total_amount
-       FROM service_orders WHERE cleaner_id=$1 ORDER BY scheduled_date DESC, start_time DESC LIMIT 100`,
+       FROM service_orders WHERE domly_order_has_cleaner(id,$1) ORDER BY scheduled_date DESC, start_time DESC LIMIT 100`,
       [req.params.id],
     )).rows;
+    await personalizeTeamOrders(deps.db,orders,String(req.params.id));
     ok(res, { cleaner, documents, zones, orders });
   }));
 
@@ -3039,7 +3234,7 @@ export function buildV1Router(deps: {
     const cleaner = await deps.db.transaction(async tx => {
       const existing = first((await tx.query(`SELECT id FROM app_users WHERE id=$1 AND role='cleaner' FOR UPDATE`, [req.params.id])).rows);
       if (!existing) throw new ApiError(404, 'not_found', 'Уборщица не найдена.');
-      const busy = first((await tx.query(`SELECT id FROM service_orders WHERE cleaner_id=$1 AND status NOT IN ('completed','cancelled') LIMIT 1`, [req.params.id])).rows);
+      const busy = first((await tx.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND status NOT IN ('completed','cancelled') LIMIT 1`, [req.params.id])).rows);
       if (busy) throw new ApiError(409, 'cleaner_has_active_orders', 'У клинера есть незавершённые заказы. Сначала переназначьте или завершите их.');
       const row = first((await tx.query(
         `UPDATE app_users SET status='blocked', deleted_at=COALESCE(deleted_at,NOW()), updated_at=NOW()
@@ -3079,7 +3274,10 @@ export function buildV1Router(deps: {
 
   router.get('/admin/quality-checks/:id/details', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const qualityCheck = first((await deps.db.query(
-      `SELECT q.*, u.full_name AS customer_name, u.phone AS customer_phone, u.email AS customer_email,
+      `SELECT q.*,
+              to_char(q.scheduled_at AT TIME ZONE 'Asia/Almaty','DD.MM.YYYY') AS "preferredDate",
+              to_char(q.scheduled_at AT TIME ZONE 'Asia/Almaty','HH24:MI') AS "preferredTime",
+              u.full_name AS customer_name, u.phone AS customer_phone, u.email AS customer_email,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.area, ca.verified_area,
               ${areaPlanEvidenceColumns}
        FROM quality_check_requests q
@@ -3115,12 +3313,12 @@ export function buildV1Router(deps: {
       `SELECT c.*, cu.full_name AS customer_name, cu.phone AS customer_phone,
               cu.email AS customer_email, cu.rating AS customer_rating, cu.bonus_balance AS customer_bonus_balance,
               cl.full_name AS cleaner_name, cl.phone AS cleaner_phone, cl.email AS cleaner_email, cl.rating AS cleaner_rating,
-              o.numeric_id AS order_number, o.scheduled_date, o.start_time, o.end_time, o.status AS order_status,
+              o.numeric_id AS order_number, o.scheduled_date, o.start_time, o.end_time, o.status AS order_status, o.estimated_duration_minutes,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.entrance, ca.area, ca.verified_area
        FROM complaints c
        LEFT JOIN app_users cu ON cu.id=c.customer_id
-       LEFT JOIN app_users cl ON cl.id=c.cleaner_id
        LEFT JOIN service_orders o ON o.id=c.order_id
+       LEFT JOIN app_users cl ON cl.id=COALESCE(c.cleaner_id,o.cleaner_id)
        LEFT JOIN customer_addresses ca ON ca.id=o.address_id
        WHERE c.id=$1`,
       [req.params.id],
@@ -3650,6 +3848,7 @@ export function buildV1Router(deps: {
       )).rows);
       if (order?.customer_id) participantIds.add(String(order.customer_id));
       if (order?.cleaner_id) participantIds.add(String(order.cleaner_id));
+      for(const member of (await deps.db.query<{cleaner_id:string}>("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND status IN ('accepted','in_progress','completed')",[req.body.orderId])).rows)if(member.cleaner_id)participantIds.add(member.cleaner_id);
     }
     if (req.body.complaintId) {
       const complaint = first<any>((await deps.db.query(
@@ -3844,12 +4043,19 @@ export function buildV1Router(deps: {
   }));
 
   router.post('/reviews', auth(['customer','cleaner']), asyncHandler(async (req,res)=>{
-    const result=await saveOrderReview(deps.db,req.user!,req.body);
-    if(result.created) {
-      await deps.notifications.create({userId:result.target,titleRu:'Новая оценка по заказу',bodyRu:`Оценка: ${result.review.rating} из 5.`,targetType:'review',targetId:result.review.id});
+    const saved=await saveOrderReview(deps.db,req.user!,req.body);
+    for(const result of saved.results)if(result.created) {
+      const toCleaner=req.user!.role==='customer';
+      const comment=String(result.review.comment??'').trim().slice(0,600);
+      // Older Pro apps already understand user -> profile. New apps recognize
+      // the review: reference and open the received review directly.
+      await deps.notifications.create({userId:result.target,titleRu:'Новая оценка по заказу',
+        bodyRu:`Оценка: ${result.review.rating} из 5.${comment?'\n'+comment:''}${toCleaner?'\nОтзывы: Профиль → Рейтинг.':''}`,
+        bodyKk:`Баға: 5 ішінен ${result.review.rating}.${comment?'\n'+comment:''}${toCleaner?'\nПікірлер: Профиль → Рейтинг.':''}`,
+        targetType:toCleaner?'user':'order',targetId:toCleaner?'review:'+result.review.id:String(req.body.orderId),dedupeKey:'received-review:'+result.review.id});
       await deps.notifications.createAdminEvent({event:'review',titleRu:'Новый отзыв',bodyRu:`Участник заказа оставил оценку ${result.review.rating}.`,targetType:'review',targetId:result.review.id,dedupeKey:`review-${result.review.id}`});
     }
-    ok(res,result.review,result.created?201:200);
+    ok(res,saved.review,saved.created?201:200);
   }));
 
   router.get('/preorders', auth(['customer']), asyncHandler(async (req, res) => {
@@ -4236,6 +4442,7 @@ export function buildV1Router(deps: {
        RETURNING *`,
       [req.body.nameRu, req.body.nameKk ?? null, req.body.descriptionRu ?? null, req.body.descriptionKk ?? null, req.body.cleaningCount, req.body.months ?? 1, req.body.basePrice, req.body.pricePerM2 ?? 0, req.body.active, JSON.stringify(req.body.features ?? {})],
     )).rows);
+    publicTexts.invalidate();
     ok(res, row, 201);
   }));
 
@@ -4256,6 +4463,7 @@ export function buildV1Router(deps: {
       [req.params.id, req.body.nameRu ?? null, req.body.nameKk ?? null, req.body.descriptionRu ?? null, req.body.descriptionKk ?? null, req.body.cleaningCount ?? null, req.body.months ?? null, req.body.basePrice ?? null, req.body.pricePerM2 ?? null, req.body.active ?? null, req.body.features == null ? null : JSON.stringify(req.body.features)],
     )).rows);
     if (!row) throw new ApiError(404, 'not_found', 'Пакет не найден.');
+    publicTexts.invalidate();
     ok(res, row);
   }));
 
@@ -4604,6 +4812,8 @@ export function buildV1Router(deps: {
     ok(res, row);
   }));
 
+  router.get('/admin/cancelled-sales',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{res.set('Cache-Control','no-store');ok(res,await adminCancelledSales(deps.db,req.query));}));
+
   router.get('/admin/payment-history', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     ok(res, await adminPaymentHistory(deps.db, req.query));
   }));
@@ -4705,10 +4915,23 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
       values,
     };
   };
+  if (section === 'complaints') {
+    addCommon('c', ['c.title', 'c.body', 'cu.full_name', 'cu.phone', 'o.numeric_id::text']);
+    return done(`SELECT c.*,cu.full_name AS customer_name,cu.phone AS customer_phone,
+      cl.full_name AS cleaner_name,cl.phone AS cleaner_phone,
+      o.numeric_id AS order_number,o.scheduled_date,o.start_time,o.end_time,o.status AS order_status,o.estimated_duration_minutes,
+      ca.city,ca.street,ca.house,ca.apartment,COALESCE(o.area,ca.verified_area,ca.area) AS area
+      FROM complaints c LEFT JOIN app_users cu ON cu.id=c.customer_id
+      LEFT JOIN service_orders o ON o.id=c.order_id
+      LEFT JOIN app_users cl ON cl.id=COALESCE(c.cleaner_id,o.cleaner_id)
+      LEFT JOIN customer_addresses ca ON ca.id=o.address_id`, 'c.created_at DESC');
+  }
   if (section === 'orders') {
     addCommon('o', ['o.numeric_id::text', 'cu.full_name', 'cu.phone', 'cl.full_name', 'cl.phone', 'ca.street', 'ca.house']);
     return done(
-      `SELECT o.*, cu.full_name AS customer_name, cu.phone AS customer_phone,
+      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+        'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
+        FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, cu.full_name AS customer_name, cu.phone AS customer_phone,
               cl.full_name AS cleaner_name, cl.phone AS cleaner_phone,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.entrance, ca.floor, ca.intercom, ca.access_comment, ca.verified_area,
               pkg.name_ru AS package_name_ru, cp.total_cleanings, cp.available_cleanings,
@@ -4774,6 +4997,8 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
     addCommon('q', ['u.full_name', 'u.phone', 'ca.street', 'ca.house']);
     return done(
       `SELECT q.*, q.status AS review_status,
+              to_char(q.scheduled_at AT TIME ZONE 'Asia/Almaty','DD.MM.YYYY') AS "preferredDate",
+              to_char(q.scheduled_at AT TIME ZONE 'Asia/Almaty','HH24:MI') AS "preferredTime",
               CASE WHEN q.status IN ('pending','scheduled') THEN 'open' ELSE q.status::text END AS status,
               u.full_name AS customer_name, u.phone AS customer_phone,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.area, ca.verified_area,
@@ -4830,9 +5055,9 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
     );
   }
   if (section === 'audit') {
-    addCommon('al', ['al.action', 'al.entity_type', 'al.entity_id', 'u.full_name', 'u.phone', 'u.email', 'u.numeric_id::text']);
+    addCommon('al', ['al.action', 'al.entity_type', 'al.entity_id', "al.payload->>'actorName'", "al.payload->>'customerId'", "al.payload->>'requestId'", 'u.full_name', 'u.phone', 'u.email', 'u.numeric_id::text']);
     return done(
-      `SELECT al.*, u.numeric_id AS actor_number, u.full_name AS actor_name,
+      `SELECT al.*, u.numeric_id AS actor_number, CASE WHEN al.payload->>'actorKind'='bot' THEN 'Бот MooonAI' ELSE u.full_name END AS actor_name,
               u.phone AS actor_phone, u.email AS actor_email, u.role AS actor_role
        FROM audit_logs al
        LEFT JOIN app_users u ON u.id=al.actor_id`,
@@ -4882,7 +5107,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
                    COUNT(DISTINCT o.id)::int AS orders_count
             FROM app_users u
             LEFT JOIN cleaner_profiles cp ON cp.user_id=u.id
-            LEFT JOIN service_orders o ON o.cleaner_id=u.id
+            LEFT JOIN cleaner_order_workloads o ON o.cleaner_id=u.id
             ${where}
             GROUP BY u.id, cp.user_id
             ORDER BY u.created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
@@ -5079,7 +5304,7 @@ export function buildRuntimeConfig(settings: Record<string, any>) {
       localization,
       booking: {
         minBookingDate: settings.minBookingDate ?? null,
-        slotStartTimes: settings.slotStartTimes ?? ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00'],
+        slotStartTimes: (Array.isArray(settings.slotStartTimes) ? settings.slotStartTimes : ['10:00', '12:00', '14:00', '16:00', '18:00']).map(String).filter((time:string)=>fitsBookingHours(time,1)),
         requireAvailableCleaner: settings.requireAvailableCleaner ?? true,
         allowCustomTime: settings.allowCustomTime ?? false,
         scrollToPendingAfterAddonSelection: settings.scrollToPendingAfterAddonSelection ?? true,
@@ -5263,6 +5488,7 @@ async function purchaseTariff(db: Pick<Database,'query'>, purchaseId?: string | 
 }
 
 async function estimateOrderDuration(db:Pick<Database,'query'>,order:any,tariff:any){
+  if(order.labor_duration_minutes)return Number(order.labor_duration_minutes);
   if(!isPostRenovation(tariff))return Number(order.estimated_duration_minutes)||estimateCleaningDurationMinutes(db,order.address_id,[]);
   const addons=(await db.query(`SELECT duration_minutes,paid_separately FROM order_addons WHERE order_id=$1
     AND requires_customer_approval IS DISTINCT FROM TRUE AND payment_status::text NOT IN ('cancelled','refunded','rejected')`,[order.id])).rows;
@@ -5398,8 +5624,9 @@ async function getVisibleOrder(db: Database, orderId: string, user: { id: string
   const anyOrder = order as any;
   const canSee = ['admin', 'superadmin'].includes(user.role)
     || anyOrder.customer_id === user.id
-    || anyOrder.cleaner_id === user.id;
+    || (user.role==='cleaner' && (await db.query('SELECT domly_order_has_cleaner($1,$2) allowed',[orderId,user.id])).rows[0]?.allowed);
   if (!canSee) throw new ApiError(403, 'forbidden', 'Нет доступа к этому заказу.');
+  if(user.role==='cleaner') {await personalizeTeamOrders(db,[anyOrder],user.id);anyOrder.report_cleaner_id=user.id;}
   return order;
 }
 
@@ -5469,4 +5696,22 @@ function parseBackupStamp(value: string) {
   }
   const [, year, month, day, hour, minute, second] = match;
   return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)));
+}
+
+// Compatibility for installed Pro clients: own share and own completion state,
+// while customer/admin responses retain the complete order and price.
+async function personalizeTeamOrders(db:Pick<Database,'query'>,orders:any[],cleanerId:string){
+ if(!orders.length)return;
+ const members=(await db.query<any>(`SELECT m.*,w.total_amount AS reward_share FROM order_team_members m
+   JOIN cleaner_order_workloads w ON w.id=m.order_id AND w.cleaner_id=m.cleaner_id
+   WHERE m.order_id=ANY($1::uuid[]) AND m.cleaner_id=$2`,[orders.map(o=>o.id),cleanerId])).rows;
+ const byId=new Map(members.map(m=>[m.order_id,m]));
+ for(const order of orders){
+  const member=byId.get(order.id);if(!member)continue;
+  order.primary_cleaner_id=order.cleaner_id;order.cleaner_id=cleanerId;
+  order.service_area=order.area;order.area=Number(member.allocated_area);
+  order.team_order_status=order.status;order.team_member_status=member.status;
+  if(member.status==='completed')order.status='completed';
+  order.total_amount=member.reward_share;
+ }
 }

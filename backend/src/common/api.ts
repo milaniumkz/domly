@@ -26,6 +26,7 @@ const ruMessages: Record<string, string> = {
   new_document_required: 'Этот документ уже отклонён. Загрузите новое фото плана квартиры.',
   document_required: 'Загрузите фото плана квартиры перед отправкой заявки.',
   booking_from_tomorrow: 'Заказать уборку можно только с завтрашнего дня. Выберите другую дату.',
+  next_morning_booking_closed: 'После 21:00 по Астане уборку на завтра можно заказать с 12:00. Выберите более позднее время или другую дату.',
   unauthorized: 'Войдите в аккаунт заново.',
   forbidden: 'Недостаточно прав для этого действия.',
   not_found: 'Запись не найдена.',
@@ -39,6 +40,7 @@ const ruMessages: Record<string, string> = {
   slot_unavailable: 'Это время уже занято. Выберите другое время.',
   payment_required: 'Сначала подтвердите оплату.',
   cleaner_unavailable: 'Уборщица недоступна на выбранное время.',
+  cleaner_capacity_exceeded: 'Уборщица недоступна: уборка должна закончиться не позднее двух часов после смены, а общая площадь за день не должна превышать 250 м². С 1 декабря 2026 между заказами требуется минимум 90 минут. Выберите другое время или дату.',
   internal_error: 'Произошла ошибка. Попробуйте позже.',
 };
 
@@ -48,6 +50,7 @@ const kkMessages: Record<string, string> = {
   new_document_required: 'Бұл құжат қабылданбады. Пәтер жоспарының жаңа фотосын жүктеңіз.',
   document_required: 'Өтінім жібермес бұрын пәтер жоспарының фотосын жүктеңіз.',
   booking_from_tomorrow: 'Тазалауға тек ертеңнен бастап тапсырыс беруге болады. Басқа күнді таңдаңыз.',
+  next_morning_booking_closed: 'Астана уақытымен 21:00-ден кейін ертеңгі тазалауға 12:00-ден бастап тапсырыс беруге болады. Кейінірек уақытты немесе басқа күнді таңдаңыз.',
   unauthorized: 'Аккаунтқа қайта кіріңіз.',
   forbidden: 'Бұл әрекетке құқық жеткіліксіз.',
   not_found: 'Жазба табылмады.',
@@ -61,6 +64,7 @@ const kkMessages: Record<string, string> = {
   slot_unavailable: 'Бұл уақыт бос емес. Басқа уақыт таңдаңыз.',
   payment_required: 'Алдымен төлемді растаңыз.',
   cleaner_unavailable: 'Таңдалған уақытта орындаушы қолжетімсіз.',
+  cleaner_capacity_exceeded: 'Тазалықшы қолжетімсіз: тазалау ауысым аяқталғаннан кейін екі сағаттан кеш аяқталмауы және тәуліктегі жалпы аудан 250 м²-ден аспауы тиіс. 2026 жылғы 1 желтоқсаннан бастап тапсырыстар арасында кемінде 90 минут болуы керек. Басқа уақытты немесе күнді таңдаңыз.',
   package_not_found: 'Белсенді пакет табылмады. Пакетті таңдаңыз немесе төлемді растаңыз.',
   address_not_found: 'Мекенжай табылмады. Профиль деректерін тексеріңіз.',
   order_not_found: 'Тапсырыс табылмады немесе өзгертілген.',
@@ -133,6 +137,8 @@ export function friendlyError(code: string, fallback: string): ApiError {
 }
 
 function knownError(error: any): { status: number; code: string; message: string } {
+  if(error?.code==='PZ001')return {status:409,code:'outside_service_zone',message:'Адрес вне активных зон обслуживания. Можно отправить только заявку на подключение адреса.'};
+  if(error?.code==='PZ002')return {status:409,code:'address_area_reverification_required',message:'Для нового адреса загрузите новый технический план и подтвердите площадь.'};
   if (error?.type === 'entity.parse.failed' || error instanceof SyntaxError) {
     return { status: 400, code: 'invalid_json', message: ruMessages.invalid_json };
   }

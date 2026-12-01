@@ -1,4 +1,15 @@
+import 'package:flutter/foundation.dart';
+import '../../ui/admin_reference_planner.dart';
+import '../../ui/admin_reviewed_accounts_notice.dart';
+import '../../ui/admin_push_broadcast.dart';
+import '../../utils/admin_complaint_data.dart';
+import '../../ui/admin_dashboard_metrics.dart';
+import '../../ui/admin_cleaner_workload.dart';
+import '../../ui/admin_responsive_layout.dart';
+import '../../ui/admin_customer_crm.dart';
+import '../../ui/admin_cancelled_sales.dart';
 import '../../ui/admin_filter_panel.dart';
+import '../../ui/admin_bot_audit.dart';
 import '../../utils/package_catalog_utils.dart';
 import '../../utils/address_display.dart';
 import '../../ui/area_document_rejection.dart';
@@ -90,13 +101,21 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   final _expandedFilterSections = ValueNotifier<Set<String>>(<String>{});
   String _workScheduleStatusFilter = 'pending';
 
-  String _searchQuery = '';
+  final _searchController = TextEditingController();
+  String get _searchQuery => _searchController.text;
+  set _searchQuery(String value) {
+    if (_searchController.text != value) _searchController.text = value;
+  }
   String _statusFilter = 'Все';
   String _clusterFilter = 'Все';
   String _cleanerFilter = 'Все';
   String _serviceAreaFilter = 'Все';
   String _assignmentStatusFilter = 'Все';
   String _ordersTabFilter = 'Все заказы';
+  String? _calendarFocusedOrderId;
+  bool _plannerDrawerOpen=false;
+  String? _openingComplaintId;
+  String? _dashboardOrderScope;
   String _customerStatusFilter = 'Все';
   String _customerHouseFilter = 'Все';
   String _dictionaryLocale = 'ru';
@@ -138,7 +157,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         'clusterName': 'ЖК Триумф',
         'customerId': 'customer_demo',
         'customerName': 'Асет',
-        'customerPhone': '+7 708 636 21 53',
+        'customerPhone': '+7 700 000 00 00',
         'cleanerId': 'cleaner_demo',
         'cleanerName': 'Мария',
       },
@@ -161,7 +180,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         'clusterName': 'ЖК Триумф',
         'customerId': 'customer_demo',
         'customerName': 'Асет',
-        'customerPhone': '+7 708 636 21 53',
+        'customerPhone': '+7 700 000 00 00',
         'cleanerId': 'cleaner_demo',
         'cleanerName': 'Мария',
       },
@@ -304,19 +323,20 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final sections = _sections;
     final currentSection = sections[_selectedIndex];
     final isWide = MediaQuery.of(context).size.width >= 1100;
+    final referencePlanner = kIsWeb && currentSection.key == 'calendar';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF6F8FB),
-      appBar: AppBar(
+      appBar: referencePlanner ? null : AppBar(
         elevation: 0,
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF1F2937),
         title: Text(
           'DomLY Админ-панель'.tr(),
-          style: TextStyle(fontWeight: FontWeight.w700),
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: MediaQuery.sizeOf(context).width < 600 ? 16 : 20),
         ),
         actions: [
-          Container(
+          if (MediaQuery.sizeOf(context).width >= 900) Container(
             margin: const EdgeInsets.only(right: 12, top: 10, bottom: 10),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -339,7 +359,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               ],
             ),
           ),
-          Padding(
+          if (MediaQuery.sizeOf(context).width >= 900) Padding(
             padding: EdgeInsets.only(right: 16),
             child: Center(
               child: Text(
@@ -356,14 +376,20 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           const SizedBox(width: 8),
         ],
       ),
+      onDrawerChanged:(open)=>setState(()=>_plannerDrawerOpen=open),
       drawer: isWide ? null : Drawer(child: _buildSidebar(compact: false)),
       body: Row(
         children: [
           if (isWide) _buildSidebar(compact: true),
           Expanded(
-            child: LayoutBuilder(
+            child: referencePlanner ? Builder(builder:(plannerContext)=>AdminReferencePlanner(
+              onOpenOrder:(order)=>_openOrderDetails(context,mapAdminOrder(order),orderDisplayId(order),showInOrders:true),
+              onNavigate:(section){if(section=='logout'){_handleSignOut();}else{_dashboardNavigate(section);}},
+              onMenu:()=>Scaffold.of(plannerContext).openDrawer(),
+              drawerOpen:_plannerDrawerOpen,
+            )) : LayoutBuilder(
               builder: (context, constraints) {
-                const minContentWidth = 980.0;
+                const minContentWidth = 0.0;
                 final contentWidth = constraints.maxWidth < minContentWidth
                     ? minContentWidth
                     : constraints.maxWidth;
@@ -372,11 +398,14 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   child: SizedBox(
                     width: contentWidth,
                     child: Padding(
-                      padding: const EdgeInsets.all(20),
+                      padding: EdgeInsets.all(constraints.maxWidth < 600 ? 12 : 20),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _buildHeader(currentSection),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: constraints.maxWidth < 900 || constraints.maxHeight < 600 ? constraints.maxHeight * .40 : double.infinity),
+                            child: SingleChildScrollView(primary: false, child: _buildHeader(currentSection)),
+                          ),
                           const SizedBox(height: 18),
                           Expanded(
                             child: DecoratedBox(
@@ -437,6 +466,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   @override
   void dispose() {
     _expandedFilterSections.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -478,6 +508,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   }
 
   Widget _buildHeader(_AdminSection currentSection) {
+    if (currentSection.key == 'calendar') return _headerTitleBlock(currentSection);
+    if (MediaQuery.sizeOf(context).width < 900 || MediaQuery.sizeOf(context).height < 600) return _mobileHeader(currentSection);
     final isNarrowHeader = MediaQuery.of(context).size.width < 900;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -543,6 +575,42 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       ],
     );
   }
+
+  Widget _mobileHeader(_AdminSection section) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(section.title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 10),
+      Row(children: [
+        Expanded(child: TextField(
+          key: ValueKey('mobile-search-${section.key}'),
+          controller: _searchController,
+          onChanged: (value) => setState(() => _searchQuery = value),
+          decoration: InputDecoration(hintText: 'Поиск в разделе'.tr(),
+            prefixIcon: const Icon(Icons.search), isDense: true, filled: true,
+            fillColor: Colors.white, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
+        )),
+        IconButton(tooltip: 'Сохранить вид'.tr(),
+          onPressed: () => _openSaveViewDialog(section.key),
+          icon: const Icon(Icons.bookmark_add_outlined)),
+      ]),
+      const SizedBox(height: 8),
+      ValueListenableBuilder<Set<String>>(
+        valueListenable: _expandedFilterSections,
+        builder: (context, expanded, _) => AdminFilterPanel(
+          expanded: expanded.contains(section.key),
+          activeCount: _activeFilterCount(section.key),
+          onChanged: (value) {
+            final updated = {..._expandedFilterSections.value};
+            value ? updated.add(section.key) : updated.remove(section.key);
+            _expandedFilterSections.value = updated;
+          },
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+            children: [_globalFiltersBar(), const SizedBox(height: 10), _savedViewsBar(section.key)]),
+        ),
+      ),
+    ],
+  );
 
   Widget _globalFiltersBar() {
     return Wrap(
@@ -618,6 +686,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             SizedBox(
               width: fullWidth ? double.infinity : 320,
               child: TextField(
+                controller: _searchController,
                 onChanged: (value) => setState(() => _searchQuery = value),
                 decoration: InputDecoration(
                   hintText: _selectedIndex == 0
@@ -743,6 +812,16 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
 
   Widget _buildSidebar({required bool compact}) {
     final sections = _sections;
+    const firstSections = <String>[
+      'dashboard', 'orders', 'calendar', 'payments', 'quality_control',
+      'area', 'customers', 'cleaners', 'verifications', 'cleaner_photos',
+    ];
+    final orderedIndexes = <int>[
+      ...firstSections.map((key) => sections.indexWhere((s) => s.key == key))
+          .where((index) => index >= 0),
+      for (var index = 0; index < sections.length; index++)
+        if (!firstSections.contains(sections[index].key)) index,
+    ];
     return Container(
       width: compact ? 280 : double.infinity,
       color: const Color(0xFF0F172A),
@@ -775,11 +854,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             Expanded(
               child: ListView.separated(
                 padding: const EdgeInsets.all(12),
-                itemCount: sections.length,
+                itemCount: orderedIndexes.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 6),
                 itemBuilder: (context, index) {
-                  final section = sections[index];
-                  final selected = index == _selectedIndex;
+                  final sectionIndex = orderedIndexes[index];
+                  final section = sections[sectionIndex];
+                  final selected = sectionIndex == _selectedIndex;
                   return Material(
                     color:
                         selected ? const Color(0xFF1D4ED8) : Colors.transparent,
@@ -788,7 +868,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                       borderRadius: BorderRadius.circular(14),
                       onTap: () {
                         setState(() {
-                          _selectedIndex = index;
+                          _selectedIndex = sectionIndex;
                           _searchQuery = '';
                           _statusFilter = 'Все';
                           _clusterFilter = 'Все';
@@ -858,6 +938,13 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           builder: _dashboard,
         ),
         _AdminSection(
+          key: 'bot_actions',
+          title: 'Журнал бота',
+          subtitle: 'Действия MooonAI, клиенты, результаты и ошибки.',
+          icon: Icons.smart_toy_outlined,
+          builder: () => AdminBotAudit(search: _searchQuery),
+        ),
+        _AdminSection(
           key: 'orders',
           title: 'Заказы',
           subtitle:
@@ -866,20 +953,23 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           builder: _orders,
         ),
         _AdminSection(
-          key: 'work_schedules',
-          title: 'Графики работы',
-          subtitle: 'Одобрение режимов работы уборщиц на текущую и следующую недели.',
-          icon: Icons.event_available,
-          builder: () => ValueListenableBuilder<Set<String>>(
-            valueListenable: _expandedFilterSections,
-            builder: (context, expanded, _) => AdminWorkSchedules(
-              search: _searchQuery,
-              filtersExpanded: expanded.contains('work_schedules'),
-              initialStatus: _workScheduleStatusFilter,
-              onStatusChanged: (status) =>
-                  setState(() => _workScheduleStatusFilter = status),
-            ),
-          ),
+          key: 'calendar',
+          title: 'Календарь',
+          subtitle: 'Записи клинеров, рабочие часы и площадь на каждый день.',
+          icon: Icons.calendar_month_outlined,
+          builder: () => AdminWorkSchedules(
+            search: _searchQuery,
+            filtersExpanded: true,
+            onOpenOrder: (order) => _openOrderDetails(context, mapAdminOrder(order), orderDisplayId(order), showInOrders: true),
+            onShowInOrders: (order) => setState(() {
+              _calendarFocusedOrderId = '${order['id']}';
+              _dashboardOrderScope = null;
+              _selectedIndex = _sectionIndexByKey('orders');
+              _searchQuery = '';
+              _statusFilter = _clusterFilter = _cleanerFilter = _serviceAreaFilter = _assignmentStatusFilter = 'Все';
+              _ordersTabFilter = 'Все заказы';
+              _filterStartDate = _filterEndDate = null;
+            })),
         ),
         _AdminSection(
           key: 'customers',
@@ -905,6 +995,14 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           builder: _payments,
         ),
         _AdminSection(
+          key: 'cancelled_sales',
+          title: 'Отменённые счета и заказы',
+          subtitle: 'Клиенты, пакеты, суммы и контакты для ручной работы.',
+          icon: Icons.cancel_outlined,
+          builder: () => AdminCancelledSales(search: _searchQuery, dateFrom: _filterStartDate, dateTo: _filterEndDate,
+            sort: _dateSortOrder == 'Сначала старые' ? 'asc' : 'desc'),
+        ),
+        _AdminSection(
           key: 'special_addons',
           title: 'Спец. допы',
           subtitle:
@@ -920,8 +1018,15 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           builder: _payouts,
         ),
         _AdminSection(
+          key: 'push_campaigns',
+          title: 'Пуш-уведомления',
+          subtitle: 'Рассылки клиентам, уборщицам или всем пользователям.',
+          icon: Icons.campaign_outlined,
+          builder: () => const AdminPushBroadcast(),
+        ),
+        _AdminSection(
           key: 'admin_notifications',
-          title: 'Уведомления',
+          title: 'Входящие уведомления',
           subtitle: 'Все push-события для администраторов.',
           icon: Icons.notifications_active_outlined,
           builder: _adminNotifications,
@@ -1095,6 +1200,35 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         ),
       ];
 
+  void _dashboardNavigate(String section, {String? orderScope}) => setState(() {
+    _selectedIndex = _sectionIndexByKey(section);
+    _calendarFocusedOrderId = null;
+    _dashboardOrderScope = orderScope;
+    _searchQuery = '';
+    _statusFilter = _clusterFilter = _cleanerFilter = _serviceAreaFilter = _assignmentStatusFilter = 'Все';
+    _ordersTabFilter = 'Все заказы';
+    _filterStartDate = _filterEndDate = null;
+  });
+
+  bool _dashboardOrderMatches(Map<String, dynamic> data, String? scope) {
+    if (scope == null) return true;
+    final status = '${data['orderStatus'] ?? data['status'] ?? ''}';
+    final active = !['completed', 'cancelled', 'canceled', 'draft'].contains(status);
+    final date = _normalizeToDate(data['scheduledFor'] ?? data['scheduled_date'] ?? data['scheduledDate'] ?? data['date']);
+    final today = DateTime.now().toUtc().add(const Duration(hours: 5));
+    final day = DateTime(today.year, today.month, today.day);
+    final visitDay = date == null ? null : DateTime(date.year, date.month, date.day);
+    return switch (scope) {
+      'Сегодня' => active && visitDay == day,
+      'Завтра' => active && visitDay == day.add(const Duration(days: 1)),
+      'Без назначения' => adminOrderNeedsAssignment(data),
+      'В работе' => status == 'in_progress',
+      'Завершены' => status == 'completed',
+      'Активные' => active,
+      _ => true,
+    };
+  }
+
   Widget _dashboard() {
     final query = _searchQuery.trim().toLowerCase();
     return SingleChildScrollView(
@@ -1105,24 +1239,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           StreamBuilder<List<Map<String, dynamic>>>(
             stream: _data.adminCustomersStream(),
             builder: (context, snapshot) {
-              final flagged = (snapshot.data ?? const <Map<String, dynamic>>[])
-                  .where((customer) => customer['deletedWithPayments'] == true)
-                  .length;
-              if (flagged == 0) return const SizedBox.shrink();
-              return Card(
-                  color: const Color(0xFFFEE2E2),
-                  child: ListTile(
-                    leading: const Icon(Icons.warning_amber_rounded,
-                        color: Color(0xFFB91C1C)),
-                    title: Text('Удалённые аккаунты с оплатами: $flagged'.tr(),
-                        style: const TextStyle(
-                            color: Color(0xFFB91C1C),
-                            fontWeight: FontWeight.w700)),
-                    subtitle: Text(
-                        'Проверьте пакеты и возможность восстановления клиента.'
-                            .tr()),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => setState(() {
+              return AdminReviewedAccountsNotice(
+                  customers: snapshot.data ?? const <Map<String, dynamic>>[],
+                  onOpen: () => setState(() {
                       _selectedIndex = _sectionIndexByKey('customers');
                       _customerStatusFilter = 'Удалён с оплатами';
                       _searchQuery = '';
@@ -1130,69 +1249,44 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                       _filterEndDate = null;
                       _customerHouseFilter = 'Все';
                     }),
-                  ));
+                  );
             },
           ),
-          Wrap(
-            spacing: 16,
-            runSpacing: 16,
-            children: [
-              _listMetricCard(
-                title: 'Активные заказы',
-                subtitle: 'Заказы в работе и на подтверждении',
-                icon: Icons.receipt_long_outlined,
-                stream: _data.adminOrdersStream(),
-                countBuilder: (items) => items.where((doc) {
-                  final status = (doc['orderStatus'] ?? '').toString();
-                  return status == 'confirmed' ||
-                      status == 'assigned' ||
-                      status == 'in_progress';
-                }).length,
-              ),
-              _listMetricCard(
-                title: 'Без назначения',
-                subtitle: 'Нужен выбор уборщицы',
-                icon: Icons.person_search_outlined,
-                stream: _data.adminOrdersStream(),
-                countBuilder: (items) => items.where((data) {
-                  final status =
-                      (data['orderStatus'] ?? '').toString().toLowerCase();
-                  final cleanerId = (data['cleanerId'] ?? '').toString();
-                  return cleanerId.isEmpty &&
-                      status != 'completed' &&
-                      status != 'canceled' &&
-                      status != 'cancelled';
-                }).length,
-                accent: const Color(0xFFD97706),
-              ),
-              _listMetricCard(
-                title: 'Верификация',
-                subtitle: 'Ожидают решения менеджера',
-                icon: Icons.verified_user_outlined,
-                stream: _data.allCleanerVerificationsStream(),
-                countBuilder: (items) => items.where((doc) {
-                  final status =
-                      (doc['status'] ?? 'pending').toString().toLowerCase();
-                  return status == 'pending';
-                }).length,
-                accent: const Color(0xFF7C3AED),
-              ),
-              _listMetricCard(
-                title: 'Жалобы в работе',
-                subtitle: 'Нужна реакция или закрытие',
-                icon: Icons.report_problem_outlined,
-                stream: _data.complaintsStream(admin: true),
-                countBuilder: (items) => items.where((doc) {
-                  final status =
-                      (doc['status'] ?? 'open').toString().toLowerCase();
-                  return status != 'resolved' && status != 'refund';
-                }).length,
-                accent: const Color(0xFFDC2626),
-              ),
-            ],
-          ),
+          Text('Оперативная сводка', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 6),
+          const Text('Состояние на сейчас. Нажмите на блок, чтобы перейти к деталям.'),
+          const SizedBox(height: 14),
+          StreamBuilder<List<Map<String, dynamic>>>(stream: _data.adminOrdersStream(), builder: (context, dashboardOrders) => AdminDashboardMetrics(children: [
+            for (final scope in ['Сегодня', 'Завтра', 'Без назначения', 'В работе', 'Активные', 'Завершены'])
+              _listMetricCard(title: scope, subtitle: switch(scope) {
+                'Сегодня' => 'Предстоящие и текущие уборки', 'Завтра' => 'План на следующий день',
+                'Без назначения' => 'Нужно подобрать исполнителя', 'В работе' => 'Уборка уже началась',
+                'Завершены' => 'Все выполненные заказы', _ => 'Все незавершённые уборки'},
+                icon: scope == 'Без назначения' ? Icons.person_search_outlined : Icons.event_available,
+                snapshot: dashboardOrders,
+                countBuilder: (items) => items.where((item) => _isAdminCleaningVisitOrder(item) && _dashboardOrderMatches(item, scope)).length,
+                accent: scope == 'Без назначения' ? const Color(0xFFD97706) : const Color(0xFF16745C),
+                onTap: () => _dashboardNavigate('orders', orderScope: scope)),
+            _listMetricCard(title: 'Платежи', subtitle: 'Открыть счета, суммы и статусы', icon: Icons.payments_outlined,
+              stream: _data.adminPaymentsStream(), countBuilder: (items) => items.length, onTap: () => _dashboardNavigate('payments')),
+            _listMetricCard(title: 'Проверка площади', subtitle: 'Заявки, ожидающие решения', icon: Icons.square_foot,
+              stream: _data.qualityControlAreaChecksStream(), countBuilder: (items) => items.where((d) => ['pending','new','in_review'].contains('${d['status'] ?? 'pending'}')).length,
+              onTap: () => _dashboardNavigate('quality_control'), accent: const Color(0xFFD97706)),
+            _listMetricCard(title: 'Графики на одобрении', subtitle: 'Заявки на рабочие смены', icon: Icons.pending_actions,
+              stream: _data.adminWorkingSchedulesStream(status: 'pending'), countBuilder: (items) => items.length,
+              onTap: () { _dashboardNavigate('work_schedules'); setState(() => _workScheduleStatusFilter = 'pending'); }),
+            _listMetricCard(title: 'Верификация', subtitle: 'Документы новых уборщиц', icon: Icons.verified_user_outlined,
+              stream: _data.allCleanerVerificationsStream(), countBuilder: (items) => items.where((d) => '${d['status'] ?? 'pending'}' == 'pending').length,
+              onTap: () => _dashboardNavigate('verifications'), accent: const Color(0xFF7C3AED)),
+            _listMetricCard(title: 'Жалобы в работе', subtitle: 'Нужна реакция администратора', icon: Icons.report_problem_outlined,
+              stream: _data.complaintsStream(admin: true), countBuilder: (items) => items.where((d) => !['resolved','refund'].contains('${d['status'] ?? 'open'}')).length,
+              onTap: () => _dashboardNavigate('complaints'), accent: const Color(0xFFDC2626)),
+            _listMetricCard(title: 'Уборщицы', subtitle: 'Состав команды и статистика', icon: Icons.groups_outlined,
+              stream: _data.cleanersDirectoryStream(), countBuilder: (items) => items.length, onTap: () => _dashboardNavigate('cleaners')),
+          ])),
+          Padding(padding: const EdgeInsets.only(top: 12), child: OutlinedButton.icon(onPressed: () => _dashboardNavigate('calendar'), icon: const Icon(Icons.calendar_month), label: const Text('Открыть календарь и загрузку команды'))),
           const SizedBox(height: 24),
-          Row(
+          AdminAdaptiveRow(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
@@ -1451,6 +1545,19 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   }
 
   Widget _customers() {
+    if (DebugSession.enabled) return _legacyCustomers();
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: _expandedFilterSections,
+      builder: (context, expanded, _) => AdminCustomerCrm(
+        search: _searchQuery, dateFrom: _filterStartDate, dateTo: _filterEndDate,
+        sort: _dateSortOrder == 'Сначала старые' ? 'oldest' : 'newest',
+        filtersExpanded: expanded.contains('customers'), legacyStatus: _customerStatusFilter,
+        cardBuilder: _customerCard, onExport: _copyCustomersCsv,
+      ),
+    );
+  }
+
+  Widget _legacyCustomers() {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: _data.adminCustomersStream(),
       builder: (context, snapshot) {
@@ -1746,7 +1853,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   Future<void> _restoreCustomer(Map<String, dynamic> customer) async {
     final confirmed = await showDialog<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
+        builder: (dialogContext) => AdminFormDialog(
               title: Text('Восстановить аккаунт?'.tr()),
               content: Text(
                   'Подтвердите, что обращается владелец аккаунта. Его пакеты, оплаты и остаток уборок сохранятся.'
@@ -2194,6 +2301,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             final cleaningOrders =
                 orders.where(_isAdminCleaningVisitOrder).length;
             final filteredOrders = tabOrders.where((data) {
+              if (_calendarFocusedOrderId != null) return '${data['id']}' == _calendarFocusedOrderId;
+              if (!_dashboardOrderMatches(data, _dashboardOrderScope)) return false;
               var status =
                   (data['orderStatus'] ?? '—').toString().toLowerCase();
               var filterStatus = _statusFilter.toLowerCase();
@@ -2212,7 +2321,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               }
               final cleanerName =
                   (data['cleanerName'] ?? data['cleanerId'] ?? '—').toString();
-              if (_cleanerFilter != 'Все' && cleanerName != _cleanerFilter) {
+              if (_cleanerFilter != 'Все' && cleanerName != _cleanerFilter && !(data['team_members'] as List? ?? const []).whereType<Map>().any((m) => m['name'] == _cleanerFilter)) {
                 return false;
               }
               final serviceArea =
@@ -2243,6 +2352,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 data['clusterName'],
                 data['serviceArea'],
                 data['assignmentStatus'],
+                _teamOrderSummary(data),
                 status,
               ].join(' ').toLowerCase();
               return haystack.contains(query);
@@ -2256,6 +2366,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               toolbar: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (_dashboardOrderScope != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [Text('Заказы: $_dashboardOrderScope'), TextButton(onPressed: () => setState(() => _dashboardOrderScope = null), child: const Text('Показать все'))])),
+                  if (_calendarFocusedOrderId != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [const Text('Выбранный заказ'), TextButton(onPressed: () => setState(() => _calendarFocusedOrderId = null), child: const Text('Показать все заказы'))])),
                   if (cleanersSnapshot.hasError)
                     _adminWarningBox(
                       'Не удалось загрузить уборщиц. Обновите страницу перед назначением.',
@@ -2298,7 +2410,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: const Color(0xFFBFDBFE)),
                       ),
-                      child: Row(
+                      child: AdminAdaptiveRow(
                         children: [
                           Expanded(
                             child: Text(
@@ -2580,6 +2692,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               _miniInfo('Назначение', _adminOrderAssignmentText(data)),
             ],
           ),
+          if (_teamOrderSummary(data).isNotEmpty) ...[const SizedBox(height:12),_adminOrderLongInfo('Команда',_teamOrderSummary(data))],
           if (addonLabels.isNotEmpty) ...[
             SizedBox(height: 12),
             _adminOrderLongInfo('Доп. услуги', addonLabels),
@@ -2587,6 +2700,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         ],
       ),
       actions: [
+        TextButton.icon(
+          onPressed: () =>
+              _copyAdminOrder(data, customer: customer, cleaner: cleaner),
+          icon: const Icon(Icons.copy_outlined),
+          label: Text('Скопировать'.tr()),
+        ),
         TextButton(
           onPressed: () => _openOrderDetails(context, data, displayId),
           child: Text('Детали'.tr()),
@@ -2643,11 +2762,116 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     );
   }
 
+  String _teamOrderSummary(Map<String, dynamic> order) {
+    const labels = {'reserved': 'Зарезервирован', 'offered': 'Ожидает ответа', 'accepted': 'Принял', 'in_progress': 'В работе', 'completed': 'Завершил'};
+    final crew = (order['team_members'] as List? ?? const []).whereType<Map>();
+    return crew.map((member) => '${(member['slot'] as num? ?? 0).toInt() + 1}. ${member['name'] ?? 'Подбираем замену'} · ${member['phone'] ?? '—'} · ${member['area']} м² · ${labels[member['status']] ?? member['status']}').join('\n');
+  }
+
+  Future<void> _copyAdminOrder(
+    Map<String, dynamic> data, {
+    required Map<String, dynamic> customer,
+    required Map<String, dynamic> cleaner,
+  }) async {
+    final cleanerId = (data['cleanerId'] ?? data['assignedCleanerId'] ?? '')
+        .toString()
+        .trim();
+    final area = _firstText([data['area'], data['apartmentArea']]);
+    String money(Object? value) =>
+        value == null ? '—' : _moneyText(_moneyValue(value));
+    final rows = <String, String>{
+      'Заказ': orderDisplayId(data),
+      'Тип': data['type'] == 'package_purchase' ? 'Покупка пакета' : 'Уборка',
+      'Клиент': _personName(customer, data, prefix: 'customer'),
+      'Телефон клиента': _personPhone(customer, data, prefix: 'customer'),
+      'Адрес': _firstText([data['address']]),
+      'Дом': _firstText([data['house']]),
+      'Квартира': _firstText([data['apartment']]),
+      'Подъезд': _firstText([data['entrance']]),
+      'Этаж': _firstText([data['floor']]),
+      'Домофон': _firstText([data['intercom']]),
+      'Площадь': area == '—' ? '—' : '$area м²',
+      'Пакет': _firstText([
+        data['package'],
+        data['packageName'],
+        data['frequencyLabel'],
+      ]),
+      'Уборок заказано': _adminOrderCleaningsText(data),
+      'Дата': _adminOrderDateText(data),
+      'Время': _adminOrderTimeText(data),
+      'Статус': _orderStatusLabel(_adminOrderDisplayStatus(data)),
+      'Оплата': paymentStatusLabel((data['paymentStatus'] ?? '—').toString()),
+      'Сумма': money(data['price'] ?? data['amount']),
+      'К доплате': money(data['payableAmount']),
+      'Бонусы': money(data['bonusAppliedAmount']),
+      'Уборщица': cleanerId.isEmpty
+          ? 'не назначена'
+          : _personName(cleaner, data, prefix: 'cleaner'),
+      'Телефон уборщицы': cleanerId.isEmpty
+          ? '—'
+          : _personPhone(cleaner, data, prefix: 'cleaner'),
+      'Назначение': _adminOrderAssignmentText(data),
+      if (_teamOrderSummary(data).isNotEmpty) 'Команда': _teamOrderSummary(data),
+      'Район': _firstText([data['serviceArea'], data['district']]),
+      'Кластер': _firstText([data['clusterName']]),
+      'Комментарий': _firstText([
+        data['access_comment'],
+        data['comment'],
+        data['note'],
+      ]),
+      'Создан': _formatAdminDateTime(data['createdAt'] ?? data['created_at']),
+    };
+    final addons = _adminOrderAddonReceiptItems(data);
+    if (addons.isEmpty) rows['Доп. услуги'] = 'нет';
+    for (final (index, addon) in addons.indexed) {
+      rows['Доп. услуга ${index + 1}'] = [
+        addon.name,
+        if (addon.quantity != null) 'Количество: ${addon.quantity}',
+        if (addon.price != null && addon.price! > 0)
+          'Цена: ${_moneyText(addon.price!)}',
+      ].join(' · ');
+    }
+    final separateAddons = [
+      for (final source in [data['addonsDetailed'], data['addons']])
+        if (source is Iterable)
+          for (final item in source)
+            if (item is Map &&
+                (item['separatePayment'] == true ||
+                    item['paidSeparately'] == true ||
+                    item['paid_separately'] == true))
+              item,
+      ...?data['separatePaymentAddons'] as List?,
+    ];
+    if (separateAddons.isNotEmpty) {
+      rows['Оплачиваются отдельно'] =
+          _formatAddonLabels({'addonsDetailed': separateAddons});
+    }
+    final text = rows.entries
+        .map(
+          (row) =>
+              '${row.key}: ${row.value.replaceAll(RegExp(r'\s+'), ' ').trim()}',
+        )
+        .join('\n');
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Данные заказа скопированы'.tr())));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось скопировать данные заказа'.tr())),
+      );
+    }
+  }
+
   Future<void> _openOrderDetails(
     BuildContext context,
     Map<String, dynamic> data,
-    String displayId,
-  ) async {
+    String displayId, {
+    bool showInOrders = false,
+  }) async {
     Map<String, dynamic> details = const {};
     if (!DebugSession.enabled) {
       try {
@@ -2689,6 +2913,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     _openEntityDetails(
       context,
       title: 'Заказ $displayId',
+      attachment: showInOrders ? Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: () { Navigator.of(context).pop(); _dashboardNavigate('orders'); setState(() => _calendarFocusedOrderId = '${data['id']}'); }, icon: const Icon(Icons.open_in_new), label: const Text('Открыть в заказах — все действия'))) : null,
       sections: [
         _detailSection('Основное', {
           'Статус': _orderStatusLabel(_adminOrderDisplayStatus(data)),
@@ -2710,6 +2935,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           'Уборщица': cleanerName,
           if (cleanerId.trim().isNotEmpty) 'Телефон уборщицы': cleanerPhone,
         }),
+        if (_teamOrderSummary(data).isNotEmpty) _detailSection('Команда', {'Участники': _teamOrderSummary(data)}),
         _detailSection('Адрес и доступ', {
           'Адрес': (data['address'] ?? '—').toString(),
           'Подъезд': (data['entrance'] ?? '—').toString(),
@@ -2851,6 +3077,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 item['text'],
                 item['customerId'],
                 item['orderId'],
+                item['orderNumber'],
+                item['customerName'],
+                item['customerPhone'],
                 customer['name'],
                 customer['fullName'],
                 customer['displayName'],
@@ -2932,7 +3161,6 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       customer['name'],
       customer['fullName'],
       customer['displayName'],
-      customerId,
     ]);
     final customerPhone = _firstText([
       complaint['customerPhone'],
@@ -2969,42 +3197,19 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           _miniInfo('Номер', number),
           _miniInfo('Клиент', customerName),
           _miniInfo('Телефон', customerPhone),
-          _miniInfo('Заказ', orderId.isEmpty ? '—' : orderId),
+          _miniInfo('Заказ', complaintOrderLabel(complaint)),
+          if (complaint['orderDate'] != null) _miniInfo('Дата уборки', _adminOrderDateText({'scheduledDateKey': complaint['orderDate']})),
+          if ('${complaint['startTime'] ?? ''}'.isNotEmpty) _miniInfo('Время уборки', '${complaint['startTime']} — ${complaint['endTime']}'),
           _miniInfo('Создана', _formatAdminDateTime(complaint['createdAt'])),
         ],
       ),
       actions: [
         TextButton(
-          onPressed: () => _openEntityDetails(
-            context,
-            title: 'Жалоба №$number',
-            sections: [
-              _detailSection('Обращение', {
-                'Номер жалобы': number,
-                'ID жалобы': (complaint['id'] ?? '—').toString(),
-                'Заказ': orderId.isEmpty ? '—' : orderId,
-                'Статус': _complaintStatusLabel(status),
-                'Создана': _formatAdminDateTime(complaint['createdAt']),
-                'Текст': text,
-              }),
-              _detailSection('Клиент', {
-                'ID клиента': customerId.isEmpty ? '—' : customerId,
-                'Имя': customerName,
-                'Телефон': customerPhone,
-                'Адрес': _customerPrimaryAddress(customer),
-                'Площадь':
-                    '${customer['area'] ?? customer['apartmentArea'] ?? '—'} м²',
-                'Дом': _firstText([
-                  customer['residentialComplex'],
-                  customer['houseTitle'],
-                  customer['houseName'],
-                  customer['houseId'],
-                ]),
-              }),
-            ],
-          ),
-          child: Text('Открыть'.tr()),
+          onPressed: _openingComplaintId != null ? null : () => _openComplaintDetails(complaint, customer, number),
+          child: Text(_openingComplaintId == complaintId ? 'Загрузка…' : 'Открыть'),
         ),
+        if (orderId.isNotEmpty) TextButton.icon(
+          onPressed: () => _showComplaintOrder(orderId), icon: const Icon(Icons.receipt_long_outlined), label: const Text('Открыть заказ')),
         TextButton.icon(
           onPressed: customerPhone == '—'
               ? null
@@ -3072,6 +3277,45 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         ),
       ],
     );
+  }
+
+  void _showComplaintOrder(String id, {bool closeDetails = false}) {
+    if (closeDetails) Navigator.of(context).pop();
+    _dashboardNavigate('orders');
+    setState(() => _calendarFocusedOrderId = id);
+  }
+
+  Future<void> _openComplaintDetails(Map<String, dynamic> initial, Map<String, dynamic> customer, String number) async {
+    if (_openingComplaintId != null) return;
+    setState(() => _openingComplaintId = '${initial['id']}');
+    try {
+      var complaint = initial;
+      if (!DebugSession.enabled) {
+        final data = await BackendApiService.instance.getMap('/admin/complaints/${initial['id']}/details');
+        complaint = {...initial, ...mapAdminComplaint(Map<String, dynamic>.from(data['complaint'] as Map))};
+      }
+      if (!mounted || _sections[_selectedIndex].key != 'complaints') return;
+      final orderId = '${complaint['orderId'] ?? ''}';
+      await _openEntityDetails(context, title: 'Жалоба №$number',
+        attachment: orderId.isEmpty ? const Padding(padding: EdgeInsets.only(bottom: 12), child: Text('Жалоба не привязана к конкретному заказу.')) : Padding(padding: const EdgeInsets.only(bottom: 12), child: FilledButton.icon(
+          onPressed: () => _showComplaintOrder(orderId, closeDetails: true), icon: const Icon(Icons.open_in_new), label: Text('Открыть ${complaintOrderLabel(complaint).toLowerCase()} — все действия'))),
+        sections: [
+          _detailSection('Обращение', {'Номер жалобы': number, 'Статус': _complaintStatusLabel('${complaint['status'] ?? 'open'}'), 'Создана': _formatAdminDateTime(complaint['createdAt']), 'Текст': '${complaint['text'] ?? ''}'}),
+          _detailSection('Клиент', {'Имя': _firstText([complaint['customerName'], customer['name'], customer['fullName']]), 'Телефон': _firstText([complaint['customerPhone'], customer['phone']])}),
+          if (orderId.isNotEmpty) _detailSection('Уборка', {
+            'Заказ': complaintOrderLabel(complaint),
+            'Дата': _adminOrderDateText({'scheduledDateKey': complaint['orderDate']}),
+            'Время': '${complaint['startTime'] ?? '—'} — ${complaint['endTime'] ?? '—'}',
+            'Статус': _orderStatusLabel('${complaint['orderStatus'] ?? ''}'),
+            'Уборщица': _firstText([complaint['cleanerName']]),
+            'Телефон уборщицы': _firstText([complaint['cleanerPhone']]),
+            'Адрес': [complaint['city'], complaint['street'], complaint['house'], if (complaint['apartment'] != null) 'кв. ${complaint['apartment']}'].where((v) => v != null && '$v'.isNotEmpty).join(', '),
+            'Площадь': '${complaint['verified_area'] ?? complaint['area'] ?? '—'} м²',
+          }),
+        ]);
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(UserErrorMessage.message(error))));
+    } finally { if (mounted) setState(() => _openingComplaintId = null); }
   }
 
   String _complaintDisplayNumber(
@@ -3205,7 +3449,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                                   border: Border.all(
                                       color: const Color(0xFFE5E7EB)),
                                 ),
-                                child: Row(
+                                child: AdminAdaptiveRow(
                                   children: [
                                     Expanded(
                                       child: _metricTile(
@@ -3337,7 +3581,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: const Color(0xFFE5E7EB)),
                       ),
-                      child: Row(
+                      child: AdminAdaptiveRow(
                         children: [
                           Expanded(
                             child: _metricTile(
@@ -3390,7 +3634,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          AdminAdaptiveRow(
             children: [
               Expanded(
                 child: Text(
@@ -3677,6 +3921,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final explicit = _moneyValue(
       data['cleaningsCount'] ??
           data['totalCleanings'] ??
+          data['totalVisits'] ??
           data['visitsCount'] ??
           data['includedVisits'],
     );
@@ -3927,7 +4172,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          AdminAdaptiveRow(
             children: [
               Expanded(
                 child: Column(
@@ -4076,7 +4321,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          AdminAdaptiveRow(
             children: [
               Expanded(
                 child: Text(
@@ -4497,7 +4742,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 });
                 final docs = _sortRecordsByDate(filteredPayouts);
                 return _sectionScaffold(
-                  toolbar: Row(
+                  toolbar: Wrap(spacing: 10, runSpacing: 10,
                     children: [
                       ElevatedButton.icon(
                         onPressed: !_canRunPayouts
@@ -4746,7 +4991,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             });
             final reviews = _sortRecordsByDate(filteredReviews);
             return _sectionScaffold(
-              toolbar: Row(
+              toolbar: Wrap(spacing: 10, runSpacing: 10,
                 children: [
                   OutlinedButton.icon(
                     onPressed:
@@ -4953,7 +5198,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             });
             final docs = _sortRecordsByDate(filteredChecklists);
             return _sectionScaffold(
-              toolbar: Row(
+              toolbar: Wrap(spacing: 10, runSpacing: 10,
                 children: [
                   OutlinedButton.icon(
                     onPressed:
@@ -5069,190 +5314,242 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   }
 
   Widget _cleaners() {
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: _data.cleanersDirectoryStream(),
-      builder: (context, snapshot) {
+    return AdminCleanerWorkload(
+      builder: (context, periodTotals, periodPicker) {
         return StreamBuilder<List<Map<String, dynamic>>>(
-          stream: _data.adminCleanerDailyScheduleStream(),
-          builder: (context, scheduleSnapshot) {
-            final selectedDate = _filterStartDate ?? DateTime.now();
-            final selectedDateKey =
-                '${selectedDate.year.toString().padLeft(4, '0')}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}';
-            final scheduleByCleaner = <String, Map<String, dynamic>>{
-              for (final item
-                  in (scheduleSnapshot.data ?? const <Map<String, dynamic>>[]))
-                if ((item['dateKey'] ?? '').toString() == selectedDateKey)
-                  (item['cleanerId'] ?? '').toString(): item,
-            };
-            final query = _searchQuery.trim().toLowerCase();
-            final filteredCleaners = (snapshot.data ?? []).where((cleaner) {
-              if (!_matchesRecordDateRange(cleaner)) {
-                return false;
-              }
-              if (query.isEmpty) {
-                return true;
-              }
-              final haystack = [
-                cleaner['id'],
-                cleaner['name'],
-                cleaner['clusterName'],
-                cleaner['verificationStatus'],
-                cleaner['cleanerStatusLabel'],
-              ].join(' ').toLowerCase();
-              return haystack.contains(query);
-            });
-            final cleaners = _sortRecordsByDate(filteredCleaners);
-            return _sectionScaffold(
-              toolbar: Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  ElevatedButton.icon(
-                    onPressed: !_canEditCleaners
-                        ? null
-                        : () => _openCleanerEditor(context, null),
-                    icon: const Icon(Icons.add),
-                    label: Text('Добавить уборщицу'.tr()),
+          stream: _data.cleanersDirectoryStream(),
+          builder: (context, snapshot) {
+            return StreamBuilder<List<Map<String, dynamic>>>(
+              stream: _data.adminCleanerDailyScheduleStream(),
+              builder: (context, scheduleSnapshot) {
+                final selectedDate = _filterStartDate ?? DateTime.now();
+                final selectedDateKey =
+                    '${selectedDate.year.toString().padLeft(4, '0')}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}';
+                final scheduleByCleaner = <String, Map<String, dynamic>>{
+                  for (final item
+                      in (scheduleSnapshot.data ??
+                          const <Map<String, dynamic>>[]))
+                    if ((item['dateKey'] ?? '').toString() == selectedDateKey)
+                      (item['cleanerId'] ?? '').toString(): item,
+                };
+                final query = _searchQuery.trim().toLowerCase();
+                final filteredCleaners = (snapshot.data ?? []).where((cleaner) {
+                  if (!_matchesRecordDateRange(cleaner)) {
+                    return false;
+                  }
+                  if (query.isEmpty) {
+                    return true;
+                  }
+                  final haystack = [
+                    cleaner['id'],
+                    cleaner['name'],
+                    cleaner['clusterName'],
+                    cleaner['verificationStatus'],
+                    cleaner['cleanerStatusLabel'],
+                  ].join(' ').toLowerCase();
+                  return haystack.contains(query);
+                });
+                final cleaners = _sortRecordsByDate(filteredCleaners);
+                return _sectionScaffold(
+                  toolbar: Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SizedBox(width: double.infinity, child: periodPicker),
+                      ElevatedButton.icon(
+                        onPressed: !_canEditCleaners
+                            ? null
+                            : () => _openCleanerEditor(context, null),
+                        icon: const Icon(Icons.add),
+                        label: Text('Добавить уборщицу'.tr()),
+                      ),
+                      _statusLegendChip('Approved', const Color(0xFF047857)),
+                      _statusLegendChip('Pending', const Color(0xFFD97706)),
+                      _statusLegendChip(
+                        'Нагрузка на ${_dateLabel(selectedDate)}',
+                        const Color(0xFF1D4ED8),
+                      ),
+                    ],
                   ),
-                  _statusLegendChip('Approved', const Color(0xFF047857)),
-                  _statusLegendChip('Pending', const Color(0xFFD97706)),
-                  _statusLegendChip(
-                    'Нагрузка на ${_dateLabel(selectedDate)}',
-                    const Color(0xFF1D4ED8),
-                  ),
-                ],
-              ),
-              child: cleaners.isEmpty
-                  ? _emptyState(
-                      'Уборщицы не найдены',
-                      'Измените поиск или добавьте нового исполнителя.',
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(20),
-                      itemCount: cleaners.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 12),
-                      itemBuilder: (context, index) {
-                        final cleaner = cleaners[index];
-                        final earnings =
-                            (cleaner['monthlyEarnings'] as num?)?.toInt() ?? 0;
-                        final verification =
-                            (cleaner['verificationStatus'] ?? 'draft')
-                                .toString()
-                                .toLowerCase();
-                        final dailySchedule = scheduleByCleaner[
-                                (cleaner['id'] ?? '').toString()] ??
-                            const <String, dynamic>{};
-                        final totalSqm =
-                            (dailySchedule['totalSqm'] as num?)?.toDouble() ??
+                  child: cleaners.isEmpty
+                      ? _emptyState(
+                          'Уборщицы не найдены',
+                          'Измените поиск или добавьте нового исполнителя.',
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.all(20),
+                          itemCount: cleaners.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: 12),
+                          itemBuilder: (context, index) {
+                            final cleaner = cleaners[index];
+                            final periodStats =
+                                periodTotals['${cleaner['id']}'];
+                            final earnings =
+                                (cleaner['monthlyEarnings'] as num?)?.toInt() ??
                                 0;
-                        final totalMinutes =
-                            (dailySchedule['totalMinutes'] as num?)?.toInt() ??
+                            final verification =
+                                (cleaner['verificationStatus'] ?? 'draft')
+                                    .toString()
+                                    .toLowerCase();
+                            final dailySchedule =
+                                scheduleByCleaner[(cleaner['id'] ?? '')
+                                    .toString()] ??
+                                const <String, dynamic>{};
+                            final totalSqm =
+                                (dailySchedule['totalSqm'] as num?)
+                                    ?.toDouble() ??
                                 0;
-                        final assignedOrders =
-                            ((dailySchedule['orders'] as List?) ?? const [])
-                                .length;
-                        final remainingSqm = math.max(
-                          0,
-                          220 - totalSqm.round(),
-                        );
-                        final loadHours = (totalMinutes / 60).toStringAsFixed(
-                          1,
-                        );
-                        final cleanerName = _personName(
-                          cleaner,
-                          const {},
-                          prefix: 'cleaner',
-                        );
-                        return _entityCard(
-                          title: cleanerName,
-                          subtitle:
-                              'Телефон: ${_personPhone(cleaner, const {}, prefix: 'cleaner')} · Районы: ${_cleanerAreasText(cleaner)} · Рейтинг: ${(cleaner['rating'] ?? 0)} · За месяц: $earnings ₸',
-                          badges: [
-                            _statusBadge(
-                              _cleanerVerificationLabel(verification),
-                              color: verification == 'approved'
-                                  ? const Color(0xFF047857)
-                                  : verification == 'rejected'
+                            final totalMinutes =
+                                (dailySchedule['totalMinutes'] as num?)
+                                    ?.toInt() ??
+                                0;
+                            final assignedOrders =
+                                ((dailySchedule['orders'] as List?) ?? const [])
+                                    .length;
+                            final remainingSqm = math.max(
+                              0,
+                              220 - totalSqm.round(),
+                            );
+                            final loadHours = (totalMinutes / 60)
+                                .toStringAsFixed(1);
+                            final cleanerName = _personName(
+                              cleaner,
+                              const {},
+                              prefix: 'cleaner',
+                            );
+                            return _entityCard(
+                              title: cleanerName,
+                              subtitle:
+                                  'Телефон: ${_personPhone(cleaner, const {}, prefix: 'cleaner')} · Районы: ${_cleanerAreasText(cleaner)} · Рейтинг: ${(cleaner['rating'] ?? 0)} · За месяц: $earnings ₸',
+                              badges: [
+                                _statusBadge(
+                                  _cleanerVerificationLabel(verification),
+                                  color: verification == 'approved'
+                                      ? const Color(0xFF047857)
+                                      : verification == 'rejected'
                                       ? const Color(0xFFDC2626)
                                       : const Color(0xFFD97706),
-                            ),
-                            if ((cleaner['cleanerStatusLabel'] ?? '')
-                                .toString()
-                                .isNotEmpty)
-                              _statusBadge(
-                                (cleaner['cleanerStatusLabel'] ?? '')
-                                    .toString(),
-                                color: const Color(0xFF1D4ED8),
+                                ),
+                                if ((cleaner['cleanerStatusLabel'] ?? '')
+                                    .toString()
+                                    .isNotEmpty)
+                                  _statusBadge(
+                                    (cleaner['cleanerStatusLabel'] ?? '')
+                                        .toString(),
+                                    color: const Color(0xFF1D4ED8),
+                                  ),
+                                _statusBadge(
+                                  totalSqm >= 220
+                                      ? 'День заполнен'
+                                      : 'Есть запас',
+                                  color: totalSqm >= 220
+                                      ? const Color(0xFF7C2D12)
+                                      : const Color(0xFF0F766E),
+                                ),
+                              ],
+                              actions: [
+                                TextButton(
+                                  onPressed: () => _openCleanerDetails(
+                                    context,
+                                    cleaner,
+                                    initialDate: selectedDate,
+                                  ),
+                                  child: Text('Детали'.tr()),
+                                ),
+                                IconButton(
+                                  onPressed: !_canEditCleaners
+                                      ? null
+                                      : () => _openCleanerEditor(
+                                          context,
+                                          cleaner,
+                                        ),
+                                  icon: const Icon(Icons.edit_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: 'Удалить уборщицу',
+                                  onPressed: !_canEditCleaners
+                                      ? null
+                                      : () => _deleteCleaner(cleaner),
+                                  color: const Color(0xFFDC2626),
+                                  icon: const Icon(Icons.delete_outline),
+                                ),
+                              ],
+                              body: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  _adminInfoChip(
+                                    'Убрано за период',
+                                    periodStats == null
+                                        ? '—'
+                                        : '${periodStats['cleaned_area']} м²',
+                                  ),
+                                  _adminInfoChip(
+                                    'Отработано дней',
+                                    periodStats?['worked_days']?.toString() ?? '—',
+                                  ),
+                                  _adminInfoChip(
+                                    'Время по заказам',
+                                    scheduledWorkLabel(periodStats),
+                                  ),
+                                  _adminInfoChip(
+                                    'Фактически отработано',
+                                    actualWorkLabel(periodStats),
+                                  ),
+                                  _adminInfoChip(
+                                    'Выполнено за период',
+                                    periodStats == null
+                                        ? '—'
+                                        : '${periodStats['completed_count']}',
+                                  ),
+                                  CleanerAddonStatistics(row: periodStats),
+                                  if (periodStats != null &&
+                                      (int.tryParse(
+                                                '${periodStats['missing_time_count']}',
+                                              ) ??
+                                              0) >
+                                          0)
+                                    _adminInfoChip(
+                                      'Без отметок времени',
+                                      '${periodStats['missing_time_count']} уборок',
+                                    ),
+                                  _adminInfoChip(
+                                    'Нагрузка',
+                                    '${totalSqm.toStringAsFixed(0)} из 220 м²',
+                                  ),
+                                  _adminInfoChip('Часы', '$loadHours ч'),
+                                  _adminInfoChip(
+                                    'Заказов',
+                                    assignedOrders.toString(),
+                                  ),
+                                  _adminInfoChip('Остаток', '$remainingSqm м²'),
+                                  _adminInfoChip(
+                                    'Регистрация',
+                                    _firstAdminDateTime(cleaner, const [
+                                      'registeredAt',
+                                      'createdAt',
+                                      'joinedAt',
+                                      'joinDate',
+                                    ]),
+                                  ),
+                                  _adminInfoChip(
+                                    'Верификация',
+                                    _firstAdminDateTime(cleaner, const [
+                                      'approvedAt',
+                                      'verifiedAt',
+                                      'reviewedAt',
+                                      'verificationApprovedAt',
+                                    ]),
+                                  ),
+                                ],
                               ),
-                            _statusBadge(
-                              totalSqm >= 220 ? 'День заполнен' : 'Есть запас',
-                              color: totalSqm >= 220
-                                  ? const Color(0xFF7C2D12)
-                                  : const Color(0xFF0F766E),
-                            ),
-                          ],
-                          actions: [
-                            TextButton(
-                              onPressed: () => _openCleanerDetails(
-                                context,
-                                cleaner,
-                                initialDate: selectedDate,
-                              ),
-                              child: Text('Детали'.tr()),
-                            ),
-                            IconButton(
-                              onPressed: !_canEditCleaners
-                                  ? null
-                                  : () => _openCleanerEditor(context, cleaner),
-                              icon: const Icon(Icons.edit_outlined),
-                            ),
-                            IconButton(
-                              tooltip: 'Удалить уборщицу',
-                              onPressed: !_canEditCleaners
-                                  ? null
-                                  : () => _deleteCleaner(cleaner),
-                              color: const Color(0xFFDC2626),
-                              icon: const Icon(Icons.delete_outline),
-                            ),
-                          ],
-                          body: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              _adminInfoChip(
-                                'Нагрузка',
-                                '${totalSqm.toStringAsFixed(0)} из 220 м²',
-                              ),
-                              _adminInfoChip('Часы', '$loadHours ч'),
-                              _adminInfoChip(
-                                'Заказов',
-                                assignedOrders.toString(),
-                              ),
-                              _adminInfoChip('Остаток', '$remainingSqm м²'),
-                              _adminInfoChip(
-                                'Регистрация',
-                                _firstAdminDateTime(cleaner, const [
-                                  'registeredAt',
-                                  'createdAt',
-                                  'joinedAt',
-                                  'joinDate',
-                                ]),
-                              ),
-                              _adminInfoChip(
-                                'Верификация',
-                                _firstAdminDateTime(cleaner, const [
-                                  'approvedAt',
-                                  'verifiedAt',
-                                  'reviewedAt',
-                                  'verificationApprovedAt',
-                                ]),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
+                            );
+                          },
+                        ),
+                );
+              },
             );
           },
         );
@@ -5562,7 +5859,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     for (final order in allOrders) {
       final orderId = (order['id'] ?? order['orderId'] ?? '').toString().trim();
       if (orderId == targetId ||
-          (order['cleanerId'] ?? '').toString() != cleanerId ||
+          ((order['cleanerId'] ?? '').toString() != cleanerId && !(order['team_members'] as List? ?? const []).whereType<Map>().any((m) => m['cleaner_id'] == cleanerId)) ||
           !_adminActiveAssignedOrder(order) ||
           _adminDateKey(_adminOrderDate(order)) != targetDateKey) {
         continue;
@@ -5847,6 +6144,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           prefix: 'cleaner',
         ).compareTo(_personName(b, const {}, prefix: 'cleaner')),
       );
+    final crew = (order['team_members'] as List? ?? const []).whereType<Map>().toList();
+    int? selectedTeamSlot = crew.isEmpty ? null : ((crew.firstWhere((m) => m['cleaner_id'] == null, orElse: () => crew.first)['slot'] as num?)?.toInt() ?? 0);
     String? selectedCleanerId;
     String? selectedCleanerName;
     final timeController = TextEditingController(
@@ -5905,9 +6204,16 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     _adminWarningBox(assignError),
                   ],
                   const SizedBox(height: 12),
+                  if (crew.isNotEmpty) DropdownButtonFormField<int>(
+                    initialValue: selectedTeamSlot,
+                    decoration: const InputDecoration(labelText: 'Участник команды для назначения или замены'),
+                    items: crew.map((m) => DropdownMenuItem<int>(value:(m['slot'] as num).toInt(),child:Text('${(m['slot'] as num).toInt()+1}. ${m['name'] ?? 'Не назначен'}'))).toList(),
+                    onChanged: assigning ? null : (value) => setModalState(() {selectedTeamSlot=value;selectedCleanerId=null;selectedCleanerName=null;}),
+                  ),
                   DropdownButtonFormField<String>(
+        isExpanded: true,
                     initialValue: selectedCleanerId,
-                    items: freeCleaners
+                    items: freeCleaners.where((cleaner) => !crew.any((member) => member['slot'] != selectedTeamSlot && member['cleaner_id'] == cleaner['id']))
                         .map(
                           (cleaner) => DropdownMenuItem<String>(
                             value: cleaner['id'].toString(),
@@ -5968,6 +6274,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                                   time: timeController.text.trim(),
                                   address: addressController.text.trim(),
                                   scopeType: scopeType,
+                                  teamSlot: selectedTeamSlot,
                                 );
                                 if (!context.mounted) {
                                   return;
@@ -6489,6 +6796,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+        isExpanded: true,
                       key: ValueKey('house_zone_$selectedZoneId'),
                       initialValue: zones.any(
                         (zone) =>
@@ -6528,6 +6836,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     ),
                     SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+        isExpanded: true,
                       initialValue: status,
                       decoration: InputDecoration(labelText: 'Статус'),
                       items: [
@@ -7167,7 +7476,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: const Color(0xFFDDD6FE)),
                       ),
-                      child: Row(
+                      child: AdminAdaptiveRow(
                         children: [
                           Expanded(
                             child: Text(
@@ -7678,7 +7987,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             });
             final docs = _sortRecordsByDate(filteredPrelaunch);
             return _sectionScaffold(
-              toolbar: Row(
+              toolbar: AdminAdaptiveRow(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
@@ -7927,7 +8236,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => AlertDialog(
+        builder: (context, setModalState) => AdminFormDialog(
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
           ),
@@ -8155,7 +8464,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       if (!mounted) return;
       await showDialog<void>(
           context: context,
-          builder: (context) => AlertDialog(
+          builder: (context) => AdminFormDialog(
                 title: Text('Города Казахстана: ${cities.length}'),
                 content: SizedBox(
                     width: 480,
@@ -8288,7 +8597,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         });
         final docs = _sortRecordsByDate(filteredReferrals);
         return _sectionScaffold(
-          toolbar: Row(
+          toolbar: Wrap(spacing: 10, runSpacing: 10,
             children: [
               OutlinedButton.icon(
                 onPressed: docs.isEmpty ? null : () => _copyReferralsCsv(docs),
@@ -8386,7 +8695,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: const Color(0xFFFDE68A)),
                   ),
-                  child: Row(
+                  child: AdminAdaptiveRow(
                     children: [
                       Expanded(
                         child: Text(
@@ -9005,7 +9314,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         });
         final filtered = _sortRecordsByDate(filteredVideos);
         return _sectionScaffold(
-          toolbar: Row(
+          toolbar: Wrap(spacing: 10, runSpacing: 10,
             children: [
               ElevatedButton.icon(
                 onPressed:
@@ -9022,8 +9331,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 )
               : GridView.builder(
                   padding: const EdgeInsets.all(20),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: MediaQuery.sizeOf(context).width < 700 ? 1 : 2,
+                    mainAxisExtent: 350,
                     mainAxisSpacing: 16,
                     crossAxisSpacing: 16,
                     childAspectRatio: 1.6,
@@ -9186,7 +9496,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           });
 
         return _sectionScaffold(
-          toolbar: Row(
+          toolbar: Wrap(spacing: 10, runSpacing: 10,
             children: [
               OutlinedButton.icon(
                 onPressed: !_canEditCatalog
@@ -9347,7 +9657,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         final banners = snapshot.data ?? const <Map<String, dynamic>>[];
 
         return _sectionScaffold(
-          toolbar: Row(
+          toolbar: Wrap(spacing: 10, runSpacing: 10,
             children: [
               ElevatedButton.icon(
                 onPressed: () =>
@@ -10115,91 +10425,23 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     );
   }
 
-  Widget _sectionScaffold({Widget? toolbar, required Widget child}) {
-    return Column(
-      children: [
-        if (toolbar != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-            child: Align(alignment: Alignment.centerLeft, child: toolbar),
-          ),
-        Expanded(child: child),
-      ],
-    );
-  }
+  Widget _sectionScaffold({Widget? toolbar, required Widget child}) =>
+      AdminSectionLayout(toolbar: toolbar, child: child);
 
   Widget _listMetricCard({
     required String title,
     required String subtitle,
     required IconData icon,
-    required Stream<List<Map<String, dynamic>>> stream,
+    Stream<List<Map<String, dynamic>>>? stream,
+    AsyncSnapshot<List<Map<String, dynamic>>>? snapshot,
     required int Function(List<Map<String, dynamic>>) countBuilder,
+    VoidCallback? onTap,
     Color accent = const Color(0xFF1D4ED8),
   }) {
-    return SizedBox(
-      width: 260,
-      child: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: stream,
-        builder: (context, snapshot) {
-          final items = snapshot.data ?? const <Map<String, dynamic>>[];
-          final count = countBuilder(items);
-          return Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              color: Colors.white,
-              border: Border.all(color: const Color(0xFFE5E7EB)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x08111827),
-                  blurRadius: 14,
-                  offset: Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(icon, color: accent),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  '$count',
-                  style: const TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF111827),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF6B7280),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
+    Widget card(AsyncSnapshot<List<Map<String, dynamic>>> value) => AdminDashboardMetricCard(
+      title: title, subtitle: subtitle, icon: icon, accent: accent, onTap: onTap,
+      value: value.hasError ? '!' : !value.hasData ? '—' : '${countBuilder(value.data!)}');
+    return snapshot != null ? card(snapshot) : StreamBuilder<List<Map<String, dynamic>>>(stream: stream, builder: (context, value) => card(value));
   }
 
   Widget _dashboardPanel({
@@ -10253,7 +10495,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   color: const Color(0xFFF8FAFC),
                   border: Border.all(color: const Color(0xFFE5E7EB)),
                 ),
-                child: Row(
+                child: AdminAdaptiveRow(
                   children: [
                     Expanded(
                       child: Column(
@@ -10313,7 +10555,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          AdminAdaptiveRow(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
@@ -10441,6 +10683,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     return Container(
       constraints: const BoxConstraints(minWidth: 180, maxWidth: 220),
       child: DropdownButtonFormField<String>(
+        isExpanded: true,
         initialValue: items.contains(value) ? value : items.first,
         decoration: InputDecoration(
           labelText: label,
@@ -10925,7 +11168,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     if (status == 'canceled' || status == 'cancelled') {
       final confirmed = await showDialog<bool>(
           context: context,
-          builder: (dialogContext) => AlertDialog(
+          builder: (dialogContext) => AdminFormDialog(
                 title: Text('Отменить заказ?'.tr()),
                 content: Text('Заказов для отмены: ${orderIds.length}'.tr()),
                 actions: [
@@ -11185,7 +11428,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     );
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text('Подтвердить квадратуру'.tr()),
         content: SizedBox(
@@ -11367,7 +11610,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     await showDialog<void>(
       context: context,
       builder: (context) => Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+        insetPadding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width < 600 ? 12 : 28, vertical: 24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1180, maxHeight: 820),
           child: Padding(
@@ -11375,7 +11618,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                AdminAdaptiveRow(
                   children: [
                     Expanded(
                       child: Column(
@@ -11427,7 +11670,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                           runSpacing: 12,
                           children: [
                             SizedBox(
-                              width: 340,
+                              width: math.min(340, MediaQuery.sizeOf(context).width - 104),
                               child: _verificationInfoPanel(
                                 title: 'Данные уборщицы',
                                 rows: {
@@ -11445,7 +11688,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                               ),
                             ),
                             SizedBox(
-                              width: 340,
+                              width: math.min(340, MediaQuery.sizeOf(context).width - 104),
                               child: _verificationInfoPanel(
                                 title: 'Ревью заявки',
                                 rows: {
@@ -11617,7 +11860,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           ...rows.entries.map(
             (entry) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
+              child: AdminAdaptiveRow(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
@@ -11653,7 +11896,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final controller = TextEditingController();
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text('Сохранить текущий вид'.tr()),
         content: TextField(
           controller: controller,
@@ -11716,7 +11959,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final title = (zone['title'] ?? zoneId).toString();
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text('Удалить зону покрытия'.tr()),
         content: Text(
           'Удалить зону "$title"? У домов этой зоны будет очищена привязка к району.'
@@ -11749,7 +11992,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   Future<void> _deletePackage(String packageId) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text('Удалить пакет'.tr()),
         content: Text('Удалить пакет "$packageId" из customer_packages?'.tr()),
         actions: [
@@ -11783,7 +12026,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     }
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text('Удалить акцию'.tr()),
         content: Text('Удалить акцию "$normalizedPromotionId"?'.tr()),
         actions: [
@@ -11831,7 +12074,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final exclusions = textList(promo['exclusions']);
     return showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text(title),
         content: SizedBox(
           width: 520,
@@ -11890,7 +12133,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final title = (cleaner['name'] ?? cleanerId).toString();
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text('Удалить уборщицу'.tr()),
         content: Text('Удалить уборщицу "$title" из админки?'.tr()),
         actions: [
@@ -12148,7 +12391,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       _DetailSection(title: title, rows: rows);
 
   int _sectionIndexByKey(String key) =>
-      _sections.indexWhere((section) => section.key == key);
+      _sections.indexWhere((section) => section.key == (key == 'work_schedules' ? 'calendar' : key));
 
   bool _adminOrderHasAssignedCleaner(Map<String, dynamic> data) {
     return (data['cleanerId'] ?? data['assignedCleanerId'] ?? '')
@@ -12478,7 +12721,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     await showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
-          builder: (context, setModalState) => AlertDialog(
+          builder: (context, setModalState) => AdminFormDialog(
                 title:
                     Text(docId == null ? 'Новое видео' : 'Редактировать видео'),
                 content: SingleChildScrollView(
@@ -12539,6 +12782,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                       Text('MP4 или WebM, до 50 МБ'.tr()),
                       SizedBox(height: 12),
                       DropdownButtonFormField<String>(
+        isExpanded: true,
                         initialValue: audienceType,
                         items: [
                           DropdownMenuItem(
@@ -12711,7 +12955,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
+        builder: (dialogContext, setDialogState) => AdminFormDialog(
           title: Text(index == null ? 'Новый баннер' : 'Редактировать баннер'),
           content: StatefulBuilder(
             builder: (context, setModalState) => SingleChildScrollView(
@@ -12743,7 +12987,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Row(
+                  AdminAdaptiveRow(
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
@@ -12813,6 +13057,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   if (targetMode == 'route') ...[
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
+        isExpanded: true,
                       initialValue: selectedRoute,
                       decoration: const InputDecoration(
                         labelText: 'Страница приложения',
@@ -13059,7 +13304,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Row(
+                  AdminAdaptiveRow(
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
@@ -13157,6 +13402,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+        isExpanded: true,
                     initialValue: selectedPackageExists ? packageId : '',
                     decoration: const InputDecoration(labelText: 'Пакет'),
                     items: [
@@ -13178,6 +13424,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+        isExpanded: true,
                     initialValue: rewardTarget,
                     decoration: InputDecoration(labelText: 'Куда дать бонус'),
                     items: [
@@ -13195,6 +13442,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+        isExpanded: true,
                     initialValue: rewardMode,
                     decoration: InputDecoration(labelText: 'Тип начисления'),
                     items: [
@@ -13443,7 +13691,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     );
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text('Политики'.tr()),
         content: SingleChildScrollView(
           child: Column(
@@ -13755,7 +14003,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text(
           docId == null ? 'Новая карточка' : 'Редактировать карточку',
         ),
@@ -13813,6 +14061,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   ),
                   SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+        isExpanded: true,
                     initialValue: type,
                     items: [
                       DropdownMenuItem(
@@ -13948,7 +14197,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text(docId == null ? 'Новый пакет' : 'Редактировать пакет'),
         content: StatefulBuilder(
           builder: (context, setModalState) => SingleChildScrollView(
@@ -13991,6 +14240,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   ),
                   if (isSpecial)
                     DropdownButtonFormField<String>(
+        isExpanded: true,
                       initialValue: pricingType,
                       decoration: const InputDecoration(labelText: 'Расчёт цены'),
                       items: [
@@ -14297,7 +14547,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                                   color: const Color(0xFFE5E7EB),
                                 ),
                               ),
-                              child: Row(
+                              child: AdminAdaptiveRow(
                                 children: [
                                   Expanded(
                                     child: Column(
@@ -14365,7 +14615,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                               ),
                             );
                           }),
-                          Row(
+                          AdminAdaptiveRow(
                             children: [
                               TextButton.icon(
                                 onPressed: !_canEditCatalog
@@ -14576,7 +14826,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text(
           docId == null ? 'Новая группа допуслуг' : 'Редактировать группу',
         ),
@@ -14705,7 +14955,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text(
           existing == null ? 'Новая доп. услуга' : 'Редактировать доп. услугу',
         ),
@@ -14900,7 +15150,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text('Удалить доп. услугу'.tr()),
         content: Text('Удалить позицию "$itemKey" из группы "$groupId"?'.tr()),
         actions: [
@@ -14970,7 +15220,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text(
           docId == null ? 'Новый шаблон чек-листа' : 'Редактировать шаблон',
         ),
@@ -15073,7 +15323,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     );
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AdminFormDialog(
         title: Text(docId == null ? 'Новая фраза' : 'Редактировать перевод'),
         content: SingleChildScrollView(
           child: SizedBox(

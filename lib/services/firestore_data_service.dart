@@ -1,3 +1,4 @@
+import '../utils/admin_complaint_data.dart';
 import '../utils/admin_area_check_data.dart';
 import 'booking_checkout_service.dart';
 import '../utils/cleaning_time_range.dart';
@@ -473,6 +474,21 @@ class FirestoreDataService {
     };
   }
 
+  Future<void> selectCustomerApartment(String addressId) async {
+    await BackendApiService.instance.postMap(
+      '/addresses/$addressId/select',
+      body: {},
+    );
+  }
+
+  Future<String?> selectedCustomerApartmentId() async {
+    if (_isDebugCustomer)
+      return _debugCustomerProfile()['addressId']?.toString();
+    if (_isTemporaryCustomerSession)
+      return _temporaryCustomerProfile()['addressId']?.toString();
+    return _backendPrimaryAddressId();
+  }
+
   Future<String?> _backendPrimaryAddressId() async {
     final addresses = await BackendApiService.instance.getList('/addresses');
     if (addresses.isEmpty) return null;
@@ -604,7 +620,8 @@ class FirestoreDataService {
     final date = (item['scheduled_date'] ?? '').toString();
     final start = (item['start_time'] ?? '').toString();
     final end = (item['end_time'] ?? '').toString();
-    final time = cleaningTimeRange(start, end,
+    final manualDispatch = item['manual_dispatch'] == true;
+    final time = manualDispatch ? start.split(':').take(2).join(':') : cleaningTimeRange(start, end,
         date: date, durationMinutes: item['estimated_duration_minutes']);
     final address = [
       item['settlement'],
@@ -617,6 +634,7 @@ class FirestoreDataService {
     return {
       'id': item['id'],
       'orderId': item['id'],
+      'manualDispatch': manualDispatch,
       'customerPackageId': item['customer_package_id'],
       'subscriptionId': item['customer_package_id'],
       'packageId': item['package_id'],
@@ -635,11 +653,7 @@ class FirestoreDataService {
       'cleaningStartRejected': item['cleaning_start_rejected'] == true,
       'startedAt': item['started_at'],
       'completedAt': item['completed_at'],
-      'paymentStatus': item['view_kind'] == 'package_purchase'
-          ? (item['latest_payment_status'] == 'pending'
-              ? 'pending_invoice'
-              : item['latest_payment_status'])
-          : (item['status'] == 'pending_payment' ? 'pending_invoice' : 'paid'),
+      'paymentStatus': adminOrderPaymentStatus(item),
       'customerId': item['customer_id'],
       'cleanerId': item['cleaner_id'],
       'customerName': item['customer_name'],
@@ -1864,7 +1878,7 @@ class FirestoreDataService {
           ((entry['totalMinutes'] as num?)?.toInt() ?? 0) + minutes;
     }
     for (final entry in grouped.values) {
-      entry['isFull'] = ((entry['totalSqm'] as num?)?.toDouble() ?? 0) >= 220;
+      entry['isFull'] = ((entry['totalSqm'] as num?)?.toDouble() ?? 0) >= 250;
     }
     return grouped.values.toList();
   }
@@ -1872,6 +1886,7 @@ class FirestoreDataService {
   bool _isActiveAdminAssignment(Map<String, dynamic> item) {
     final status =
         (item['orderStatus'] ?? item['status'] ?? '').toString().toLowerCase();
+    if (item['teamReservation'] == true && !{'cancelled', 'canceled', 'completed', 'draft'}.contains(status)) return true;
     return const {
       'assigned',
       'confirmed',
@@ -1920,7 +1935,7 @@ class FirestoreDataService {
   }
 
   Stream<List<Map<String, dynamic>>> adminAssignmentItemsStream() {
-    if (!_isDebugAdmin) return adminOrdersStream();
+    if (!_isDebugAdmin) return adminOrdersStream().map(expandAdminTeamAssignments);
     return _combineLatestLists(
       adminOrdersStream(),
       adminScheduleSlotsStream(),
@@ -3445,7 +3460,7 @@ class FirestoreDataService {
     await UiPreferences.instance.update(data);
   }
 
-  Future<void> updateCustomerProfile(Map<String, dynamic> data) async {
+  Future<String?> updateCustomerProfile(Map<String, dynamic> data) async {
     final normalizedData = <String, dynamic>{...data};
     final rawHouseStatus = normalizedData['houseStatus']?.toString().trim();
     if (rawHouseStatus != null && rawHouseStatus.isNotEmpty) {
@@ -3483,7 +3498,7 @@ class FirestoreDataService {
         }, SetOptions(merge: true));
       } catch (_) {}
       _notifyDebugStateChanged();
-      return;
+      return null;
     }
     if (_isTemporaryCustomerSession) {
       final merged = <String, dynamic>{
@@ -3498,14 +3513,16 @@ class FirestoreDataService {
       if (!_debugStateChanges.isClosed) {
         _debugStateChanges.add(null);
       }
-      return;
+      return null;
     }
-    await _updateCustomerProfileBackend(normalizedData);
+    return _updateCustomerProfileBackend(normalizedData);
   }
 
-  Future<void> _updateCustomerProfileBackend(Map<String, dynamic> data) async {
-    final fullName =
-        (data['fullName'] ?? data['name'] ?? data['fio'] ?? '').toString();
+  Future<String?> _updateCustomerProfileBackend(
+    Map<String, dynamic> data,
+  ) async {
+    final fullName = (data['fullName'] ?? data['name'] ?? data['fio'] ?? '')
+        .toString();
     await BackendApiService.instance.patchMap(
       '/me',
       body: {
@@ -3519,22 +3536,43 @@ class FirestoreDataService {
     final address = rawAddresses is List && rawAddresses.isNotEmpty
         ? Map<String, dynamic>.from(rawAddresses.first as Map)
         : data;
-    final streetLine = (address['street'] ??
-            address['address'] ??
-            address['addressLine'] ??
-            '')
-        .toString()
-        .trim();
-    final parsed = streetAndHouse(
-        {...address, if (address['address'] == null) 'address': streetLine});
-    final hasAddress = streetLine.isNotEmpty ||
+    final streetLine =
+        (address['street'] ??
+                address['address'] ??
+                address['addressLine'] ??
+                '')
+            .toString()
+            .trim();
+    final parsed = streetAndHouse({
+      ...address,
+      if (address['address'] == null) 'address': streetLine,
+    });
+    final hasAddress =
+        streetLine.isNotEmpty ||
         address['city'] != null ||
         address['area'] != null ||
         data['area'] != null;
-    if (!hasAddress) return;
+    if (!hasAddress) return null;
 
     final existing = await BackendApiService.instance.getList('/addresses');
-    final primary = existing.isEmpty ? null : existing.first;
+    final targetId =
+        (data['addressId'] ?? address['addressId'] ?? address['id'] ?? '')
+            .toString();
+    final primary = data['addApartment'] == true
+        ? null
+        : targetId.isNotEmpty
+        ? existing.cast<Map<String, dynamic>?>().firstWhere(
+            (item) => item?['id'] == targetId,
+            orElse: () => null,
+          )
+        : existing.isEmpty
+        ? null
+        : existing.first;
+    if (targetId.isNotEmpty &&
+        primary == null &&
+        data['addApartment'] != true) {
+      throw StateError('Квартира не найдена. Обновите профиль.');
+    }
     final payload = <String, dynamic>{
       'city': address['city'] ?? data['city'] ?? 'Астана',
       'settlement': address['settlement'],
@@ -3548,11 +3586,13 @@ class FirestoreDataService {
       'intercom': address['intercom'] ?? data['intercom'],
       'accessComment': address['accessComment'] ?? data['accessComment'],
       'area': address['area'] ?? data['area'] ?? data['apartmentArea'],
-      'latitude': address['latitude'] ??
+      'latitude':
+          address['latitude'] ??
           address['addressLat'] ??
           data['latitude'] ??
           data['addressLat'],
-      'longitude': address['longitude'] ??
+      'longitude':
+          address['longitude'] ??
           address['addressLng'] ??
           data['longitude'] ??
           data['addressLng'],
@@ -3563,12 +3603,17 @@ class FirestoreDataService {
     }
 
     if (primary == null) {
-      await BackendApiService.instance.postMap('/addresses', body: payload);
+      final saved = await BackendApiService.instance.postMap(
+        '/addresses',
+        body: payload,
+      );
+      return saved['id']?.toString();
     } else {
-      await BackendApiService.instance.patchMap(
+      final saved = await BackendApiService.instance.patchMap(
         '/addresses/${primary['id']}',
         body: payload,
       );
+      return saved['id']?.toString();
     }
   }
 
@@ -7768,26 +7813,8 @@ class FirestoreDataService {
           });
       });
     }
-    return _backendPollingStream(() async {
-      return (await BackendApiService.instance
-              .getList(admin ? '/admin/complaints' : '/complaints'))
-          .map((
-        item,
-      ) {
-        return {
-          'id': item['id'],
-          'orderId': item['order_id'],
-          'customerId': item['customer_id'],
-          'cleanerId': item['cleaner_id'],
-          'text': item['body'] ?? item['title'] ?? '',
-          'title': item['title'],
-          'photoUrls': item['photo_urls'] ?? const [],
-          'status': item['status'],
-          'createdAt': item['created_at'],
-          'updatedAt': item['updated_at'],
-        };
-      }).toList();
-    });
+    return _backendPollingStream(() async => (await BackendApiService.instance
+      .getList(admin ? '/admin/complaints' : '/complaints')).map(mapAdminComplaint).toList());
   }
 
   Stream<List<Map<String, dynamic>>> reviewsStream() {
@@ -8685,7 +8712,6 @@ class FirestoreDataService {
       return slotDate.year == targetDate.year &&
           slotDate.month == targetDate.month &&
           slotDate.day == targetDate.day &&
-          status != 'completed' &&
           status != 'cancelled' &&
           status != 'canceled';
     }).toList()
@@ -8717,10 +8743,11 @@ class FirestoreDataService {
         'limitHours': 8.5,
         'remainingMinutes': (510 - occupiedMinutes).clamp(0, 510),
         'totalArea': totalArea,
-        'limitArea': 220,
-        'remainingArea': ((220 - totalArea).clamp(0, 220) * 10).round() / 10,
+        'standardArea': 220,
+        'limitArea': 250,
+        'remainingArea': ((250 - totalArea).clamp(0, 250) * 10).round() / 10,
         'totalAddonCount': totalAddonCount,
-        'overbooked': occupiedMinutes > 510,
+        'overbooked': occupiedMinutes > 510 || totalArea > 250,
       },
       'slots': slots,
       'localFallback': true,
@@ -8927,6 +8954,7 @@ class FirestoreDataService {
     required int bathrooms,
     required int area,
     String? address,
+    String? addressId,
     String? residentialComplex,
     String? entrance,
     String? apartment,
@@ -9148,7 +9176,8 @@ class FirestoreDataService {
       if (normalizedSubscriptionId.isEmpty &&
           normalizedPackageId.isNotEmpty &&
           normalizedPackageId != 'addons_only') {
-        final addressId = await _backendPrimaryAddressId();
+        final purchaseAddressId = (addressId ?? '').trim().isNotEmpty
+            ? addressId!.trim() : await _backendPrimaryAddressId();
         final result = await BackendApiService.instance.postMap(
           '/packages/purchase',
           body: {
@@ -9159,8 +9188,8 @@ class FirestoreDataService {
             'addonsDetailed': addonsDetailed,
             'useBonus': bonusToSpend > 0,
             'requestedBonus': bonusToSpend,
-            if (addressId != null && addressId.isNotEmpty)
-              'addressId': addressId,
+            if (purchaseAddressId != null && purchaseAddressId.isNotEmpty)
+              'addressId': purchaseAddressId,
             'provider': 'manual',
           },
         );
@@ -10248,6 +10277,7 @@ class FirestoreDataService {
   Future<Map<String, dynamic>> getAvailableDates({
     required String subscriptionId,
     required DateTime month,
+    List<Map<String, dynamic>> newAddonsDetailed = const [],
   }) async {
     if (_isDebugCustomer) {
       if (!await _debugOwnsSubscription(subscriptionId)) {
@@ -10276,6 +10306,7 @@ class FirestoreDataService {
     return _getAvailableDatesDirect(
       subscriptionId: subscriptionId,
       month: month,
+      newAddonsDetailed: newAddonsDetailed,
     );
   }
 
@@ -10319,6 +10350,7 @@ class FirestoreDataService {
   Future<Map<String, dynamic>> _getAvailableDatesDirect({
     required String subscriptionId,
     required DateTime month,
+    List<Map<String, dynamic>> newAddonsDetailed = const [],
   }) async {
     final subscription = await _loadOwnedSubscription(subscriptionId);
     final monthStart = DateTime(month.year, month.month, 1);
@@ -10358,6 +10390,7 @@ class FirestoreDataService {
         loadSlots: (dateKey) => _loadBackendAvailableSlots(
             dateKey: dateKey,
             customerPackageId: subscriptionId,
+            newAddonsDetailed: newAddonsDetailed,
             addressId: (subscription['addressId'] ?? '').toString()));
     return {'ok': true, 'dates': dates, 'backend': true};
   }
@@ -10416,7 +10449,7 @@ class FirestoreDataService {
       final end = (slot['endTime'] ?? '').toString();
       return {
         ...slot,
-        'time': cleaningTimeRange(start, end,
+        'time': slot['manualDispatch'] == true ? start : cleaningTimeRange(start, end,
             date: dateKey, durationMinutes: slot['durationMinutes']),
         'availableCleaners': _num(slot['cleanersCount']).toInt(),
         'totalDurationMinutes': _num(slot['durationMinutes']).toInt(),
@@ -12505,10 +12538,11 @@ class FirestoreDataService {
     required String time,
     required String address,
     String scopeType = 'order',
+    int? teamSlot,
   }) async {
     await BackendApiService.instance.postMap(
       '/admin/orders/$orderId/assign-cleaner',
-      body: {'cleanerId': cleanerId},
+      body: {'cleanerId': cleanerId, if (teamSlot != null) 'teamSlot':teamSlot},
     );
   }
 

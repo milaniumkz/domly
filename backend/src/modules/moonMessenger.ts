@@ -1,8 +1,8 @@
 import {env} from '../common/env';
 import {ApiError} from '../common/api';
 
-export const signupWelcomeText = 'Здравствуйте! 👋 Я Алена из поддержки DomLY. Вижу, вы только что установили приложение. Разобрались, как оно работает, или подсказать, какой вариант уборки лучше выбрать под вашу квартиру, чтобы сэкономить?';
-export const signupWelcomeTemplate = 'domly_welcome_alena_formal_20261027';
+export const signupWelcomeText = 'Здравствуйте! 👋 Я Анара из поддержки DomLY. Вижу, вы только что установили приложение. Разобрались, как оно работает, или подсказать, какой вариант уборки лучше выбрать под вашу квартиру, чтобы сэкономить?';
+export const signupWelcomeTemplate = 'domly_welcome_anara_formal_20261126';
 
 export function moonMessengerReady(): boolean {
   return Boolean(env.moonAiEnabled && env.moonAiRestApiKey && /^\d+$/.test(env.moonAiOrganizationId) && /^\d+$/.test(env.moonAiAgentId));
@@ -43,7 +43,7 @@ export async function sendMessengerFollowup(input:{id:string;kind:string;text:st
   const thread=threads[0];
   if(thread && thread.status!=='active')throw new MoonMessengerError('whatsapp_conversation_paused');
   const reference=`domly:${input.kind}:${input.id}`;
-  const intro=input.kind==='area_verification'
+  const intro=['address_reverification','package_renewal'].includes(input.kind) ? input.text : input.kind==='area_verification'
     ? 'Перед уборкой нужно подтвердить площадь квартиры. Пришлите в этот WhatsApp-чат чёткий технический план с адресом и общей площадью квартиры. Либо откройте мобильное приложение DomLY → Профиль → Подтвердить площадь → Фото технического плана, прикрепите чёткий снимок и нажмите «Подтвердить площадь». Если не хотите отправлять документ, напишите — согласуем дату и время проверки отделом качества до уборки.'
     : input.kind==='inactive_signup'
     ? signupWelcomeText
