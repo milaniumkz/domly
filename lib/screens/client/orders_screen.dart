@@ -15,6 +15,7 @@ import '../../services/firestore_data_service.dart';
 import '../../services/payment_link_service.dart';
 import '../../services/package_purchase_service.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../../ui/info_dialog.dart';
 import '../../utils/bonus_policy_utils.dart';
@@ -3960,6 +3961,14 @@ class _OrdersFigmaHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (CustomerNewYear.enabledOf(context)) ...[
+            const Positioned(
+              right: -10,
+              top: -5,
+              child: NewYearOrnaments(width: 116),
+            ),
+            const Positioned.fill(child: NewYearLights(alongBottom: true)),
+          ],
           Positioned(
             left: 24,
             top: 17,

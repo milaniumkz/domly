@@ -1,0 +1,1 @@
+void setCustomerFavicon(bool enabled) {}

@@ -6,6 +6,8 @@ import '../localization/translation_controller.dart';
 import '../services/backend_api_service.dart';
 import '../services/ui_preferences.dart';
 import '../utils/stable_polling_stream.dart';
+import 'customer_favicon_stub.dart'
+    if (dart.library.html) 'customer_favicon_web.dart';
 
 class CustomerNewYear extends StatefulWidget {
   const CustomerNewYear({required this.child, super.key});
@@ -24,7 +26,9 @@ class _CustomerNewYearState extends State<CustomerNewYear> {
   late final Stream<bool> _enabled = stablePollingStream(() async {
     final config = await BackendApiService.instance
         .getMap('/app/seasonal-theme', authenticated: false);
-    return config['enabled'] == true;
+    final enabled = config['enabled'] == true;
+    if (mounted) setCustomerFavicon(enabled);
+    return enabled;
   }, interval: const Duration(seconds: 30));
 
   @override
@@ -140,7 +144,6 @@ class NewYearBanner extends StatelessWidget {
                   child: NewYearOrnaments(width: 186),
                 ),
                 const Positioned.fill(child: NewYearLights()),
-                const Positioned.fill(child: _FallingSnow()),
                 Positioned(
                   left: 17,
                   top: 17,
@@ -189,6 +192,45 @@ class NewYearBanner extends StatelessWidget {
   }
 }
 
+class NewYearPageDecoration extends StatelessWidget {
+  const NewYearPageDecoration({required this.animated, super.key});
+
+  final bool animated;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: ExcludeSemantics(
+          child: Padding(
+            padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const Positioned(
+                  left: 10,
+                  right: 10,
+                  top: 0,
+                  height: 16,
+                  child: NewYearLights(),
+                ),
+                if (animated)
+                  const _FallingSnow()
+                else
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _SnowPainter(
+                        const AlwaysStoppedAnimation(.12),
+                        dark: Theme.of(context).brightness == Brightness.dark,
+                        edgesOnly: true,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
 class _FallingSnow extends StatefulWidget {
   const _FallingSnow();
 
@@ -200,7 +242,7 @@ class _FallingSnowState extends State<_FallingSnow>
     with SingleTickerProviderStateMixin {
   late final AnimationController _motion = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 14),
+    duration: const Duration(seconds: 16),
   );
   late final AppLifecycleListener _lifecycle =
       AppLifecycleListener(onStateChange: (_) => _syncMotion());
@@ -225,7 +267,6 @@ class _FallingSnowState extends State<_FallingSnow>
         !MediaQuery.disableAnimationsOf(context) &&
         TickerMode.valuesOf(context).enabled;
     _syncMotion();
-    // Initialize the lifecycle listener after dependencies are available.
     _lifecycle;
   }
 
@@ -237,39 +278,71 @@ class _FallingSnowState extends State<_FallingSnow>
   }
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-        child: RepaintBoundary(
-          child: CustomPaint(painter: _SnowPainter(_motion)),
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: CustomPaint(
+          painter: _SnowPainter(
+            _motion,
+            dark: Theme.of(context).brightness == Brightness.dark,
+            edgesOnly: false,
+          ),
         ),
       );
 }
 
 class _SnowPainter extends CustomPainter {
-  _SnowPainter(this.motion) : super(repaint: motion);
+  _SnowPainter(this.motion, {required this.dark, required this.edgesOnly})
+      : super(repaint: motion);
+
+  static const _lanes = [
+    .025,
+    .94,
+    .08,
+    .967,
+    .18,
+    .86,
+    .035,
+    .97,
+    .91,
+    .064,
+    .31,
+    .77
+  ];
 
   final Animation<double> motion;
+  final bool dark;
+  final bool edgesOnly;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = const Color(0xAAFFF4D3);
-    for (var i = 0; i < 9; i++) {
-      final phase = (motion.value + i / 9) % 1;
-      final x =
-          size.width * (.32 + i * .076) + math.sin(phase * math.pi * 2 + i) * 6;
-      final center = Offset(x, phase * size.height);
-      final radius = 1.4 + (i % 3) * .6;
-      if (i.isEven) {
-        for (var arm = 0; arm < 3; arm++) {
-          final angle = arm * math.pi / 3;
-          final vector = Offset(math.cos(angle), math.sin(angle)) * radius;
-          canvas.drawLine(center - vector, center + vector, paint);
-        }
-      } else {
-        canvas.drawCircle(center, radius * .58, paint);
+    final paint = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 1.4;
+    for (var i = 0; i < _lanes.length; i++) {
+      final phase = (motion.value + i / _lanes.length) % 1;
+      final lane = _lanes[i];
+      final offset = edgesOnly
+          ? (i.isEven ? 8.0 + i % 3 * 4 : size.width - 8 - i % 3 * 4)
+          : size.width * lane + math.sin(phase * math.pi * 2 + i) * 5;
+      final center =
+          Offset(offset, 14 + phase * math.max(0.0, size.height - 28));
+      final radius = 3.5 + (i % 3) * 1.4;
+      paint.color = dark
+          ? const Color(0xD4EAF8F4)
+          : i % 3 == 0
+              ? const Color(0xB994651D)
+              : const Color(0xB9479387);
+      for (var arm = 0; arm < 3; arm++) {
+        final angle = arm * math.pi / 3;
+        final vector = Offset(math.cos(angle), math.sin(angle)) * radius;
+        canvas.drawLine(center - vector, center + vector, paint);
       }
+      canvas.drawCircle(center, 1.25, paint);
     }
   }
 
   @override
-  bool shouldRepaint(_SnowPainter oldDelegate) => oldDelegate.motion != motion;
+  bool shouldRepaint(_SnowPainter oldDelegate) =>
+      oldDelegate.motion != motion ||
+      oldDelegate.dark != dark ||
+      oldDelegate.edgesOnly != edgesOnly;
 }
