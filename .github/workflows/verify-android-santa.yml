@@ -26,4 +26,22 @@ jobs:
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
           "$aapt" dump badging build/app/outputs/flutter-apk/app-domly-release.apk > /tmp/domly-apk.txt
           grep "^package: name='com.domly.customer'" /tmp/domly-apk.txt
-          grep 'application-icon-.*ic_launcher_new_year' /tmp/domly-apk.txt
+          grep '^application-icon' /tmp/domly-apk.txt
+          python3 -m pip install --quiet Pillow
+          python3 - <<'PYCODE'
+          import io, re, zipfile
+          from pathlib import Path
+          from PIL import Image, ImageChops
+          badging = Path('/tmp/domly-apk.txt').read_text()
+          icon = re.search(r"^application-icon-640:'([^']+)'", badging, re.MULTILINE)
+          assert icon, 'xxxhdpi application icon not found'
+          with zipfile.ZipFile('build/app/outputs/flutter-apk/app-domly-release.apk') as apk:
+              actual = Image.open(io.BytesIO(apk.read(icon[1]))).convert('RGBA')
+          expected = Image.open('android/app/src/domly/res/mipmap-xxxhdpi/ic_launcher_new_year.png').convert('RGBA')
+          assert actual.size == expected.size, (actual.size, expected.size)
+          background = Image.new('RGBA', expected.size, 'white')
+          actual_rgb = Image.alpha_composite(background, actual).convert('RGB')
+          expected_rgb = Image.alpha_composite(background, expected).convert('RGB')
+          assert ImageChops.difference(actual_rgb, expected_rgb).getbbox() is None, 'APK icon pixels differ from approved icon'
+          print('APK icon matches the approved PNG')
+          PYCODE
