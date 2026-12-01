@@ -70,7 +70,7 @@ export async function planCleaningTeam(db: Queryable, input: {
     ) candidates
     WHERE cardinality(candidates.ids)=sizes.size
       AND candidates.free_count >= sizes.size + (SELECT COUNT(*) FROM service_orders pending
-        WHERE pending.cleaner_id IS NULL AND pending.status IN ('pending_payment','pending_assignment','waiting_cleaner')
+        WHERE pending.cleaner_id IS NULL AND NOT pending.manual_dispatch AND pending.status IN ('pending_payment','pending_assignment','waiting_cleaner')
           AND ($5::uuid IS NULL OR pending.id<>$5)
           AND NOT EXISTS(SELECT 1 FROM order_team_members tm WHERE tm.order_id=pending.id)
           AND NOT EXISTS(SELECT 1 FROM order_offers f WHERE f.order_id=pending.id AND f.status='offered' AND f.expires_at>NOW() AND pending.payable_amount<=0)

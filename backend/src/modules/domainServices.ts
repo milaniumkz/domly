@@ -573,7 +573,7 @@ export class SchedulingService {
         `SELECT o.*,${orderAreaSql('o')} AS capacity_area FROM service_orders o WHERE o.id=$1 FOR UPDATE`,
         [orderId],
       )).rows);
-      if(!order || Number(order.payable_amount??0)>0 || !['pending_assignment','waiting_cleaner'].includes(order.status))return null;
+      if(!order || order.manual_dispatch || Number(order.payable_amount??0)>0 || !['pending_assignment','waiting_cleaner'].includes(order.status))return null;
       if(order) { const team=await teamOffers(client,order,excludeCleanerIds,ttlMinutes); if(team!==undefined)return team; }
       if (!order || Number(order.payable_amount ?? 0) > 0 || order.cleaner_id || !['pending_assignment','waiting_cleaner'].includes(order.status)) return null;
       if (!order?.scheduled_date || !order.start_time || !order.end_time) {

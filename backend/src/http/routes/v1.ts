@@ -6,7 +6,7 @@ import {assertCleanerCapacity} from '../../modules/cleanerCapacity';
 import {saveCleanerVerificationDraft,cleanerVerificationFields} from '../../modules/cleanerVerificationDrafts';
 import {customerCrmRouter} from './customerCrm';
 import {refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity} from '../../modules/packageUsage';
-import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation} from '../../modules/packageTerms';
+import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation, isManuallyDispatchedCleaning, packageAllowsAddons} from '../../modules/packageTerms';
 import {apartmentNumber} from '../../modules/addressFields';
 import {rejectAreaDocument} from '../../modules/areaRejection';
 import {areaPlanEvidenceJoin,areaPlanEvidenceColumns} from '../../modules/areaPlanEvidence';
@@ -27,7 +27,7 @@ import { customerMonthlyProgress,normalizeCustomerTierRules,customerTierDiscount
 import {addonBonusPercent,topUpPendingBonus} from '../../modules/bonusPolicy';
 import {idempotent,idempotentTransaction} from '../../common/idempotency';
 import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
-import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, hasBookingLeadTime, validateBookingLeadTime} from '../../modules/bookingValidation';
+import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestSpecialCleaningDate, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
 import {revokeRealtimeSessions} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
 import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueAssistantMessage, acceptMoonChatEvent, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
@@ -1551,7 +1551,6 @@ export function buildV1Router(deps: {
     await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
     // Same lock order as assignment: cleaner before order/package.
     if(req.botOrdering)await deps.db.query("SELECT id FROM app_users WHERE role='cleaner' ORDER BY id FOR UPDATE");
-    validateBookingStart(req.body.date, req.body.startTime);
     const customerPackage = first<{ id: string; package_id: string; address_id: string; available_cleanings: number; total_cleanings: number; status: string; purchase_config: any; freeze_until?: string }>((await deps.db.query(
       `SELECT *,freeze_until::text AS freeze_until FROM customer_packages WHERE id=$1 AND customer_id=$2 FOR UPDATE`,
       [req.body.customerPackageId, req.user!.id],
@@ -1559,14 +1558,16 @@ export function buildV1Router(deps: {
     if (!customerPackage || customerPackage.status !== 'active') throw new ApiError(402, 'payment_required', 'Сначала подтвердите оплату пакета.');
     if (customerPackage.freeze_until && String(req.body.date) < String(customerPackage.freeze_until).slice(0,10)) throw new ApiError(409,'package_frozen','Пакет заморожен на выбранную дату.');
     if (customerPackage.available_cleanings <= 0) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
-    await validatePackagePeriod(deps.db,customerPackage.id,String(req.body.date),String(req.body.startTime));
     const tariff = await purchaseTariff(deps.db,customerPackage.id);
-    if (isPostRenovation(tariff)) validateBookingLeadTime(String(req.body.date),String(req.body.startTime),24);
+    const manualDispatch = isManuallyDispatchedCleaning(tariff);
+    if (manualDispatch) validateSpecialCleaningBooking(req.body.date, req.body.startTime);
+    else validateBookingStart(req.body.date, req.body.startTime);
+    await validatePackagePeriod(deps.db,customerPackage.id,String(req.body.date),String(req.body.startTime));
     const prepaid = await prepaidBookingAddons(deps.db,customerPackage);
     const prepaidIds = new Set((Array.isArray(req.body.addonsDetailed) && req.body.addonsDetailed.length ? prepaid : (customerPackage.purchase_config?.addons ?? [])).map((item:any)=>item.id));
     const requestedAddons = Array.isArray(req.body.addonsDetailed) && req.body.addonsDetailed.length
       ? req.body.addonsDetailed : (Array.isArray(req.body.addonIds) ? req.body.addonIds.map((id: string)=>({id})) : []);
-    if(req.botOrdering && isPostRenovation(tariff) && requestedAddons.length)throw new ApiError(400,'addons_not_allowed','Для уборки после ремонта допуслуги не выбираются.');
+    if(manualDispatch && !packageAllowsAddons(tariff) && requestedAddons.length)throw new ApiError(400,'addons_not_allowed','Для этого тарифа допуслуги не выбираются.');
     const tierPercent=await customerTierDiscount(deps.db,req.user!.id);
     const serviceAddress=(await deps.db.query('SELECT COALESCE(verified_area,area) AS area FROM customer_addresses WHERE id=$1',[customerPackage.address_id])).rows[0];
     const catalogAddons = requestedAddons.length
@@ -1586,19 +1587,19 @@ export function buildV1Router(deps: {
     const addonAmount = addons.reduce((sum: number, row) => sum + (row.paid_separately ? 0 : Number(row.price)*row.quantity), 0);
     let duration = await estimateCleaningDurationMinutes(deps.db, customerPackage.address_id, addons, tariff) + prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes ?? 0)),0);
     let teamPlan:CleaningTeamPlan|null=null;
-    if(Number(serviceAddress?.area??50)>250 || isPostRenovation(tariff)){
+    if(!manualDispatch && Number(serviceAddress?.area??50)>250){
       teamPlan=await planCleaningTeam(deps.db,{date:String(req.body.date),startTime:String(req.body.startTime),
-        area:Number(serviceAddress?.area??50),laborMinutes:duration,expandForTime:isPostRenovation(tariff)});
+        area:Number(serviceAddress?.area??50),laborMinutes:duration});
       if(!teamPlan)throw new ApiError(409,'slot_unavailable','На выбранное время нет свободной команды. Выберите другую дату или время.');
       duration=teamPlan.durationMinutes;
     }
-    validateBookingHours(String(req.body.startTime), duration);
+    if (!manualDispatch) validateBookingHours(String(req.body.startTime), duration);
     const end = addMinutes(String(req.body.startTime), duration);
     if(req.botOrdering && addonAmount>0)throw new ApiError(409,'addons_payment_required','Оплатите допуслуги в составе пакета до бронирования ботом.');
-    const overlappingTeam=!teamPlan && (await deps.db.query(`SELECT 1 FROM order_team_members tm JOIN service_orders so ON so.id=tm.order_id
+    const overlappingTeam=!manualDispatch && !teamPlan && (await deps.db.query(`SELECT 1 FROM order_team_members tm JOIN service_orders so ON so.id=tm.order_id
       WHERE so.status NOT IN ('cancelled','completed','draft') AND so.scheduled_date+so.start_time<$1::date+$2::time+$3::int*INTERVAL '1 minute'
       AND cleaning_end_at(so.scheduled_date,so.start_time,so.end_time,so.estimated_duration_minutes)>$1::date+$2::time LIMIT 1`,[req.body.date,req.body.startTime,duration])).rows.length>0;
-    if((req.botOrdering || overlappingTeam) && !teamPlan){
+    if(!manualDispatch && (req.botOrdering || overlappingTeam) && !teamPlan){
       const free=await deps.scheduling.availableCleaners(String(req.body.date),String(req.body.startTime),end,undefined,deps.db,true,duration,Number(serviceAddress?.area??50));
       await checkBotBookingCapacity(deps.db,req.user!.id,String(req.body.date),String(req.body.startTime),duration,free.length);
       if(addonAmount>0)throw new ApiError(409,'addons_payment_required','Оплатите допуслуги в составе пакета до бронирования ботом.');
@@ -1615,9 +1616,9 @@ export function buildV1Router(deps: {
       if (!reserved) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
       const created = first<{ id: string }>((await tx.query(
         `INSERT INTO service_orders
-         (customer_id, customer_package_id, address_id, package_id, scheduled_date, start_time, end_time, estimated_duration_minutes, addon_amount, total_amount, payable_amount, status, area)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$9,$10,$11) RETURNING *`,
-        [req.user!.id, customerPackage.id, customerPackage.address_id, customerPackage.package_id, req.body.date, req.body.startTime, end, duration, addonAmount, initialStatus,Number(serviceAddress?.area??50)],
+         (customer_id, customer_package_id, address_id, package_id, scheduled_date, start_time, end_time, estimated_duration_minutes, addon_amount, total_amount, payable_amount, status, area, manual_dispatch)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$9,$10,$11,$12) RETURNING *`,
+        [req.user!.id, customerPackage.id, customerPackage.address_id, customerPackage.package_id, req.body.date, req.body.startTime, end, duration, addonAmount, initialStatus,Number(serviceAddress?.area??50),manualDispatch],
       )).rows);
       if(teamPlan)await reserveCleaningTeam(tx,created!.id,teamPlan);
       for (const addon of addons) {
@@ -1635,14 +1636,26 @@ export function buildV1Router(deps: {
     });
     await deps.notifications.createAdminEvent({
       event: 'new_order',
-      titleRu: 'Новый заказ',
-      bodyRu: `${req.botOrdering ? 'Бот MooonAI оформил клиенту' : 'Клиент оформил'} заказ на ${req.body.date} ${req.body.startTime}.`,
+      titleRu: manualDispatch ? 'Заявка на специальную уборку' : 'Новый заказ',
+      bodyRu: manualDispatch
+        ? `${tariff.name_ru} на ${req.body.date} в ${req.body.startTime}. Передайте контакт исполнителю вручную.`
+        : `${req.botOrdering ? 'Бот MooonAI оформил клиенту' : 'Клиент оформил'} заказ на ${req.body.date} ${req.body.startTime}.`,
       targetType: 'order',
       targetId: row!.id,
       dedupeKey: `order-${row!.id}`,
     });
     await notifySpecialistAddons(deps.db,deps.notifications,row!.id);
-    const offer = addonAmount > 0 ? null : await offerNextCleanerAndNotify(row!.id);
+    if (manualDispatch) await deps.notifications.create({
+      userId: req.user!.id,
+      titleRu: 'Запись на уборку принята',
+      bodyRu: 'Исполнитель свяжется с вами, чтобы уточнить детали заказа.',
+      titleKk: 'Тазалауға жазылу қабылданды',
+      bodyKk: 'Орындаушы тапсырыс мәліметтерін нақтылау үшін сізбен байланысады.',
+      targetType: 'order',
+      targetId: row!.id,
+      dedupeKey: `special-cleaning-${row!.id}`,
+    });
+    const offer = manualDispatch || addonAmount > 0 ? null : await offerNextCleanerAndNotify(row!.id);
     return { order: row, offer };
     }, 201);
     return result;
@@ -2138,9 +2151,10 @@ export function buildV1Router(deps: {
       if (!['pending_assignment', 'waiting_cleaner', 'assigned', 'pending_payment'].includes(current.status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ уже нельзя перенести.');
       const date = req.body.date ?? req.body.scheduledDate ?? (current.scheduled_date instanceof Date ? current.scheduled_date.toISOString().slice(0,10) : String(current.scheduled_date).slice(0,10));
       const startTime = req.body.time ?? req.body.startTime ?? current.start_time;
-      validateBookingStart(date,startTime);
       const tariff=await purchaseTariff(tx,current.customer_package_id);
-      if(isPostRenovation(tariff))validateBookingLeadTime(String(date),String(startTime),24);
+      const manualDispatch = current.manual_dispatch || isManuallyDispatchedCleaning(tariff);
+      if (manualDispatch) validateSpecialCleaningBooking(date, startTime);
+      else validateBookingStart(date, startTime);
       if (current.customer_package_id) {
         await validatePackagePeriod(deps.db,current.customer_package_id,String(date),String(startTime),current.id);
         const pkg = (await tx.query('SELECT freeze_until::text AS freeze_until FROM customer_packages WHERE id=$1 FOR UPDATE',[current.customer_package_id])).rows[0];
@@ -2162,7 +2176,7 @@ export function buildV1Router(deps: {
         if(!plan || plan.requiredCleaners!==crew.length)throw new ApiError(409,'team_unavailable','Команда занята в это время. Выберите другую дату или время.');
         duration=plan.durationMinutes;
       }
-      validateBookingHours(String(startTime),duration);
+      if (!manualDispatch) validateBookingHours(String(startTime),duration);
       const endTime = addMinutes(String(startTime),duration);
       if (current.cleaner_id && !teamMembers.length) {
         await assertCleanerCapacity(tx,current.cleaner_id,date,String(startTime),endTime,duration,current.id);
@@ -2445,19 +2459,22 @@ export function buildV1Router(deps: {
       const extra=addons.filter(item=>!prepaidIds.has(item.id));
       duration=await estimateCleaningDurationMinutes(deps.db,purchase.address_id,extra,tariff)+prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes??0)),0);
     }
-    const intervals = slots.filter((start: string) => {
-      if(!isBookableStart(date,start,now)||!fitsBookingHours(start,duration)|| (isPostRenovation(tariff)&&!hasBookingLeadTime(date,start,24)))return false;
+    const manualDispatch = editedOrder?.manual_dispatch || isManuallyDispatchedCleaning(tariff);
+    if (manualDispatch && date < earliestSpecialCleaningDate(now)) return [];
+    const intervals = (manualDispatch ? specialCleaningStartTimes : slots).filter((start: string) => {
+      if (!manualDispatch && (!isBookableStart(date,start,now) || !fitsBookingHours(start,duration))) return false;
       if(!usage?.managed)return true;
       const period=bookingPeriod(usage.periods,date,start);
       if(!usage.expiryPaused&&(!period || new Date(period.ends_at).getTime()<=Date.now()))return false;
       return packageBookingCapacity(usage.periods,date,start,editedOrder?.usage_period_id,usage.expiryPaused)>0;
     }).map((start: string) => ({startTime: start, endTime: addMinutes(start, duration), durationMinutes: duration}));
+    if (manualDispatch) return intervals.map(slot => ({...slot, manualDispatch: true}));
     const slotArea=editedOrder?.labor_duration_minutes?Number(editedOrder.area):slotAddressId?Number((await deps.db.query('SELECT COALESCE(verified_area,area) area FROM customer_addresses WHERE id=$1',[slotAddressId])).rows[0]?.area??50):50;
-    if(slotArea>250 || isPostRenovation(tariff) || Number(editedOrder?.required_cleaners)>1){
+    if(slotArea>250 || Number(editedOrder?.required_cleaners)>1){
       const required=editedOrder?(await deps.db.query<{cleaner_id:string}>("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND cleaner_id IS NOT NULL",[editedOrder.id])).rows.map(r=>r.cleaner_id):[];
       const planned=await Promise.all(intervals.map(async interval=>{
         const plan=await planCleaningTeam(deps.db,{date,startTime:interval.startTime,area:slotArea,laborMinutes:duration,
-          expandForTime:isPostRenovation(tariff),excludeOrderId:editedOrder?.id,requiredCleanerIds:required,
+          excludeOrderId:editedOrder?.id,requiredCleanerIds:required,
           zoneId:req.query.zoneId?String(req.query.zoneId):undefined});
         return plan && (!required.length || plan.requiredCleaners===required.length)?{startTime:interval.startTime,endTime:plan.endTime,durationMinutes:plan.durationMinutes,
           laborDurationMinutes:plan.laborMinutes,requiredCleaners:plan.requiredCleaners,cleanersCount:plan.requiredCleaners}:null;

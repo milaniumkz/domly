@@ -40,6 +40,17 @@ class PackageCatalogUtils {
         source['allowAddons'] != false;
   }
 
+  static Map<String, dynamic> specialInfo(Map<String, dynamic> package) => {
+        'title': displayName(package),
+        'shortInfo': package['shortInfo'] ?? '',
+        'fullInfo': [package['fullInfo'], package['importantInfo']]
+            .whereType<String>()
+            .where((text) => text.trim().isNotEmpty)
+            .toSet()
+            .join('\n\n'),
+        if (package['features'] is List) 'features': package['features'],
+      };
+
   static bool isSpecialPackage(Map<String, dynamic>? package) {
     if (package == null) {
       return false;

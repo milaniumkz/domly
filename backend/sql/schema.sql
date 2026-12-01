@@ -2118,3 +2118,5 @@ CREATE TABLE IF NOT EXISTS admin_notice_reviews (
  reviewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
  PRIMARY KEY(admin_id,notice_kind,entity_id)
 );
+
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS manual_dispatch BOOLEAN NOT NULL DEFAULT FALSE;

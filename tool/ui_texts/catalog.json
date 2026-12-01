@@ -700,6 +700,13 @@
     ]
   },
   {
+    "key": "t_c4fcb709179cea7e",
+    "source": "{p0} ₸/м²",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
     "key": "t_9bbf5d259291fc62",
     "source": "{p0} ₸/мес",
     "locations": [
@@ -4274,6 +4281,13 @@
     ]
   },
   {
+    "key": "t_a61666c25677380d",
+    "source": "Запись принята",
+    "locations": [
+      "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
     "key": "t_307b94aec7d3796f",
     "source": "Запланировано",
     "locations": [
@@ -4796,6 +4810,21 @@
     "source": "Исполнитель будет назначен",
     "locations": [
       "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_3707e8b1a00018e0",
+    "source": "Исполнитель свяжется с вами",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/screens/client/orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_650b51b6e25839f6",
+    "source": "Исполнитель свяжется с вами, чтобы уточнить детали заказа.",
+    "locations": [
+      "lib/ui/customer_home_reference.dart"
     ]
   },
   {

@@ -257,6 +257,8 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
       'features': package['features'] is List
           ? List<String>.from(package['features'] as List)
           : null,
+      if (PackageCatalogUtils.isSpecialPackage(package))
+        ...PackageCatalogUtils.specialInfo(package),
     };
     await InfoDialog.showFromConfig(
       context,
@@ -563,6 +565,9 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
             .toList();
 
     merged.sort((a, b) {
+      final group = (PackageCatalogUtils.isSpecialPackage(a) ? 1 : 0)
+          .compareTo(PackageCatalogUtils.isSpecialPackage(b) ? 1 : 0);
+      if (group != 0) return group;
       final aOrder =
           PackageCatalogUtils.numValue(a['sortOrder'])?.toInt() ?? 999;
       final bOrder =
@@ -1401,14 +1406,18 @@ class _PackagePickerCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          ...packages.map(
-            (package) {
+          ...packages.asMap().entries.map(
+            (entry) {
+              final package = entry.value;
+              final startsSpecialGroup = entry.key > 0 &&
+                  PackageCatalogUtils.isSpecialPackage(package) &&
+                  !PackageCatalogUtils.isSpecialPackage(packages[entry.key - 1]);
               final packageId = package['id']?.toString() ?? '';
               return Padding(
                 key: packageId.isEmpty
                     ? null
                     : packageKeys.putIfAbsent(packageId, GlobalKey.new),
-                padding: const EdgeInsets.only(bottom: 10),
+                padding: EdgeInsets.only(top: startsSpecialGroup ? 14 : 0, bottom: 10),
                 child: _PackageOptionRow(
                   package: package,
                   selected: packageId == selectedPackageId,

@@ -119,6 +119,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
             .map((item) => Map<String, dynamic>.from(item))
             .toList();
     merged.sort((a, b) {
+      final group = (PackageCatalogUtils.isSpecialPackage(a) ? 1 : 0)
+          .compareTo(PackageCatalogUtils.isSpecialPackage(b) ? 1 : 0);
+      if (group != 0) return group;
       final aOrder =
           PackageCatalogUtils.numValue(a['sortOrder'])?.toInt() ?? 999;
       final bOrder =
@@ -260,14 +263,21 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                               child: ListView.separated(
                                 shrinkWrap: true,
                                 itemCount: packages.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(height: 10),
+                                separatorBuilder: (_, index) => SizedBox(
+                                  height: !PackageCatalogUtils.isSpecialPackage(packages[index]) &&
+                                      PackageCatalogUtils.isSpecialPackage(packages[index + 1])
+                                      ? 24 : 10,
+                                ),
                                 itemBuilder: (context, index) {
                                   TranslationScope.watch(context);
                                   final package = packages[index];
                                   final packageName =
                                       PackageCatalogUtils.displayName(package);
-                                  final frequency =
+                                  final special = PackageCatalogUtils.isSpecialPackage(package);
+                                  final rate = PackageCatalogUtils.numValue(package['pricePerM2']);
+                                  final frequency = special && rate != null
+                                      ? '$rate ₸/м²'
+                                      :
                                       PackageCatalogUtils.isQuarterlyPackage(
                                     package,
                                   )
@@ -330,6 +340,15 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                                 ],
                                               ),
                                             ),
+                                            if (special)
+                                              IconButton(
+                                                tooltip: 'Информация'.tr(),
+                                                icon: const Icon(Icons.info_outline),
+                                                onPressed: () => InfoDialog.showFromConfig(
+                                                  sheetContext,
+                                                  config: PackageCatalogUtils.specialInfo(package),
+                                                ),
+                                              ),
                                             const SizedBox(width: 12),
                                             Icon(
                                               Icons.arrow_forward_ios_rounded,
@@ -1990,6 +2009,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                         key: DomlyTutorialTargets.clientCleaningPager,
                                         index: page, count: cleanings.length, onChanged: changePage),
                                       scene: scene,
+                                      manualDispatch: target['manualDispatch'] == true,
                                       primaryKey: DomlyTutorialTargets
                                           .clientOrderButton,
                                       onAction: act,
@@ -3160,6 +3180,9 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         slot['orderStatus'] == 'pending_payment' ||
         slot['paymentStatus'] == 'pending_invoice') {
       return 'Ожидание оплаты';
+    }
+    if (slot['manualDispatch'] == true && slot['status'] == 'pending_assignment') {
+      return 'Исполнитель свяжется с вами';
     }
     final status = (slot['status'] ?? '').toString().trim().toLowerCase();
     final cleanerName = (slot['cleanerName'] ?? '').toString().trim();

@@ -14,12 +14,16 @@ export function isPostRenovation(pkg: any): boolean {
   return pkg?.features?.systemKey === 'post_renovation';
 }
 
+export function isManuallyDispatchedCleaning(pkg: any): boolean {
+  return isPostRenovation(pkg) || pkg?.features?.systemKey === 'general_cleaning';
+}
+
 export function packageAllowsAddons(pkg: any): boolean {
   return pkg.features?.systemKey !== 'post_renovation' && pkg.features?.allowAddons !== false;
 }
 
 export function publicCatalogPackage(pkg: any) {
-  return {...pkg, features: {...pkg.features, allowAddons: packageAllowsAddons(pkg), ...(Number(pkg.months)===3?{allowEarlyUsage:true,monthlyUnusedCleaningsExpire:true}:{}), ...(isPostRenovation(pkg) ? {minutesPerM2:25, minimumBookingLeadHours:24} : {})}, consentVersion: packageConsentVersion(pkg)};
+  return {...pkg, features: {...pkg.features, allowAddons: packageAllowsAddons(pkg), ...(Number(pkg.months)===3?{allowEarlyUsage:true,monthlyUnusedCleaningsExpire:true}:{}), ...(isPostRenovation(pkg) ? {minutesPerM2:25, minimumBookingLeadHours:24} : {}), ...(isManuallyDispatchedCleaning(pkg) ? {minimumBookingLeadDays:2} : {})}, consentVersion: packageConsentVersion(pkg)};
 }
 
 export function acceptPackageTerms(pkg: any, version: unknown) {

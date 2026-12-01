@@ -2608,7 +2608,8 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
                                               ),
                                             ),
                                           ),
-                                          if ((slot['availableCleaners'] ?? 0)
+                                          if (slot['manualDispatch'] != true &&
+                                              (slot['availableCleaners'] ?? 0)
                                               is num)
                                             Text(
                                               "{p0} исполн.".tr(params: {

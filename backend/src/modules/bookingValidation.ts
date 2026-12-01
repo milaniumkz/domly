@@ -68,3 +68,21 @@ export function validateBookingLeadTime(date: string, time: string, leadHours: n
     throw new ApiError(400, 'renovation_booking_24_hours', 'Уборку после ремонта можно заказать не менее чем за 24 часа до начала. Выберите более позднее время.');
   }
 }
+
+export const specialCleaningStartTimes = ['09:00', '10:00', '11:00', '12:00'] as const;
+
+export function earliestSpecialCleaningDate(now = Date.now()): string {
+  return earliestBookingDate(now + 24 * 60 * 60 * 1000);
+}
+
+export function validateSpecialCleaningBooking(date: unknown, time: unknown, now = Date.now()) {
+  const day = String(date ?? '');
+  if (!isBookableDate(day, now) || day < earliestSpecialCleaningDate(now)) {
+    throw new ApiError(400, 'special_cleaning_from_day_after_tomorrow',
+      'Специальную уборку можно забронировать начиная с послезавтра.');
+  }
+  if (!/^(09|10|11|12):00(?::00)?$/.test(String(time ?? ''))) {
+    throw new ApiError(400, 'special_cleaning_start_time',
+      'Для специальной уборки выберите 09:00, 10:00, 11:00 или 12:00.');
+  }
+}
