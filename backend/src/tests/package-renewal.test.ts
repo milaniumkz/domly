@@ -10,8 +10,8 @@ test('renewal messages use the renewal text, not the abandoned-payment prompt',a
  const old={enabled:env.moonAiEnabled,key:env.moonAiRestApiKey,org:env.moonAiOrganizationId,agent:env.moonAiAgentId};
  Object.assign(env,{moonAiEnabled:true,moonAiRestApiKey:'fixture',moonAiOrganizationId:'1',moonAiAgentId:'2'});
  const sent:any[]=[];
- try{await sendMessengerFollowup({id:randomUUID(),kind:'package_renewal',text:packageRenewalText,phone:'+77000000001'},async(url:any,input:any)=>{
-  if(input.method==='GET')return new Response(JSON.stringify({results:[{id:'fixture',channel_type:'whatsapp_business',metadata:{phone_number:'77000000001'},status:'active',free_form_window_expires_at:new Date(Date.now()+3600000).toISOString()}]}));
+ try{await sendMessengerFollowup({id:randomUUID(),kind:'package_renewal',text:packageRenewalText,phone:'+12025550101'},async(url:any,input:any)=>{
+  if(input.method==='GET')return new Response(JSON.stringify({results:[{id:'fixture',channel_type:'whatsapp_business',metadata:{phone_number:'12025550101'},status:'active',free_form_window_expires_at:new Date(Date.now()+3600000).toISOString()}]}));
   if(input.method==='POST'){sent.push(JSON.parse(input.body));return new Response(JSON.stringify({id:'fixture-message'}));}
   return new Response('{}');
  });assert.equal(sent.length,1);assert.ok(sent[0].data.text.includes(packageRenewalText));assert.equal(sent[0].data.text.includes('не завершена'),false);
