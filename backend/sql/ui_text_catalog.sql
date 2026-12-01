@@ -343,7 +343,7 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_dd203abfe266ab39','Выбрано','Таңдалған','Выбрано','["lib/screens/client/orders_screen.dart","lib/screens/client/package_calendar_screen.dart"]'::jsonb),
 ('t_03385a2733011cf1','Выбрано {p0}. После сохранения останется: {p1}','Таңдалды: {p0}. Сақтағаннан кейін қалады: {p1}','Выбрано {p0}. После сохранения останется: {p1}','["lib/screens/client/package_calendar_screen.dart"]'::jsonb),
 ('t_2bab74d0b428b228','Выбрано: {p0}','Таңдалды: {p0}','Выбрано: {p0}','["lib/screens/client/package_calendar_screen.dart"]'::jsonb),
-('t_e57aab5c64431737','Выбрать время','Уақытты таңдау','Выбрать время','["lib/screens/client/package_calendar_screen.dart"]'::jsonb),
+('t_e57aab5c64431737','Выбрать время','Уақытты таңдау','Выбрать время','["lib/screens/client/package_calendar_screen.dart","lib/ui/special_cleaning_booking_picker.dart"]'::jsonb),
 ('t_642d36dd1ae6b9ec','Выбрать дату','Күнді таңдау','Выбрать дату','["lib/screens/client/client_home_screen.dart"]'::jsonb),
 ('t_e9b09d709dad0d9a','Выбрать дату и время','Күн мен уақытты таңдау','Выбрать дату и время','["lib/screens/client/orders_screen.dart","lib/ui/customer_home_reference.dart"]'::jsonb),
 ('t_787eebe953be12b0','Выбрать даты','Күндерді таңдау','Выбрать даты','["lib/screens/client/client_home_screen.dart"]'::jsonb),

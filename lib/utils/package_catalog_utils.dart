@@ -36,7 +36,7 @@ class PackageCatalogUtils {
       if (metadata is Map) ...Map<String, dynamic>.from(metadata),
       ...package,
     };
-    return source['systemKey'] != 'post_renovation' &&
+    return !requiresSpecialBooking(source) &&
         source['allowAddons'] != false;
   }
 
@@ -50,6 +50,9 @@ class PackageCatalogUtils {
             .join('\n\n'),
         if (package['features'] is List) 'features': package['features'],
       };
+
+  static bool requiresSpecialBooking(Map<String, dynamic>? package) =>
+      const {'general_cleaning', 'post_renovation'}.contains(package?['systemKey']);
 
   static bool isSpecialPackage(Map<String, dynamic>? package) {
     if (package == null) {

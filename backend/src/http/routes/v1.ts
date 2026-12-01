@@ -5,7 +5,7 @@ import {planCleaningTeam,reserveCleaningTeam,CleaningTeamPlan,teamDurationAfterA
 import {assertCleanerCapacity} from '../../modules/cleanerCapacity';
 import {saveCleanerVerificationDraft,cleanerVerificationFields} from '../../modules/cleanerVerificationDrafts';
 import {customerCrmRouter} from './customerCrm';
-import {refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity} from '../../modules/packageUsage';
+import {refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity,paidMonthBoundary} from '../../modules/packageUsage';
 import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation, isManuallyDispatchedCleaning, packageAllowsAddons} from '../../modules/packageTerms';
 import {apartmentNumber} from '../../modules/addressFields';
 import {rejectAreaDocument} from '../../modules/areaRejection';
@@ -370,17 +370,29 @@ export function buildV1Router(deps: {
       bonusAmount: payment.bonus_amount,
       provider: payment.provider,
     });
+    let bookingExpired = false;
     if (payment.customer_package_id) {
-      await deps.db.query(
+      const activated = await deps.db.query(
         `UPDATE customer_packages
          SET status='active', purchase_payment_id=COALESCE(purchase_payment_id, $2), updated_at=NOW()
-         WHERE id=$1`,
+         WHERE id=$1 RETURNING purchase_config`,
         [payment.customer_package_id, payment.id],
       );
-      await refreshPackageUsage(deps.db,payment.customer_package_id);
+      const packageUsage = await refreshPackageUsage(deps.db,payment.customer_package_id);
       payment.appliedPromotions = await applyPackagePromotions(payment);
       await qualifyReferral(deps.db, payment);
       payment.qualityCheck = await ensurePackageQualityCheck(deps.db, deps.notifications, payment.customer_package_id);
+      const booking = activated.rows[0]?.purchase_config?.selectedBooking;
+      if (booking) {
+        bookingExpired = Date.parse(`${booking.date}T${booking.startTime}:00+05:00`) <= Date.now() ||
+          (packageUsage.managed && !packageUsage.expiryPaused && !bookingPeriod(packageUsage.periods, booking.date, booking.startTime));
+        if (!bookingExpired) {
+          await createOrder({
+            user: {id: payment.customer_id},
+            body: {customerPackageId: payment.customer_package_id, date: booking.date, startTime: booking.startTime},
+          }, booking.selectedAt);
+        }
+      }
     }
     const preorderId = payment.payload?.preorderId;
     if (preorderId) {
@@ -402,7 +414,7 @@ export function buildV1Router(deps: {
       await deps.notifications.create({
         userId: payment.customer_id,
         titleRu: 'Оплата подтверждена',
-        bodyRu: 'Платёж подтверждён.',
+        bodyRu: bookingExpired ? 'Оплата подтверждена. Выбранное время прошло. Выберите новую дату и время в приложении.' : 'Платёж подтверждён.',
         targetType: payment.order_id ? 'order' : 'package',
         targetId: payment.order_id ?? payment.customer_package_id ?? '',
         dedupeKey: `payment-paid-${payment.id}`,
@@ -868,7 +880,7 @@ export function buildV1Router(deps: {
     const paused=new Set<string>();
     for(const pkg of active)if((await refreshPackageUsage(deps.db,pkg.id)).expiryPaused)paused.add(pkg.id);
     ok(res, (await deps.db.query(
-      `SELECT cp.*, p.name_ru, p.name_kk, p.description_ru, p.description_kk, p.cleaning_count, p.months, a.city, a.street, a.house, a.apartment, COALESCE(a.verified_area,a.area) AS address_area
+      `SELECT cp.*, p.name_ru, p.name_kk, p.description_ru, p.description_kk, p.cleaning_count, p.months, p.features->>'systemKey' AS system_key, a.city, a.street, a.house, a.apartment, COALESCE(a.verified_area,a.area) AS address_area
        FROM customer_packages cp
        JOIN catalog_packages p ON p.id=cp.package_id
        LEFT JOIN customer_addresses a ON a.id=cp.address_id
@@ -1488,6 +1500,16 @@ export function buildV1Router(deps: {
     ok(res, { kaspi: Boolean(env.moonAiEnabled && env.moonAiChannelUrl && env.moonAiChannelApiKey), online: bccReady(),onlineTest:bccConfig().test });
   }));
 
+  router.get('/packages/:id/booking-options', auth(['customer']), asyncHandler(async (req,res) => {
+    const {rows: [pkg]} = await deps.db.query('SELECT features,months FROM catalog_packages WHERE id=$1 AND active=TRUE',[req.params.id]);
+    if (!isManuallyDispatchedCleaning(pkg)) throw new ApiError(404,'not_found','Тариф не найден.');
+    const now = new Date();
+    const deadline = paidMonthBoundary(now, Number(pkg.months));
+    const localDeadline = new Date(deadline.getTime() + 5 * 3600000).toISOString();
+    ok(res, {firstDate: earliestSpecialCleaningDate(now.getTime()), startTimes: specialCleaningStartTimes,
+      lastDate: localDeadline.slice(0,10), lastDateStartTimes: specialCleaningStartTimes.filter(time => time < localDeadline.slice(11,16))});
+  }));
+
   const purchasePackage = async (req: any) => {
     if (req.body.paymentMethod === 'online' && !bccReady()) throw new ApiError(503, 'online_payment_unavailable', 'Онлайн-оплата пока недоступна. Выберите Kaspi.kz.');
     const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number; name_ru: string; features: any }>((await deps.db.query(
@@ -1496,6 +1518,18 @@ export function buildV1Router(deps: {
     )).rows);
     if (!pkg) throw new ApiError(404, 'not_found', 'Пакет не найден.');
     acceptPackageTerms(pkg, req.body.acceptedTermsVersion);
+    let selectedBooking: {date: string; startTime: string; selectedAt: number} | undefined;
+    if (isManuallyDispatchedCleaning(pkg) && (!req.botOrdering || req.body.selectedBooking != null)) {
+      const selectedAt = Date.now();
+      const booking = req.body.selectedBooking;
+      if (!booking) throw new ApiError(400,'special_cleaning_booking_required','Выберите дату и время уборки перед оплатой. Если календарь не открылся, оформите заказ на domly.kz.');
+      validateSpecialCleaningBooking(booking?.date, booking?.startTime, selectedAt);
+      selectedBooking = {date: String(booking.date), startTime: String(booking.startTime).slice(0,5), selectedAt};
+      if (Date.parse(`${selectedBooking.date}T${selectedBooking.startTime}:00+05:00`) >=
+          paidMonthBoundary(new Date(selectedAt), Number(pkg.months)).getTime()) {
+        throw new ApiError(400,'package_period_expired','Выберите дату в пределах срока пакета.');
+      }
+    }
     const address = first<{ id: string; area: string; verified_area: string | null; city: string; settlement: string | null; street: string; house: string; apartment: string | null }>((await deps.db.query(
       `SELECT * FROM customer_addresses WHERE id=$1 AND user_id=$2`,
       [req.body.addressId, req.user!.id],
@@ -1507,7 +1541,7 @@ export function buildV1Router(deps: {
     const customerPackage = first((await deps.db.query(
       `INSERT INTO customer_packages (customer_id, package_id, address_id, total_cleanings, available_cleanings, months, status, purchase_config)
        VALUES ($1,$2,$3,$4,$4,$5,'pending_payment',$6) RETURNING *`,
-      [req.user!.id, pkg.id, address.id, quote.cleaningCount, pkg.months, {...quote,addressSnapshot:address,termsAcceptance}],
+      [req.user!.id, pkg.id, address.id, quote.cleaningCount, pkg.months, {...quote,addressSnapshot:address,termsAcceptance,selectedBooking}],
     )).rows);
     const payment = await deps.payments.createPayment({
       customerId: req.user!.id,
@@ -1546,9 +1580,10 @@ export function buildV1Router(deps: {
   };
   router.post('/packages/purchase', auth(['customer']), idempotent(deps.db,'package_purchase'), asyncHandler(async(req,res)=>{ok(res,await purchasePackage(req));}));
 
-  const createOrder = async (req: any) => {
+  const createOrder = async (req: any, selectedAt?: number) => {
     const result = await idempotentTransaction(deps.db, req, async () => {
-    await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
+    // A paid special booking already holds its package lock and uses no cleaner capacity.
+    if (selectedAt === undefined) await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
     // Same lock order as assignment: cleaner before order/package.
     if(req.botOrdering)await deps.db.query("SELECT id FROM app_users WHERE role='cleaner' ORDER BY id FOR UPDATE");
     const customerPackage = first<{ id: string; package_id: string; address_id: string; available_cleanings: number; total_cleanings: number; status: string; purchase_config: any; freeze_until?: string }>((await deps.db.query(
@@ -1557,7 +1592,7 @@ export function buildV1Router(deps: {
     )).rows);
     const tariff = await purchaseTariff(deps.db,customerPackage?.id);
     const manualDispatch = isManuallyDispatchedCleaning(tariff);
-    if (manualDispatch) validateSpecialCleaningBooking(req.body.date, req.body.startTime);
+    if (manualDispatch) validateSpecialCleaningBooking(req.body.date, req.body.startTime, selectedAt);
     else validateBookingStart(req.body.date, req.body.startTime);
     if (!customerPackage || customerPackage.status !== 'active') throw new ApiError(402, 'payment_required', 'Сначала подтвердите оплату пакета.');
     if (customerPackage.freeze_until && String(req.body.date) < String(customerPackage.freeze_until).slice(0,10)) throw new ApiError(409,'package_frozen','Пакет заморожен на выбранную дату.');
@@ -2241,6 +2276,7 @@ export function buildV1Router(deps: {
       if(!order)throw new ApiError(404,'not_found','Заказ не найден.');
       if(req.user!.role==='cleaner'&&!(await deps.db.query('SELECT domly_order_has_cleaner($1,$2) allowed',[order.id,req.user!.id])).rows[0]?.allowed)throw new ApiError(403,'forbidden','Нет доступа к заказу.');
       if(['completed','cancelled'].includes(order.status))throw new ApiError(409,'order_not_editable','Этот заказ нельзя изменить.');
+      if (order.manual_dispatch) throw new ApiError(400,'package_addons_unavailable','Все услуги этого тарифа уже входят в стоимость.');
       const selected=req.body.addonsDetailed;
       if(!Array.isArray(selected)||!selected.length||selected.length>100)throw new ApiError(400,'invalid_addons','Выберите доп. услуги.');
       const catalog=(await deps.db.query<any>('SELECT * FROM catalog_addons WHERE active=TRUE')).rows;

@@ -1,3 +1,4 @@
+import '../../ui/special_cleaning_booking_picker.dart';
 import '../../ui/package_consent_dialog.dart';
 import '../../services/backend_api_service.dart';
 import '../../theme/domly_palette.dart';
@@ -1060,6 +1061,13 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
       });
       final price = (quote['monthlyPrice'] as num).round();
       if (!mounted) return;
+      ({String date, String startTime})? selectedBooking;
+      if (PackageCatalogUtils.requiresSpecialBooking(package)) {
+        selectedBooking = await showSpecialCleaningBookingPicker(
+          context, package['id'].toString(),
+        );
+        if (!mounted || selectedBooking == null) return;
+      }
       final paymentSelection = isDebugAutoSubmit
           ? const DomlyPaymentSelection(
               method: DomlyPaymentMethod.kaspi,
@@ -1099,6 +1107,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
           packageId: package['id']?.toString(),
           pricingMode: 'package_catalog',
           acceptedTermsVersion: acceptedTermsVersion,
+          selectedBooking: selectedBooking,
           cleaningsPerMonth: PackageCatalogUtils.cleaningsPerMonth(
             package,
             quarterlyVisitsPerMonth: _quarterlyVisitsPerMonth,

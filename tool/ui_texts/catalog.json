@@ -2233,7 +2233,8 @@
     "key": "t_e57aab5c64431737",
     "source": "Выбрать время",
     "locations": [
-      "lib/screens/client/package_calendar_screen.dart"
+      "lib/screens/client/package_calendar_screen.dart",
+      "lib/ui/special_cleaning_booking_picker.dart"
     ]
   },
   {

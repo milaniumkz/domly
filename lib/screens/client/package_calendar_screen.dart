@@ -1004,16 +1004,18 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
                                                         ]),
                                               ),
                                               const SizedBox(height: 6),
-                                              DomlySecondaryButton(
-                                                label: 'Допы',
-                                                onPressed: _submitting
-                                                    ? null
-                                                    : () =>
-                                                        _chooseAddonsForDate(
-                                                          entry.key,
-                                                        ),
-                                              ),
-                                              const SizedBox(height: 6),
+                                              if (!PackageCatalogUtils.requiresSpecialBooking(subscription)) ...[
+                                                DomlySecondaryButton(
+                                                  label: 'Допы',
+                                                  onPressed: _submitting
+                                                      ? null
+                                                      : () =>
+                                                          _chooseAddonsForDate(
+                                                            entry.key,
+                                                          ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                              ],
                                               Align(
                                                 alignment:
                                                     Alignment.centerRight,

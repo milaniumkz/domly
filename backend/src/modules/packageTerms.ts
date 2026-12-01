@@ -19,7 +19,7 @@ export function isManuallyDispatchedCleaning(pkg: any): boolean {
 }
 
 export function packageAllowsAddons(pkg: any): boolean {
-  return pkg.features?.systemKey !== 'post_renovation' && pkg.features?.allowAddons !== false;
+  return !isManuallyDispatchedCleaning(pkg) && pkg.features?.allowAddons !== false;
 }
 
 export function publicCatalogPackage(pkg: any) {
