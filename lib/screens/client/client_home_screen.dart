@@ -4282,7 +4282,10 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: festive && index == 0
-                            ? const NewYearBanner()
+                            ? TickerMode(
+                                enabled: _currentPage == 0,
+                                child: const NewYearBanner(),
+                              )
                             : PromoBannerCard(
                                 banner: banners[index - (festive ? 1 : 0)],
                               ),

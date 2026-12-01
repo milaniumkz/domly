@@ -75,35 +75,18 @@ class NewYearLights extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-        child: CustomPaint(painter: _LightsPainter(alongBottom)),
+        child: Align(
+          alignment: alongBottom ? Alignment.bottomCenter : Alignment.topCenter,
+          child: SizedBox(
+            width: double.infinity,
+            height: 22,
+            child: _WinterPaint(
+              period: const Duration(seconds: 12),
+              painter: _GarlandPainter.new,
+            ),
+          ),
+        ),
       );
-}
-
-class _LightsPainter extends CustomPainter {
-  const _LightsPainter(this.alongBottom);
-
-  final bool alongBottom;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bulb = Paint()..color = const Color(0xFFFFF3CD);
-    final glow = Paint()
-      ..color = const Color(0x88FFCD72)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
-    for (var index = 0; index < 13; index++) {
-      final fraction = index / 12;
-      final x = 12 + fraction * (size.width - 24);
-      final dip = math.sin(fraction * math.pi) * 6;
-      final y = (alongBottom ? size.height - 15 : 5) + dip;
-      final center = Offset(x, y);
-      canvas.drawCircle(center, 3.1, glow);
-      canvas.drawCircle(center, index % 3 == 0 ? 1.4 : 1, bulb);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_LightsPainter oldDelegate) =>
-      oldDelegate.alongBottom != alongBottom;
 }
 
 class NewYearBanner extends StatelessWidget {
@@ -196,41 +179,48 @@ class NewYearPageDecoration extends StatelessWidget {
   const NewYearPageDecoration({super.key});
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-        child: ExcludeSemantics(
-          child: Padding(
-            padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                const Positioned(
-                  left: 10,
-                  right: 10,
-                  top: 0,
-                  height: 16,
-                  child: NewYearLights(),
-                ),
-                const _FallingSnow(),
-              ],
-            ),
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _WinterPaint(
+                period: const Duration(seconds: 54),
+                painter: (motion) => _SnowPainter(motion, dark: dark),
+              ),
+              const Positioned(
+                left: 10,
+                right: 10,
+                top: 0,
+                height: 22,
+                child: NewYearLights(),
+              ),
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
-class _FallingSnow extends StatefulWidget {
-  const _FallingSnow();
+class _WinterPaint extends StatefulWidget {
+  const _WinterPaint({required this.period, required this.painter});
+
+  final Duration period;
+  final CustomPainter Function(Animation<double>) painter;
 
   @override
-  State<_FallingSnow> createState() => _FallingSnowState();
+  State<_WinterPaint> createState() => _WinterPaintState();
 }
 
-class _FallingSnowState extends State<_FallingSnow>
+class _WinterPaintState extends State<_WinterPaint>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _motion = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 54),
-  );
+  late final AnimationController _motion =
+      AnimationController(vsync: this, duration: widget.period);
   late final AppLifecycleListener _lifecycle =
       AppLifecycleListener(onStateChange: (_) => _syncMotion());
 
@@ -267,12 +257,68 @@ class _FallingSnowState extends State<_FallingSnow>
   @override
   Widget build(BuildContext context) => RepaintBoundary(
         child: CustomPaint(
-          painter: _SnowPainter(
-            _motion,
-            dark: Theme.of(context).brightness == Brightness.dark,
+          painter: widget.painter(
+            _motionAllowed ? _motion : const AlwaysStoppedAnimation(0.0),
           ),
         ),
       );
+}
+
+class _GarlandPainter extends CustomPainter {
+  _GarlandPainter(this.motion) : super(repaint: motion);
+
+  final Animation<double> motion;
+
+  static const _colors = [
+    Color(0xFFEA4B50),
+    Color(0xFFFFB13D),
+    Color(0xFF278DE5),
+    Color(0xFF23AD6F),
+    Color(0xFFA65CDF),
+  ];
+  static const _bulbCount = 14;
+
+  Offset _center(Size size, int index) {
+    final fraction = index / (_bulbCount - 1);
+    return Offset(
+        6 + fraction * (size.width - 12), 5 + math.sin(fraction * math.pi) * 8);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final wire = Path()..moveTo(0, 4);
+    for (var i = 0; i < _bulbCount; i++) {
+      final center = _center(size, i);
+      wire.lineTo(center.dx, center.dy - 2);
+    }
+    wire.lineTo(size.width, 4);
+    canvas.drawPath(
+      wire,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .85
+        ..color = const Color(0x66366A57),
+    );
+    final halo = Paint()
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
+    final bulb = Paint();
+    final highlight = Paint()..color = const Color(0xFFFEFFF5);
+    for (var i = 0; i < _bulbCount; i++) {
+      final color = _colors[i % _colors.length];
+      final center = _center(size, i);
+      final phase = motion.value * (3 + i % 2) * math.pi * 2 + i * 2.4;
+      final brightness = (1 + math.sin(phase)) / 2;
+      halo.color = color.withValues(alpha: .30 + brightness * .48);
+      bulb.color = color.withValues(alpha: .68 + brightness * .32);
+      canvas.drawCircle(center, 4.5 + brightness * 1.5, halo);
+      canvas.drawCircle(center, 2.4 + brightness * .45, bulb);
+      canvas.drawCircle(center.translate(-.6, -.6), .7, highlight);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GarlandPainter oldDelegate) =>
+      oldDelegate.motion != motion;
 }
 
 class _SnowPainter extends CustomPainter {
