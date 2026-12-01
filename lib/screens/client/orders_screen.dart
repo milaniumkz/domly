@@ -2339,6 +2339,9 @@ class _OrdersScreenState extends State<OrdersScreen>
         slot['paymentStatus'] == 'pending_invoice') {
       return 'Ожидание оплаты';
     }
+    if (slot['manualDispatch'] == true && slot['status'] == 'pending_assignment') {
+      return 'Исполнитель свяжется с вами';
+    }
     final status = (slot['status'] ?? '').toString().trim().toLowerCase();
     final cleanerName = (slot['cleanerName'] ?? '').toString().trim();
     final assignmentStatus =
@@ -3049,7 +3052,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                                             ),
                                           ),
                                         ),
-                                        Text('Исполнителей: {p0}'.tr(params: {
+                                        if (item['manualDispatch'] != true)
+                                          Text('Исполнителей: {p0}'.tr(params: {
                                           'p0':
                                               '${item['availableCleaners'] ?? 0}'
                                         })),

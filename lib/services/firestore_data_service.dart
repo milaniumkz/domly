@@ -620,7 +620,8 @@ class FirestoreDataService {
     final date = (item['scheduled_date'] ?? '').toString();
     final start = (item['start_time'] ?? '').toString();
     final end = (item['end_time'] ?? '').toString();
-    final time = cleaningTimeRange(start, end,
+    final manualDispatch = item['manual_dispatch'] == true;
+    final time = manualDispatch ? start.split(':').take(2).join(':') : cleaningTimeRange(start, end,
         date: date, durationMinutes: item['estimated_duration_minutes']);
     final address = [
       item['settlement'],
@@ -633,6 +634,7 @@ class FirestoreDataService {
     return {
       'id': item['id'],
       'orderId': item['id'],
+      'manualDispatch': manualDispatch,
       'customerPackageId': item['customer_package_id'],
       'subscriptionId': item['customer_package_id'],
       'packageId': item['package_id'],
@@ -10447,7 +10449,7 @@ class FirestoreDataService {
       final end = (slot['endTime'] ?? '').toString();
       return {
         ...slot,
-        'time': cleaningTimeRange(start, end,
+        'time': slot['manualDispatch'] == true ? start : cleaningTimeRange(start, end,
             date: dateKey, durationMinutes: slot['durationMinutes']),
         'availableCleaners': _num(slot['cleanersCount']).toInt(),
         'totalDurationMinutes': _num(slot['durationMinutes']).toInt(),

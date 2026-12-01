@@ -148,7 +148,7 @@ workers.push(new Worker('maintenance', async (job) => {
      RETURNING order_id, cleaner_id`,
   )).rows;
   const waiting=(await db.query<{id:string}>(`SELECT o.id FROM service_orders o
-    WHERE o.status IN ('pending_assignment','waiting_cleaner') AND o.cleaner_id IS NULL AND o.payable_amount<=0
+    WHERE o.status IN ('pending_assignment','waiting_cleaner') AND o.cleaner_id IS NULL AND o.payable_amount<=0 AND NOT o.manual_dispatch
     AND NOT EXISTS(SELECT 1 FROM order_offers f WHERE f.order_id=o.id AND f.status='offered' AND f.expires_at>NOW())
     ORDER BY o.updated_at,o.id LIMIT 100`)).rows;
   const orderIds = [...new Set([...expired.map(row => row.order_id),...waiting.map(row => row.id)])];

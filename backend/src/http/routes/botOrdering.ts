@@ -66,7 +66,11 @@ export function botOrderingRouter(db:Database,ops:Operations){
    if(!purchase)throw new ApiError(402,'payment_required','Нужен оплаченный активный пакет клиента.');
    const slots=await ops.availableSlots({...context(req,user,{}),query:{date:req.query.date,customerPackageId:purchase.id,addressId:purchase.address_id,addonsDetailed:req.query.addonsDetailed}});
    const result=[];
-   for(const slot of slots){const count=Math.max(0,slot.cleanersCount-await pendingBookingCount(db,String(req.query.date),slot.startTime,slot.durationMinutes));if(count>0)result.push({...slot,cleanersCount:count});}
+   for(const slot of slots){
+     if(slot.manualDispatch){result.push(slot);continue;}
+     const count=Math.max(0,slot.cleanersCount-await pendingBookingCount(db,String(req.query.date),slot.startTime,slot.durationMinutes));
+     if(count>0)result.push({...slot,cleanersCount:count});
+   }
    return result;
  }));
  router.post(prefix+'/orders',route('order_create',async(req,user)=>{

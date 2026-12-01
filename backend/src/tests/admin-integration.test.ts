@@ -1992,45 +1992,62 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
       }
     });
-    await t.test('renovation duration and lead policy reach quote, availability and created order without a client update',async()=>{
-      const pkg=randomUUID(),address=randomUUID(),purchase=randomUUID(),worker=randomUUID();let visit='';
+    for(const systemKey of ['post_renovation','general_cleaning']) await t.test(`${systemKey} uses four starts from the day after tomorrow with manual dispatch`,async()=>{
+      const pkg=randomUUID(),address=randomUUID(),purchase=randomUUID();let visit='';
       try{
         await db.query(`INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,price_per_m2,features)
-          VALUES($1,'Renovation timing fixture',1,1,0,850,'{"systemKey":"post_renovation"}')`,[pkg]);
-        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Timing','1',67)",[address,customer]);
+          VALUES($1,'Special cleaning fixture',1,1,0,850,$2)`,[pkg,JSON.stringify({systemKey})]);
+        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Timing','1',20)",[address,customer]);
         await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,1,1,'active')",[purchase,customer,pkg,address]);
-        await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'cleaner','approved')",[worker,'renovation-'+worker]);
-        await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
-        const schedule=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,'2039-01-31','[]','approved') RETURNING id",[worker])).rows[0];
-        await db.query("INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,'2039-02-03','10:00','18:00',$2),($1,'2039-02-04','10:00','18:00',$2)",[worker,schedule.id]);
-        const local=new Date(Date.now()+5*3600000);
-        if(local.getUTCHours()*60+local.getUTCMinutes()>10*60){
-          const date=new Date(Date.now()+29*3600000).toISOString().slice(0,10);
-          const time=String(Math.max(10,Math.min(18,local.getUTCHours()-1))).padStart(2,'0')+':00';
-          const early=await request('/orders','POST',{customerPackageId:purchase,date,startTime:time},true);
-          assert.equal(early.status,400,JSON.stringify(early.json));assert.equal(early.json.code,'renovation_booking_24_hours');
-        }
-        const quote=await request('/packages/quote','POST',{packageId:pkg,area:67},true);
-        assert.equal(quote.json.data.estimatedDurationMinutes,1675);assert.equal(quote.json.data.minimumBookingLeadHours,24);
-        const slots=await request('/scheduling/available-slots?date=2039-02-03&customerPackageId='+purchase,'GET',undefined,true);
-        assert.equal(slots.status,200);assert.deepEqual(slots.json.data,[]);
-        await db.query('UPDATE customer_addresses SET area=20 WHERE id=$1',[address]);
-        const fitting=await request('/scheduling/available-slots?date=2039-02-03&customerPackageId='+purchase,'GET',undefined,true);
-        assert.ok(fitting.json.data.length>0);assert.ok(fitting.json.data.every((s:any)=>s.durationMinutes===500));
-        const booked=await request('/orders','POST',{customerPackageId:purchase,date:'2039-02-03',startTime:'10:00'},true);
-        assert.equal(booked.status,201,JSON.stringify(booked.json));visit=booked.json.data.order.id;
-        assert.equal(booked.json.data.order.estimated_duration_minutes,500);
-        assert.equal(booked.json.data.order.end_time,'18:20:00');
-        const end=(await db.query('SELECT cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)::text AS end FROM service_orders WHERE id=$1',[visit])).rows[0].end;
-        assert.equal(end,'2039-02-03 18:20:00');
-        await db.query("UPDATE service_orders SET estimated_duration_minutes=107,end_time='09:47' WHERE id=$1",[visit]);
-        const moved=await request('/orders/'+visit+'/reschedule','POST',{date:'2039-02-04',startTime:'10:00'},true);
+        const tomorrow=new Date(Date.now()+29*3600000).toISOString().slice(0,10);
+        const dayAfterTomorrow=new Date(Date.now()+53*3600000).toISOString().slice(0,10);
+        const slotsPath=(date:string)=>'/scheduling/available-slots?date='+date+'&customerPackageId='+purchase;
+        const booking=(date:string,startTime:string)=>request('/orders','POST',{customerPackageId:purchase,date,startTime},true);
+
+        const early=await booking(tomorrow,'09:00');
+        assert.equal(early.status,400,JSON.stringify(early.json));
+        assert.equal(early.json.code,'special_cleaning_from_day_after_tomorrow');
+        const tomorrowSlots=await request(slotsPath(tomorrow),'GET',undefined,true);
+        assert.equal(tomorrowSlots.status,200);
+        assert.deepEqual(tomorrowSlots.json.data,[]);
+        const available=await request(slotsPath(dayAfterTomorrow),'GET',undefined,true);
+        assert.equal(available.status,200,JSON.stringify(available.json));
+        assert.deepEqual(available.json.data.map((slot:any)=>slot.startTime),['09:00','10:00','11:00','12:00']);
+        assert.ok(available.json.data.every((slot:any)=>slot.manualDispatch===true));
+
+        const late=await booking(dayAfterTomorrow,'13:00');
+        assert.equal(late.status,400,JSON.stringify(late.json));
+        assert.equal(late.json.code,'special_cleaning_start_time');
+        const quote=await request('/packages/quote','POST',{packageId:pkg,area:20},true);
+        assert.equal(quote.status,200,JSON.stringify(quote.json));
+        assert.equal(quote.json.data.monthlyPrice,17000);
+        if(systemKey==='post_renovation')assert.equal(quote.json.data.estimatedDurationMinutes,500);
+
+        const booked=await booking(dayAfterTomorrow,'09:00');
+        assert.equal(booked.status,201,JSON.stringify(booked.json));
+        const {order,offer}=booked.json.data;
+        visit=order.id;
+        assert.equal(order.manual_dispatch,true);
+        assert.equal(order.cleaner_id,null);
+        assert.equal(offer,null);
+        const adminDetails=await request('/admin/orders/'+visit+'/details');
+        assert.equal(adminDetails.status,200,JSON.stringify(adminDetails.json));
+        assert.equal(adminDetails.json.data.order.customer_phone,'admin-test-'+customer);
+        assert.equal(adminDetails.json.data.order.manual_dispatch,true);
+        assert.deepEqual(adminDetails.json.data.offers,[]);
+        assert.equal((await db.query('SELECT 1 FROM order_team_members WHERE order_id=$1',[visit])).rowCount,0);
+        assert.equal((await db.query('SELECT 1 FROM order_offers WHERE order_id=$1',[visit])).rowCount,0);
+        assert.equal((await db.query(`SELECT 1 FROM notifications WHERE target_id=$1 AND user_id=$2 AND title_ru='Запись на уборку принята'`,[visit,customer])).rowCount,1);
+
+        const movedEarly=await request('/orders/'+visit+'/reschedule','POST',{date:tomorrow,startTime:'12:00'},true);
+        assert.equal(movedEarly.json.code,'special_cleaning_from_day_after_tomorrow');
+        const moved=await request('/orders/'+visit+'/reschedule','POST',{date:dayAfterTomorrow,startTime:'12:00'},true);
         assert.equal(moved.status,200,JSON.stringify(moved.json));
-        assert.equal(moved.json.data.estimated_duration_minutes,500);
+        assert.equal(moved.json.data.start_time,'12:00:00');
       }finally{
         if(visit){await db.query('DELETE FROM notifications WHERE target_id=$1',[visit]);await db.query('DELETE FROM order_offers WHERE order_id=$1',[visit]);await db.query('DELETE FROM service_orders WHERE id=$1',[visit]);}
         await db.query('DELETE FROM customer_packages WHERE id=$1',[purchase]);await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
-        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);await db.query('DELETE FROM app_users WHERE id=$1',[worker]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
       }
     });
     await t.test('post renovation rejects addon quotes while other tariffs retain addon support',async()=>{

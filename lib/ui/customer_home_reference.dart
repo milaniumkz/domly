@@ -57,12 +57,14 @@ class CustomerHomeReference extends StatelessWidget {
       this.freezeDate = '—',
       this.startedAt = '',
       this.cleanerName = '',
+      this.manualDispatch = false,
       this.cleanerPhotoUrl,
       this.primaryKey,
       this.cardKey,
       this.bookingKey,
       this.navigation});
   final HomeScene scene;
+  final bool manualDispatch;
   final void Function(HomeAction) onAction;
   final String area, amount, date, time, freezeDate, startedAt, cleanerName;
   final String? cleanerPhotoUrl;
@@ -331,11 +333,14 @@ class CustomerHomeReference extends StatelessWidget {
         ]);
       case HomeScene.searching:
         children.addAll([
-          badge('Поиск', Icons.person_search_outlined, greenBg, green),
+          badge(manualDispatch ? 'Запись принята' : 'Поиск',
+              manualDispatch ? Icons.event_available : Icons.person_search_outlined, greenBg, green),
           info(Icons.calendar_today_outlined, date),
           text(time, secondary: true),
           info(Icons.home_outlined, '${'Квартира'.tr()} · $area м²'),
-          text('Дата выбрана. Сообщим, когда назначим исполнителя.',
+          text(manualDispatch
+                  ? 'Исполнитель свяжется с вами, чтобы уточнить детали заказа.'
+                  : 'Дата выбрана. Сообщим, когда назначим исполнителя.',
               secondary: true),
           button(
               'Детали уборки', HomeAction.details, Icons.receipt_long_outlined),
