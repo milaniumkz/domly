@@ -108,11 +108,10 @@ class NewYearBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     TranslationScope.watch(context);
-    final kazakh = TranslationController.active?.localeCode == 'kk';
-    final title = kazakh ? 'Жаңа жылға таза үй' : 'Чистый дом\nк Новому году';
+    final title = 'Чистый дом к Новому году'.tr();
     return Semantics(
       button: true,
-      label: title.replaceAll('\n', ' '),
+      label: title,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(24),
         child: Material(
@@ -151,9 +150,7 @@ class NewYearBanner extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        kazakh
-                            ? '✦  ЖАҢА ЖЫЛ ҚҰТТЫ БОЛСЫН!'
-                            : '✦  С НОВЫМ ГОДОМ!',
+                        '✦ С НОВЫМ ГОДОМ!'.tr(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

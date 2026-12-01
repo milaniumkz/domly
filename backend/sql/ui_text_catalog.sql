@@ -1833,6 +1833,7 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_4af11fd9d57c4215','Чистоплотная','Таза','Чистоплотная','["lib/screens/common/review_screen.dart"]'::jsonb),
 ('t_3115a2b69e545609','Чистота и комфорт по подписке','Жазылым бойынша тазалық пен жайлылық','Чистота и комфорт по подписке','["lib/screens/welcome_screen.dart"]'::jsonb),
 ('t_dae012fc021e97c0','Чистота и комфорт по подписке.','Жазылым бойынша тазалық пен жайлылық.','Чистота и комфорт по подписке.','["lib/screens/phone_auth_screen.dart"]'::jsonb),
+('t_73bc8dcf4199acbb','Чистый дом к Новому году','Жаңа жылға таза үй','Чистый дом к Новому году','["lib/ui/customer_new_year.dart"]'::jsonb),
 ('t_9c8acdf3760c4952','Чт','Бс','Чт','["lib/screens/cleaner/cleaner_calendar_screen.dart"]'::jsonb),
 ('t_5dcc1af88d03a2cc','Что внутри','Ішінде не бар','Что внутри','["lib/screens/common/video_detail_screen.dart"]'::jsonb),
 ('t_3df22768f6524836','Что входит в стандартную уборку','Стандартты тазалауға не кіреді','Что входит в стандартную уборку','["lib/services/firestore_data_service.dart"]'::jsonb),
@@ -1986,5 +1987,6 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_45488f9877a18aa9','• срок действия пакета — {p0};','• пакеттің жарамдылық мерзімі – {p0};','• срок действия пакета — {p0};','["lib/screens/common/purchase_terms_dialog.dart"]'::jsonb),
 ('t_f5ee5869757f13fc','• сухая и влажная уборка полов','• едендерді құрғақ және дымқыл тазалау','• сухая и влажная уборка полов','["lib/screens/common/purchase_terms_dialog.dart"]'::jsonb),
 ('t_03b7f99af0616bef','• уборка кухни снаружи доступных поверхностей','• асүйді қол жететін жерлерден тыс тазалау','• уборка кухни снаружи доступных поверхностей','["lib/screens/common/purchase_terms_dialog.dart"]'::jsonb),
-('t_a1fc163f120b006c','• уборка санузла и ванной комнаты','• жуынатын бөлме мен жуынатын бөлмені тазалау','• уборка санузла и ванной комнаты','["lib/screens/common/purchase_terms_dialog.dart"]'::jsonb)
+('t_a1fc163f120b006c','• уборка санузла и ванной комнаты','• жуынатын бөлме мен жуынатын бөлмені тазалау','• уборка санузла и ванной комнаты','["lib/screens/common/purchase_terms_dialog.dart"]'::jsonb),
+('t_254a089f9ba3d84a','✦ С НОВЫМ ГОДОМ!','✦ ЖАҢА ЖЫЛ ҚҰТТЫ БОЛСЫН!','✦ С НОВЫМ ГОДОМ!','["lib/ui/customer_new_year.dart"]'::jsonb)
 ON CONFLICT (key) DO UPDATE SET source=EXCLUDED.source, locations=EXCLUDED.locations, kk=COALESCE(NULLIF(btrim(translations.kk),''), EXCLUDED.kk);
