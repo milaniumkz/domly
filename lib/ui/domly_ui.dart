@@ -248,13 +248,11 @@ class DomlyShell extends StatelessWidget {
     required this.child,
     this.bottomNavigationBar,
     this.showBackButton,
-    this.seasonalSnow = false,
   });
 
   final Widget child;
   final Widget? bottomNavigationBar;
   final bool? showBackButton;
-  final bool seasonalSnow;
 
   @override
   Widget build(BuildContext context) {
@@ -263,8 +261,13 @@ class DomlyShell extends StatelessWidget {
     final shouldShowBackButton =
         showBackButton ?? _shouldShowShellBackButton(context);
     final route = ModalRoute.of(context)?.settings.name ?? '';
-    final showSeasonalDecoration = CustomerNewYear.enabledOf(context) &&
-        (seasonalSnow || route.startsWith('/client/') || route == '/notifications');
+    final customerRoute =
+        route == '/client' || route.startsWith('/client/') || route == '/notifications';
+    final showSnow = customerRoute && CustomerNewYear.enabledOf(context);
+    final page = child;
+    // Paint page-wide fills before snow, while keeping the cards in front.
+    final backgroundPage = customerRoute && page is ColoredBox ? page : null;
+    final content = backgroundPage?.child ?? page;
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: LayoutBuilder(
@@ -297,11 +300,15 @@ class DomlyShell extends StatelessWidget {
                 height: constraints.maxHeight,
                 child: Stack(
                   children: [
-                    child,
-                    if (showSeasonalDecoration)
+                    if (backgroundPage != null)
                       Positioned.fill(
-                        child: NewYearPageDecoration(animated: seasonalSnow),
+                        child: ColoredBox(color: backgroundPage.color),
                       ),
+                    if (showSnow)
+                      const Positioned.fill(
+                        child: NewYearPageDecoration(),
+                      ),
+                    content,
                     if (shouldShowBackButton) const _DomlyShellBackButton(),
                   ],
                 ),

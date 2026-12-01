@@ -193,9 +193,7 @@ class NewYearBanner extends StatelessWidget {
 }
 
 class NewYearPageDecoration extends StatelessWidget {
-  const NewYearPageDecoration({required this.animated, super.key});
-
-  final bool animated;
+  const NewYearPageDecoration({super.key});
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
@@ -212,18 +210,7 @@ class NewYearPageDecoration extends StatelessWidget {
                   height: 16,
                   child: NewYearLights(),
                 ),
-                if (animated)
-                  const _FallingSnow()
-                else
-                  RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _SnowPainter(
-                        const AlwaysStoppedAnimation(.12),
-                        dark: Theme.of(context).brightness == Brightness.dark,
-                        edgesOnly: true,
-                      ),
-                    ),
-                  ),
+                const _FallingSnow(),
               ],
             ),
           ),
@@ -242,7 +229,7 @@ class _FallingSnowState extends State<_FallingSnow>
     with SingleTickerProviderStateMixin {
   late final AnimationController _motion = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 16),
+    duration: const Duration(seconds: 54),
   );
   late final AppLifecycleListener _lifecycle =
       AppLifecycleListener(onStateChange: (_) => _syncMotion());
@@ -283,53 +270,78 @@ class _FallingSnowState extends State<_FallingSnow>
           painter: _SnowPainter(
             _motion,
             dark: Theme.of(context).brightness == Brightness.dark,
-            edgesOnly: false,
           ),
         ),
       );
 }
 
 class _SnowPainter extends CustomPainter {
-  _SnowPainter(this.motion, {required this.dark, required this.edgesOnly})
-      : super(repaint: motion);
+  _SnowPainter(this.motion, {required this.dark}) : super(repaint: motion);
 
-  static const _flakeCount = 12;
+  static final _flakes = _createFlakes();
 
   final Animation<double> motion;
   final bool dark;
-  final bool edgesOnly;
+
+  static List<_Snowflake> _createFlakes() {
+    final random = math.Random(2027);
+    return List.generate(
+      32,
+      (_) => _Snowflake(
+        lane: random.nextDouble(),
+        initialProgress: random.nextDouble(),
+        cycles: 3 + random.nextInt(6),
+        drift: 6 + random.nextDouble() * 20,
+        phase: random.nextDouble() * math.pi * 2,
+        radius: 2.3 + random.nextDouble() * 2.8,
+      ),
+      growable: false,
+    );
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.4;
-    for (var i = 0; i < _flakeCount; i++) {
-      final phase = (motion.value + i / _flakeCount) % 1;
-      // Keep the snow in the page gutters so it does not cross headings or controls.
-      final drift = edgesOnly ? 0.0 : math.sin(phase * math.pi * 2 + i) * 2.5;
-      final inset = 7 + i % 3 * 3 + drift;
-      final offset = i.isEven ? inset : size.width - inset;
-      final center =
-          Offset(offset, 14 + phase * math.max(0.0, size.height - 28));
-      final radius = 3.5 + (i % 3) * 1.4;
-      paint.color = dark
-          ? const Color(0xD4EAF8F4)
-          : i % 3 == 0
-              ? const Color(0xB994651D)
-              : const Color(0xB9479387);
+      ..strokeWidth = 1.3;
+    final baseColor = dark ? const Color(0xFFEBFFF9) : const Color(0xFF418D83);
+    for (final flake in _flakes) {
+      final progress =
+          (motion.value * flake.cycles + flake.initialProgress) % 1;
+      final x = flake.lane * size.width +
+          math.sin(progress * math.pi * 2 + flake.phase) * flake.drift;
+      final center = Offset(x, progress * size.height);
+      final fade = math.min(1.0, math.min(progress, 1 - progress) * 14);
+      paint.color =
+          baseColor.withValues(alpha: (.58 + flake.radius * .05) * fade);
+
       for (var arm = 0; arm < 3; arm++) {
         final angle = arm * math.pi / 3;
-        final vector = Offset(math.cos(angle), math.sin(angle)) * radius;
+        final vector = Offset(math.cos(angle), math.sin(angle)) * flake.radius;
         canvas.drawLine(center - vector, center + vector, paint);
       }
-      canvas.drawCircle(center, 1.25, paint);
     }
   }
 
   @override
   bool shouldRepaint(_SnowPainter oldDelegate) =>
-      oldDelegate.motion != motion ||
-      oldDelegate.dark != dark ||
-      oldDelegate.edgesOnly != edgesOnly;
+      oldDelegate.motion != motion || oldDelegate.dark != dark;
+}
+
+class _Snowflake {
+  const _Snowflake({
+    required this.lane,
+    required this.initialProgress,
+    required this.cycles,
+    required this.drift,
+    required this.phase,
+    required this.radius,
+  });
+
+  final double lane;
+  final double initialProgress;
+  final int cycles;
+  final double drift;
+  final double phase;
+  final double radius;
 }
