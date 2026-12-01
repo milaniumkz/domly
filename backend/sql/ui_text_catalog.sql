@@ -132,7 +132,7 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_30ab1ee1b54c67b4','{p0} ₸ за м² × {p1}{p2}','м² үшін {p0} ₸ × {p1}{p2}','{p0} ₸ за м² × {p1}{p2}','["lib/screens/client/package_selection_screen.dart"]'::jsonb),
 ('t_0db08d07b1abacc2','{p0} ₸ за одну уборку','бір тазалау үшін {p0} ₸','{p0} ₸ за одну уборку','["lib/screens/client/package_selection_screen.dart"]'::jsonb),
 ('t_4d32c36df1837e44','{p0} ₸ за уборку × {p1}','тазалау үшін {p0} ₸ × {p1}','{p0} ₸ за уборку × {p1}','["lib/screens/client/package_selection_screen.dart"]'::jsonb),
-('t_c4fcb709179cea7e','{p0} ₸/м²','','{p0} ₸/м²','["lib/screens/client/client_home_screen.dart"]'::jsonb),
+('t_c4fcb709179cea7e','{p0} ₸/м²','{p0} ₸/м²','{p0} ₸/м²','["lib/screens/client/client_home_screen.dart"]'::jsonb),
 ('t_9bbf5d259291fc62','{p0} ₸/мес','{p0} ₸/ай','{p0} ₸/мес','["lib/screens/cleaner/cleaner_dashboard_screen.dart"]'::jsonb),
 ('t_0ac83e018ad25a13','{p0}.{p1}.{p2} в {p3}:{p4}','{p0}.{p1}.{p2}, {p3}:{p4}','{p0}.{p1}.{p2} в {p3}:{p4}','["lib/screens/common/complaint_screen.dart","lib/screens/common/review_screen.dart"]'::jsonb),
 ('t_2773a5fc5f5a7f12','{p0}/мес · {p1} мес · -{p2}%','{p0}/ай · {p1} ай · -{p2}%','{p0}/мес · {p1} мес · -{p2}%','["lib/screens/client/package_selection_screen.dart"]'::jsonb),
