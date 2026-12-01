@@ -30,6 +30,7 @@ import '../../services/app_config_service.dart';
 import '../../services/firestore_data_service.dart';
 import '../../ui/info_dialog.dart';
 import '../../services/payment_link_service.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../../ui/tutorial_targets.dart';
 import '../../utils/app_logger.dart';
@@ -196,37 +197,50 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          Stack(
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      title.tr(),
-                                      style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w700,
-                                        color: DomlyPalette.foreground(
-                                            DomlyColors.foreground),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      subtitle.tr(),
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        height: 1.35,
-                                        color: DomlyPalette.foreground(
-                                            DomlyColors.muted),
-                                      ),
-                                    ),
-                                  ],
+                              if (CustomerNewYear.enabledOf(context))
+                                const Positioned(
+                                  right: 44,
+                                  top: 0,
+                                  child: Opacity(
+                                    opacity: .55,
+                                    child: NewYearOrnaments(width: 57),
+                                  ),
                                 ),
-                              ),
-                              IconButton(
-                                onPressed: () => Navigator.pop(sheetContext),
-                                icon: const Icon(Icons.close),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          title.tr(),
+                                          style: TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w700,
+                                            color: DomlyPalette.foreground(
+                                                DomlyColors.foreground),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          subtitle.tr(),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            height: 1.35,
+                                            color: DomlyPalette.foreground(
+                                                DomlyColors.muted),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => Navigator.pop(sheetContext),
+                                    icon: const Icon(Icons.close),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -2035,14 +2049,24 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Image.asset('assets/logo.png',
+              Image.asset(
+                  CustomerNewYear.enabledOf(context)
+                      ? 'assets/seasonal/logo.webp'
+                      : 'assets/logo.png',
                   width: 52, height: 52, fit: BoxFit.contain),
               const SizedBox(width: 8),
               Text('DomLY',
                   style: TextStyle(
                       fontSize: 23,
                       color: DomlyPalette.foreground(const Color(0xFF082F2B)))),
-              const Spacer(),
+              Expanded(
+                child: CustomerNewYear.enabledOf(context)
+                    ? const Align(
+                        alignment: Alignment.topRight,
+                        child: NewYearOrnaments(width: 82),
+                      )
+                    : const SizedBox.shrink(),
+              ),
               StreamBuilder<int>(
                   stream: _userUnreadActivityCount,
                   initialData: 0,
@@ -4181,7 +4205,12 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
     if (_bannerCount == count) return;
     _bannerCount = count;
     if (_currentPage >= count && count > 0) {
-      _currentPage = 0;
+      _currentPage = count - 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pageController.hasClients && _bannerCount == count) {
+          _pageController.jumpToPage(count - 1);
+        }
+      });
     }
     _autoScrollTimer?.cancel();
     if (count <= 1) {
@@ -4216,11 +4245,13 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
                     .toList())
             .where((item) => item['isActive'] != false)
             .toList();
-        if (banners.isEmpty) {
+        final festive = CustomerNewYear.enabledOf(context);
+        final count = banners.length + (festive ? 1 : 0);
+        if (count == 0) {
           return const SizedBox.shrink();
         }
 
-        _syncAutoScroll(banners.length);
+        _syncAutoScroll(count);
 
         return Column(
           children: [
@@ -4236,7 +4267,7 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
                   height: height,
                   child: PageView.builder(
                     controller: _pageController,
-                    itemCount: banners.length,
+                    itemCount: count,
                     onPageChanged: (index) {
                       if (!mounted) {
                         return;
@@ -4247,18 +4278,25 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
                       TranslationScope.watch(context);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: PromoBannerCard(banner: banners[index]),
+                        child: festive && index == 0
+                            ? TickerMode(
+                                enabled: _currentPage == 0,
+                                child: const NewYearBanner(),
+                              )
+                            : PromoBannerCard(
+                                banner: banners[index - (festive ? 1 : 0)],
+                              ),
                       );
                     },
                   ),
                 );
               },
             ),
-            if (banners.length > 1)
+            if (count > 1)
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: List.generate(
-                  banners.length,
+                  count,
                   (index) => AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     margin: const EdgeInsets.symmetric(horizontal: 4),

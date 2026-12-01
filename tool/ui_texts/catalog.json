@@ -13172,6 +13172,13 @@
     ]
   },
   {
+    "key": "t_73bc8dcf4199acbb",
+    "source": "Чистый дом к Новому году",
+    "locations": [
+      "lib/ui/customer_new_year.dart"
+    ]
+  },
+  {
     "key": "t_9c8acdf3760c4952",
     "source": "Чт",
     "locations": [
@@ -14328,6 +14335,13 @@
     "source": "• уборка санузла и ванной комнаты",
     "locations": [
       "lib/screens/common/purchase_terms_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_254a089f9ba3d84a",
+    "source": "✦ С НОВЫМ ГОДОМ!",
+    "locations": [
+      "lib/ui/customer_new_year.dart"
     ]
   }
 ]

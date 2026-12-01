@@ -13,6 +13,7 @@ import '../../ui/info_dialog.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
 import '../../services/firestore_data_service.dart';
 import '../../services/payment_link_service.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../../utils/app_logger.dart';
 import '../../utils/package_catalog_utils.dart';
@@ -1283,6 +1284,14 @@ class _PackageSelectionHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (CustomerNewYear.enabledOf(context)) ...[
+            const Positioned(
+              right: -12,
+              top: -6,
+              child: NewYearOrnaments(width: 132),
+            ),
+            const Positioned.fill(child: NewYearLights(alongBottom: true)),
+          ],
           Positioned(
             left: 8,
             top: 20,

@@ -44,6 +44,7 @@ flutter:
     - assets/logo.png
     - assets/logo_pro.png
     - assets/admin_planner/
+    - assets/seasonal/
     - assets/fonts/Roboto-Variable.ttf
     - assets/fonts/Roboto-OFL.txt
 

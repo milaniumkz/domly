@@ -1,4 +1,5 @@
 import 'route_parameters.dart';
+import '../ui/customer_new_year.dart';
 import '../ui/required_password_change.dart';
 import '../ui/store_update_prompt.dart';
 import '../services/client_telemetry.dart';
@@ -701,15 +702,25 @@ class _DomlyAppState extends State<DomlyApp> {
               themeMode: UiPreferences.instance.darkMode
                   ? ThemeMode.dark
                   : ThemeMode.light,
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                    disableAnimations: !UiPreferences.instance.animations),
-                child: StoreUpdatePrompt(
+              builder: (context, child) {
+                final media = MediaQuery.of(context);
+                final content = StoreUpdatePrompt(
                   enabled: !config.adminSurface && !DebugSession.enabled,
                   child: RequiredPasswordChange(
                       child: child ?? const SizedBox.shrink()),
-                ),
-              ),
+                );
+                return MediaQuery(
+                  data: media.copyWith(
+                    disableAnimations: media.disableAnimations ||
+                        !UiPreferences.instance.animations,
+                  ),
+                  child: config.flavor == AppFlavor.customer &&
+                          !config.adminSurface &&
+                          !DebugSession.enabled
+                      ? CustomerNewYear(child: content)
+                      : content,
+                );
+              },
               navigatorKey: _navigatorKey,
               scaffoldMessengerKey: _messengerKey,
               navigatorObservers: [_routeObserver],
