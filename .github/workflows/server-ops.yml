@@ -118,6 +118,7 @@ jobs:
             [[ "$EXPECTED_PLAN" =~ ^[a-f0-9]{64}$ ]]
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
               "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e CUSTOMER_NAME_HASH='$EXPECTED_PLAN' -e CUSTOMER_REPORT_KEY='$REPORT_PUBLIC_KEY' api node" < scripts/server/customer_history.cjs > customer-history.enc.json
+            cat customer-history.enc.json
             exit 0
           fi
           if [ "$ACTION" = "bonus-audit" ] || [ "$ACTION" = "bonus-refund" ]; then
