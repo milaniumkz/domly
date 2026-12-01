@@ -61,6 +61,10 @@ jobs:
             if [ "$ACTION" = "new-year-theme-on" ]; then enabled=true; fi
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
               "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e NEW_YEAR_THEME_ENABLED='$enabled' api node" < scripts/server/set_customer_new_year.cjs
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+              "set -eu; cd '$DEPLOY_PATH/current'; python3 scripts/server/sync_customer_launcher.py frontend/releases/current/customer"
+            curl -fsS "https://domly.kz/customer/manifest.json" |
+              python3 -c 'import json,sys; icons=json.load(sys.stdin)["icons"]; assert icons and all(("Icon-NewYear-" in icon["src"]) == (sys.argv[1]=="true") for icon in icons)' "$enabled"
             exit 0
           fi
           if [ "$ACTION" = "kaspi-callback-configure" ]; then
