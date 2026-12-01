@@ -264,7 +264,6 @@ class DomlyShell extends StatelessWidget {
     final customerRoute =
         route == '/client' || route.startsWith('/client/') || route == '/notifications';
     final showSnow = customerRoute && CustomerNewYear.enabledOf(context);
-    final isHome = route == '/client/home' || route == '/client';
     final page = child;
     // Paint page-wide fills before snow, while keeping the cards in front.
     final backgroundPage = customerRoute && page is ColoredBox ? page : null;
@@ -306,8 +305,8 @@ class DomlyShell extends StatelessWidget {
                         child: ColoredBox(color: backgroundPage.color),
                       ),
                     if (showSnow)
-                      Positioned.fill(
-                        child: NewYearPageDecoration(colorfulGarland: isHome),
+                      const Positioned.fill(
+                        child: NewYearPageDecoration(),
                       ),
                     content,
                     if (shouldShowBackButton) const _DomlyShellBackButton(),

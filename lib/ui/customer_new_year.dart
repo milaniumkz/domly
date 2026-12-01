@@ -75,35 +75,18 @@ class NewYearLights extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-        child: CustomPaint(painter: _LightsPainter(alongBottom)),
+        child: Align(
+          alignment: alongBottom ? Alignment.bottomCenter : Alignment.topCenter,
+          child: SizedBox(
+            width: double.infinity,
+            height: 22,
+            child: _WinterPaint(
+              period: const Duration(seconds: 12),
+              painter: _GarlandPainter.new,
+            ),
+          ),
+        ),
       );
-}
-
-class _LightsPainter extends CustomPainter {
-  const _LightsPainter(this.alongBottom);
-
-  final bool alongBottom;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bulb = Paint()..color = const Color(0xFFFFF3CD);
-    final glow = Paint()
-      ..color = const Color(0x88FFCD72)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
-    for (var index = 0; index < 13; index++) {
-      final fraction = index / 12;
-      final x = 12 + fraction * (size.width - 24);
-      final dip = math.sin(fraction * math.pi) * 6;
-      final y = (alongBottom ? size.height - 15 : 5) + dip;
-      final center = Offset(x, y);
-      canvas.drawCircle(center, 3.1, glow);
-      canvas.drawCircle(center, index % 3 == 0 ? 1.4 : 1, bulb);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_LightsPainter oldDelegate) =>
-      oldDelegate.alongBottom != alongBottom;
 }
 
 class NewYearBanner extends StatelessWidget {
@@ -193,49 +176,51 @@ class NewYearBanner extends StatelessWidget {
 }
 
 class NewYearPageDecoration extends StatelessWidget {
-  const NewYearPageDecoration({this.colorfulGarland = false, super.key});
-
-  final bool colorfulGarland;
+  const NewYearPageDecoration({super.key});
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-        child: ExcludeSemantics(
-          child: Padding(
-            padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (!colorfulGarland)
-                  const Positioned(
-                    left: 10,
-                    right: 10,
-                    top: 0,
-                    height: 16,
-                    child: NewYearLights(),
-                  ),
-                _WinterScene(colorfulGarland: colorfulGarland),
-              ],
-            ),
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _WinterPaint(
+                period: const Duration(seconds: 54),
+                painter: (motion) => _SnowPainter(motion, dark: dark),
+              ),
+              const Positioned(
+                left: 10,
+                right: 10,
+                top: 0,
+                height: 22,
+                child: NewYearLights(),
+              ),
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
-class _WinterScene extends StatefulWidget {
-  const _WinterScene({required this.colorfulGarland});
+class _WinterPaint extends StatefulWidget {
+  const _WinterPaint({required this.period, required this.painter});
 
-  final bool colorfulGarland;
+  final Duration period;
+  final CustomPainter Function(Animation<double>) painter;
 
   @override
-  State<_WinterScene> createState() => _WinterSceneState();
+  State<_WinterPaint> createState() => _WinterPaintState();
 }
 
-class _WinterSceneState extends State<_WinterScene>
+class _WinterPaintState extends State<_WinterPaint>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _motion = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 54),
-  );
+  late final AnimationController _motion =
+      AnimationController(vsync: this, duration: widget.period);
   late final AppLifecycleListener _lifecycle =
       AppLifecycleListener(onStateChange: (_) => _syncMotion());
 
@@ -270,39 +255,17 @@ class _WinterSceneState extends State<_WinterScene>
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: CustomPaint(
-              painter: _SnowPainter(
-                _motion,
-                dark: Theme.of(context).brightness == Brightness.dark,
-              ),
-            ),
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: CustomPaint(
+          painter: widget.painter(
+            _motionAllowed ? _motion : const AlwaysStoppedAnimation(0.0),
           ),
-          if (widget.colorfulGarland)
-            Positioned(
-              left: 10,
-              right: 10,
-              top: 0,
-              height: 22,
-              child: RepaintBoundary(
-                child: CustomPaint(
-                  painter: _HomeGarlandPainter(
-                    _motionAllowed
-                        ? _motion
-                        : const AlwaysStoppedAnimation(0.0),
-                  ),
-                ),
-              ),
-            ),
-        ],
+        ),
       );
 }
 
-class _HomeGarlandPainter extends CustomPainter {
-  _HomeGarlandPainter(this.motion) : super(repaint: motion);
+class _GarlandPainter extends CustomPainter {
+  _GarlandPainter(this.motion) : super(repaint: motion);
 
   final Animation<double> motion;
 
@@ -343,7 +306,7 @@ class _HomeGarlandPainter extends CustomPainter {
     for (var i = 0; i < _bulbCount; i++) {
       final color = _colors[i % _colors.length];
       final center = _center(size, i);
-      final phase = motion.value * (13 + i % 5) * math.pi * 2 + i * 2.4;
+      final phase = motion.value * (3 + i % 2) * math.pi * 2 + i * 2.4;
       final brightness = (1 + math.sin(phase)) / 2;
       halo.color = color.withValues(alpha: .30 + brightness * .48);
       bulb.color = color.withValues(alpha: .68 + brightness * .32);
@@ -354,7 +317,7 @@ class _HomeGarlandPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_HomeGarlandPainter oldDelegate) =>
+  bool shouldRepaint(_GarlandPainter oldDelegate) =>
       oldDelegate.motion != motion;
 }
 
