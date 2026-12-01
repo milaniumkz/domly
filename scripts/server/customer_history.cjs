@@ -28,7 +28,14 @@ async function customerHistory(tx) {
     SELECT b.type,b.amount,b.balance_after,b.reason_ru,b.created_at,b.payment_id,o.numeric_id AS order_number
     FROM bonus_transactions b LEFT JOIN service_orders o ON o.id=b.order_id
     WHERE b.user_id=$1 ORDER BY b.created_at,b.id`, [id]);
-  return { matchCount: 1, customer, packages, payments, bonuses };
+  const { rows: orders } = await tx.query(`
+    SELECT o.numeric_id, o.scheduled_date::text, left(o.start_time::text,5) AS start_time, o.status,
+           o.area, coalesce(jsonb_agg(jsonb_build_object('name',a.title_ru,'quantity',oa.quantity,
+             'unit_price',oa.price,'status',oa.payment_status)) FILTER (WHERE oa.id IS NOT NULL),'[]') AS addons
+    FROM service_orders o LEFT JOIN order_addons oa ON oa.order_id=o.id
+    LEFT JOIN catalog_addons a ON a.id=oa.addon_id
+    WHERE o.customer_id=$1 GROUP BY o.id ORDER BY o.scheduled_date,o.start_time`, [id]);
+  return { matchCount: 1, customer, packages, payments, bonuses, orders };
 }
 
 function encrypt(report) {
