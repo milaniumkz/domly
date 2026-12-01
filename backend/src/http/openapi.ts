@@ -234,6 +234,7 @@ export const openApiSpec = {
         responses: okError(),
       },
     },
+    '/app/seasonal-theme': { get: { summary: 'Сезонная тема клиентского приложения', responses: okError() } },
     '/app/bootstrap': {
       get: {
         summary: 'Полный bootstrap для тонкого клиента: runtime-правила, переводы, каталог, баннеры, акции и страницы с ETag',

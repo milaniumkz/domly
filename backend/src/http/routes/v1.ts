@@ -1384,6 +1384,14 @@ export function buildV1Router(deps: {
     });
   }));
 
+  router.get('/app/seasonal-theme', asyncHandler(async (_req, res) => {
+    const row = first<{ value: unknown }>((await deps.db.query(
+      "SELECT value FROM app_settings WHERE key='customerNewYearTheme'",
+    )).rows);
+    res.set('Cache-Control', 'no-store');
+    ok(res, { enabled: row?.value === true });
+  }));
+
   router.get('/app/bootstrap', asyncHandler(async (req, res) => {
     const lang = String(req.query.lang ?? 'ru');
     const settingsRows = (await deps.db.query<{ key: string; value: any; updated_at: Date }>(
