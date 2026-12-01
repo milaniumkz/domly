@@ -8,7 +8,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [inspect-special-cleaning, prepare-special-cleaning, prepare-renovation, publish-special-cleaning, new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
+        options: [customer-history,inspect-special-cleaning, prepare-special-cleaning, prepare-renovation, publish-special-cleaning, new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
       report_public_key_b64:
         description: Public RSA key for the encrypted reconciliation report
         required: false
@@ -113,6 +113,13 @@ jobs:
               "set -eu; umask 077; mkdir -p '$DEPLOY_PATH/backups/legal'; cd '$DEPLOY_PATH/current'; { printf 'const offerPayload = '; cat '$DEPLOY_PATH/shared/public-offer-20261024.json'; printf ';\\n'; cat '$DEPLOY_PATH/shared/publish_offer.cjs'; } | docker compose -p domly-backend exec -T -e OFFER_OPERATION_ID='${{ github.run_id }}' api node > '$DEPLOY_PATH/backups/legal/${{ github.run_id }}.json'"
             exit 0
           fi
+          if [ "$ACTION" = "customer-history" ]; then
+            [[ "$REPORT_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]+$ ]]
+            [[ "$EXPECTED_PLAN" =~ ^[a-f0-9]{64}$ ]]
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e CUSTOMER_NAME_HASH='$EXPECTED_PLAN' -e CUSTOMER_REPORT_KEY='$REPORT_PUBLIC_KEY' api node" < scripts/server/customer_history.cjs > customer-history.enc.json
+            exit 0
+          fi
           if [ "$ACTION" = "bonus-audit" ] || [ "$ACTION" = "bonus-refund" ]; then
             [[ "$REPORT_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]+$ ]]
             test "${#REPORT_PUBLIC_KEY}" -le 12000
@@ -151,3 +158,13 @@ jobs:
           path: bonus-recovery.enc.json
           if-no-files-found: error
           retention-days: 90
+
+
+      - name: Preserve encrypted customer history
+        if: success() && inputs.action == 'customer-history'
+        uses: actions/upload-artifact@v4
+        with:
+          name: customer-history
+          path: customer-history.enc.json
+          if-no-files-found: error
+          retention-days: 1
