@@ -8,7 +8,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [inspect-special-cleaning, prepare-special-cleaning, prepare-renovation, new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
+        options: [inspect-special-cleaning, prepare-special-cleaning, prepare-renovation, publish-special-cleaning, new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
       report_public_key_b64:
         description: Public RSA key for the encrypted reconciliation report
         required: false
@@ -48,7 +48,7 @@ jobs:
           REPORT_PUBLIC_KEY: ${{ inputs.report_public_key_b64 }}
           EXPECTED_PLAN: ${{ inputs.expected_plan }}
         run: |
-          if [ "$ACTION" = "prepare-special-cleaning" ] || [ "$ACTION" = "prepare-renovation" ]; then
+          if [ "$ACTION" = "prepare-special-cleaning" ] || [ "$ACTION" = "prepare-renovation" ] || [ "$ACTION" = "publish-special-cleaning" ]; then
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
               "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e SPECIAL_CLEANING_ACTION='$ACTION' api node" < scripts/server/configure_special_cleaning.cjs
             exit 0

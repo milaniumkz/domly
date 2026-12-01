@@ -35,11 +35,35 @@ async function configure(tx) {
     return draft;
   }
 
-  assert.equal(action, 'prepare-renovation');
+  assert.ok(['prepare-renovation', 'publish-special-cleaning'].includes(action));
   const { rows: [migration] } = await tx.query(
     "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='service_orders' AND column_name='manual_dispatch') AS ready",
   );
   assert.equal(migration.ready, true, 'Deploy manual dispatch before preparing renovation');
+
+  if (action === 'publish-special-cleaning') {
+    const rates = { general_cleaning: 800, post_renovation: 900 };
+    const { rows } = await tx.query(
+      "SELECT * FROM catalog_packages WHERE features->>'systemKey' IN ('general_cleaning','post_renovation') ORDER BY id FOR UPDATE",
+    );
+    assert.equal(rows.length, 2, 'Expected both special cleaning tariffs');
+    assert.equal(new Set(rows.map(row => row.features.systemKey)).size, 2);
+    const published = [];
+    for (const row of rows) {
+      assert.equal(Number(row.base_price), 0);
+      assert.equal(Number(row.cleaning_count), 1);
+      assert.equal(Number(row.months), 1);
+      assert.ok(row.features.importantInfo?.trim());
+      const { rows: [saved] } = await tx.query(
+        'UPDATE catalog_packages SET price_per_m2=$2,active=TRUE,updated_at=NOW() WHERE id=$1 RETURNING id,name_ru,price_per_m2,active',
+        [row.id, rates[row.features.systemKey]],
+      );
+      await audit(tx, row.id, { active: row.active, price_per_m2: row.price_per_m2 });
+      published.push(saved);
+    }
+    return published;
+  }
+
   const { rows: [current] } = await tx.query(
     "SELECT * FROM catalog_packages WHERE id=$1 AND features->>'systemKey'='post_renovation' FOR UPDATE",
     ['c72a5389-c683-4037-9a39-2688de30f41f'],
