@@ -1172,9 +1172,12 @@ class _OrdersScreenState extends State<OrdersScreen>
             const SizedBox(height: 18),
             Row(
               children: [
-                _OrdersAvatar(
-                    name: cleaner,
-                    photoUrl: slot['cleanerPhotoUrl']?.toString()),
+                if (slot['manualDispatch'] == true)
+                  const Icon(Icons.support_agent, size: 32)
+                else
+                  _OrdersAvatar(
+                      name: cleaner,
+                      photoUrl: slot['cleanerPhotoUrl']?.toString()),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -1182,8 +1185,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        cleaner,
-                        maxLines: 1,
+                        slot['manualDispatch'] == true ? cleaner.tr() : cleaner,
+                        maxLines: slot['manualDispatch'] == true ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: DomlyPalette.foreground(Color(0xFF2B4338)),
