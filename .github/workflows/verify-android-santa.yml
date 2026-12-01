@@ -1,0 +1,29 @@
+name: Verify DomLY Android seasonal launcher
+on:
+  push:
+    branches: [ops/verify-android-santa]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.1'
+          cache: true
+      - run: ./scripts/build_android_domly.sh
+      - name: Verify icon and application identity in APK
+        run: |
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging build/app/outputs/flutter-apk/app-domly-release.apk > /tmp/domly-apk.txt
+          grep "^package: name='com.domly.customer'" /tmp/domly-apk.txt
+          grep 'application-icon-.*ic_launcher_new_year' /tmp/domly-apk.txt
