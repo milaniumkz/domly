@@ -1555,13 +1555,13 @@ export function buildV1Router(deps: {
       `SELECT *,freeze_until::text AS freeze_until FROM customer_packages WHERE id=$1 AND customer_id=$2 FOR UPDATE`,
       [req.body.customerPackageId, req.user!.id],
     )).rows);
-    if (!customerPackage || customerPackage.status !== 'active') throw new ApiError(402, 'payment_required', 'Сначала подтвердите оплату пакета.');
-    if (customerPackage.freeze_until && String(req.body.date) < String(customerPackage.freeze_until).slice(0,10)) throw new ApiError(409,'package_frozen','Пакет заморожен на выбранную дату.');
-    if (customerPackage.available_cleanings <= 0) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
-    const tariff = await purchaseTariff(deps.db,customerPackage.id);
+    const tariff = await purchaseTariff(deps.db,customerPackage?.id);
     const manualDispatch = isManuallyDispatchedCleaning(tariff);
     if (manualDispatch) validateSpecialCleaningBooking(req.body.date, req.body.startTime);
     else validateBookingStart(req.body.date, req.body.startTime);
+    if (!customerPackage || customerPackage.status !== 'active') throw new ApiError(402, 'payment_required', 'Сначала подтвердите оплату пакета.');
+    if (customerPackage.freeze_until && String(req.body.date) < String(customerPackage.freeze_until).slice(0,10)) throw new ApiError(409,'package_frozen','Пакет заморожен на выбранную дату.');
+    if (customerPackage.available_cleanings <= 0) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
     await validatePackagePeriod(deps.db,customerPackage.id,String(req.body.date),String(req.body.startTime));
     const prepaid = await prepaidBookingAddons(deps.db,customerPackage);
     const prepaidIds = new Set((Array.isArray(req.body.addonsDetailed) && req.body.addonsDetailed.length ? prepaid : (customerPackage.purchase_config?.addons ?? [])).map((item:any)=>item.id));
