@@ -1021,7 +1021,6 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                   }
 
                   return DomlyShell(
-                    seasonalSnow: true,
                     bottomNavigationBar: const DomlyClientBottomNav(
                       currentIndex: 0,
                     ),
@@ -1954,11 +1953,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         _runProtectedAction(() => _homeReferenceAction(action, target,
           const {HomeAction.schedule,HomeAction.package,HomeAction.usage,HomeAction.freeze}.contains(action) ? balancePackage : pkg));
     return DomlyShell(
-        seasonalSnow: true,
         bottomNavigationBar: HomeReferenceNavigation(
             onNavigate: (route) =>
                 Navigator.pushReplacementNamed(context, route)),
-        child: Container(
+        child: ColoredBox(
             color: DomlyPalette.surface(const Color(0xFFF0FAF5)),
             child: SafeArea(
                 bottom: false,
