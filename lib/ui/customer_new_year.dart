@@ -293,20 +293,7 @@ class _SnowPainter extends CustomPainter {
   _SnowPainter(this.motion, {required this.dark, required this.edgesOnly})
       : super(repaint: motion);
 
-  static const _lanes = [
-    .025,
-    .94,
-    .08,
-    .967,
-    .18,
-    .86,
-    .035,
-    .97,
-    .91,
-    .064,
-    .31,
-    .77
-  ];
+  static const _flakeCount = 12;
 
   final Animation<double> motion;
   final bool dark;
@@ -317,12 +304,12 @@ class _SnowPainter extends CustomPainter {
     final paint = Paint()
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 1.4;
-    for (var i = 0; i < _lanes.length; i++) {
-      final phase = (motion.value + i / _lanes.length) % 1;
-      final lane = _lanes[i];
-      final offset = edgesOnly
-          ? (i.isEven ? 8.0 + i % 3 * 4 : size.width - 8 - i % 3 * 4)
-          : size.width * lane + math.sin(phase * math.pi * 2 + i) * 5;
+    for (var i = 0; i < _flakeCount; i++) {
+      final phase = (motion.value + i / _flakeCount) % 1;
+      // Keep the snow in the page gutters so it does not cross headings or controls.
+      final drift = edgesOnly ? 0.0 : math.sin(phase * math.pi * 2 + i) * 2.5;
+      final inset = 7 + i % 3 * 3 + drift;
+      final offset = i.isEven ? inset : size.width - inset;
       final center =
           Offset(offset, 14 + phase * math.max(0.0, size.height - 28));
       final radius = 3.5 + (i % 3) * 1.4;
