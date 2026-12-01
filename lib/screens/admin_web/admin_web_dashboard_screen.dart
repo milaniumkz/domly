@@ -2396,12 +2396,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                           onTap: () => setState(
                             () => _ordersTabFilter = 'Заказанные уборки',
                           ),
+                        ),
                         _filterChip(
                           label: 'История',
                           selected: _ordersTabFilter == 'История',
                           onTap: () =>
                               setState(() => _ordersTabFilter = 'История'),
-                        ),
                         ),
                       ],
                     ),
