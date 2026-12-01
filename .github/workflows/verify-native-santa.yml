@@ -1,0 +1,33 @@
+name: Verify DomLY iOS seasonal launcher
+on:
+  push:
+    branches: [ops/verify-native-santa]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.1'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Compile the seasonal release without signing
+        run: |
+          cat > "$RUNNER_TEMP/flutter-no-sign" <<'SCRIPT'
+          #!/usr/bin/env bash
+          exec flutter "$@" --no-codesign
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/flutter-no-sign"
+          FLUTTER_BIN="$RUNNER_TEMP/flutter-no-sign" ./scripts/build_ios_domly.sh
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' build/ios/iphoneos/Runner.app/Info.plist | grep -Fx com.domly.customer
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' build/ios/iphoneos/Runner.app/Info.plist | grep -Fx AppIconDomlyNewYear
+      - name: Verify original catalog is available for the next release
+        run: |
+          DOMLY_NEW_YEAR_ICON=false FLUTTER_BIN=true ./scripts/build_ios_domly.sh
+          grep -Fx 'ASSETCATALOG_COMPILER_APPICON_NAME = AppIconDomly' ios/Flutter/Release.xcconfig
