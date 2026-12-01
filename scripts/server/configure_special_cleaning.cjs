@@ -35,11 +35,11 @@ async function configure(tx) {
     return draft;
   }
 
-  assert.equal(action, 'enable-renovation');
+  assert.equal(action, 'prepare-renovation');
   const { rows: [migration] } = await tx.query(
     "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='service_orders' AND column_name='manual_dispatch') AS ready",
   );
-  assert.equal(migration.ready, true, 'Deploy manual dispatch before activating renovation');
+  assert.equal(migration.ready, true, 'Deploy manual dispatch before preparing renovation');
   const { rows: [current] } = await tx.query(
     "SELECT * FROM catalog_packages WHERE id=$1 AND features->>'systemKey'='post_renovation' FOR UPDATE",
     ['c72a5389-c683-4037-9a39-2688de30f41f'],
@@ -53,7 +53,7 @@ async function configure(tx) {
     importantInfo: 'Уборка выполняется за один выезд. Дата доступна с послезавтра, начало в 09:00, 10:00, 11:00 или 12:00. После бронирования исполнитель свяжется с вами, чтобы уточнить детали. В тариф входят работы из списка. Дополнительные услуги к этому тарифу недоступны.',
   };
   const { rows: [saved] } = await tx.query(
-    'UPDATE catalog_packages SET active=TRUE,features=$2::jsonb,updated_at=NOW() WHERE id=$1 RETURNING id,active,price_per_m2',
+    'UPDATE catalog_packages SET active=FALSE,features=$2::jsonb,updated_at=NOW() WHERE id=$1 RETURNING id,active,price_per_m2',
     [current.id, JSON.stringify(features)],
   );
   await audit(tx, saved.id, { active: current.active, features: current.features });
