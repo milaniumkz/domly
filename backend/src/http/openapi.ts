@@ -313,11 +313,14 @@ export const openApiSpec = {
       get: { summary: 'Активные баннеры по placement', parameters: [query('placement', 'home_top')], responses: okError() },
     },
     '/translations': { get: { summary: 'Публичный словарь переводов RU/KK', responses: okError() } },
+    '/packages/{id}/booking-options': {
+      get: { ...secured('Даты и время спецуборки перед оплатой'), parameters: [path('id')] },
+    },
     '/packages/purchase': {
       post: {
         ...secured('Купить пакет'),
         description: 'Для тарифа с features.requiresConsent передайте актуальный consentVersion из /catalog/packages в acceptedTermsVersion. Устаревшее или отсутствующее согласие отклоняется до создания оплаты.',
-        requestBody: jsonBody({ packageId: 'uuid', addressId: 'uuid', provider: 'kaspi', acceptedTermsVersion: 'consentVersion из каталога' }),
+        requestBody: jsonBody({ packageId: 'uuid', addressId: 'uuid', provider: 'kaspi', acceptedTermsVersion: 'consentVersion из каталога', selectedBooking: { date: '2026-12-04', startTime: '10:00' } }),
       },
     },
     '/orders': {
@@ -642,6 +645,13 @@ export const openApiSpec = {
         ...secured('Админ: изменить статус заказа или назначение'),
         parameters: [path('id')],
         requestBody: jsonBody({ status: 'assigned', cleanerId: 'uuid' }),
+      },
+    },
+    '/admin/orders/{id}/special-status': {
+      patch: {
+        ...secured('Админ: выставить статус спецзаказа'),
+        parameters: [path('id')],
+        requestBody: jsonBody({ status: 'confirmed' }),
       },
     },
     '/admin/orders/{id}/assign-cleaner': {

@@ -1172,9 +1172,12 @@ class _OrdersScreenState extends State<OrdersScreen>
             const SizedBox(height: 18),
             Row(
               children: [
-                _OrdersAvatar(
-                    name: cleaner,
-                    photoUrl: slot['cleanerPhotoUrl']?.toString()),
+                if (slot['manualDispatch'] == true)
+                  const Icon(Icons.support_agent, size: 32)
+                else
+                  _OrdersAvatar(
+                      name: cleaner,
+                      photoUrl: slot['cleanerPhotoUrl']?.toString()),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -1182,8 +1185,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        cleaner,
-                        maxLines: 1,
+                        slot['manualDispatch'] == true ? cleaner.tr() : cleaner,
+                        maxLines: slot['manualDispatch'] == true ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: DomlyPalette.foreground(Color(0xFF2B4338)),
@@ -1238,7 +1241,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                       danger: true,
                       onTap: () => _cancelSlot(slot),
                     ),
-                  if (canEdit)
+                  if (canEdit && (slot['manualDispatch'] != true || !_isActiveCleaningStatus(status)))
                     _SlotActionChip(
                       label: _isActiveCleaningStatus(status)
                           ? 'Добавить допы'
@@ -1371,7 +1374,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                               _showClientChecklist(slot);
                             },
                     ),
-                    if (_canEditSlot(status)) ...[
+                    if (_canEditSlot(status) &&
+                        (slot['manualDispatch'] != true || !_isActiveCleaningStatus(status))) ...[
                       const SizedBox(height: 10),
                       DomlySecondaryButton(
                         label: _isActiveCleaningStatus(status)
@@ -2339,8 +2343,8 @@ class _OrdersScreenState extends State<OrdersScreen>
         slot['paymentStatus'] == 'pending_invoice') {
       return 'Ожидание оплаты';
     }
-    if (slot['manualDispatch'] == true && slot['status'] == 'pending_assignment') {
-      return 'Исполнитель свяжется с вами';
+    if (slot['manualDispatch'] == true && const {'pending_assignment', 'confirmed'}.contains(slot['status'])) {
+      return 'С вами свяжется специалист';
     }
     final status = (slot['status'] ?? '').toString().trim().toLowerCase();
     final cleanerName = (slot['cleanerName'] ?? '').toString().trim();
@@ -2676,6 +2680,8 @@ class _OrdersScreenState extends State<OrdersScreen>
     final subscriptionId = (slot['subscriptionId'] ?? '').toString();
     final status = (slot['status'] ?? '').toString().trim().toLowerCase();
     final addonsOnly = _isActiveCleaningStatus(status);
+    final allowsAddons = slot['manualDispatch'] != true;
+    if (!allowsAddons && addonsOnly) return;
     DateTime? selectedDate;
     String? selectedTime;
     final addonQuantities = _loadAddonQuantities(slot);
@@ -2745,7 +2751,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                 byKey[dateKey] = item;
               }
               for (var cursor = monthStart;
-                  !cursor.isAfter(monthEnd);
+                  allowsAddons && !cursor.isAfter(monthEnd);
                   cursor = cursor.add(const Duration(days: 1))) {
                 if (cursor.isBefore(firstAllowed)) {
                   continue;
@@ -3099,49 +3105,51 @@ class _OrdersScreenState extends State<OrdersScreen>
                         ),
                       ],
                     ],
-                    const SizedBox(height: 20),
-                    Text(
-                      'Дополнительные\nуслуги'.tr(),
-                      style: TextStyle(
-                        fontSize: 20,
-                        height: 1.1,
-                        fontWeight: FontWeight.w700,
-                        color: DomlyPalette.foreground(DomlyColors.foreground),
+                    if (allowsAddons) ...[
+                      const SizedBox(height: 20),
+                      Text(
+                        'Дополнительные\nуслуги'.tr(),
+                        style: TextStyle(
+                          fontSize: 20,
+                          height: 1.1,
+                          fontWeight: FontWeight.w700,
+                          color: DomlyPalette.foreground(DomlyColors.foreground),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 24),
-                    ..._addonGroups.map(
-                      (group) => _buildAddonEditorGroup(
-                        group,
-                        addonQuantities,
-                        expandedAddonGroups.contains(group.label),
-                        () {
-                          setModalState(() {
-                            if (expandedAddonGroups.contains(group.label)) {
-                              expandedAddonGroups.remove(group.label);
-                            } else {
-                              expandedAddonGroups.add(group.label);
+                      const SizedBox(height: 24),
+                      ..._addonGroups.map(
+                        (group) => _buildAddonEditorGroup(
+                          group,
+                          addonQuantities,
+                          expandedAddonGroups.contains(group.label),
+                          () {
+                            setModalState(() {
+                              if (expandedAddonGroups.contains(group.label)) {
+                                expandedAddonGroups.remove(group.label);
+                              } else {
+                                expandedAddonGroups.add(group.label);
+                              }
+                            });
+                          },
+                          (item, next) {
+                            setModalState(() {
+                              if (next <= 0) {
+                                addonQuantities.remove(item.key);
+                              } else {
+                                addonQuantities[item.key] = next;
+                              }
+                            });
+                            if (!addonsOnly && selectedDate != null) {
+                              loadSlots(selectedDate!);
                             }
-                          });
-                        },
-                        (item, next) {
-                          setModalState(() {
-                            if (next <= 0) {
-                              addonQuantities.remove(item.key);
-                            } else {
-                              addonQuantities[item.key] = next;
-                            }
-                          });
-                          if (!addonsOnly && selectedDate != null) {
-                            loadSlots(selectedDate!);
-                          }
-                        },
-                        discountPercent: tierPercent,
-                        area: num.tryParse(
-                                '${slot['area'] ?? slot['apartmentArea'] ?? 0}') ??
-                            0,
+                          },
+                          discountPercent: tierPercent,
+                          area: num.tryParse(
+                                  '${slot['area'] ?? slot['apartmentArea'] ?? 0}') ??
+                              0,
+                        ),
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 12),
                     DomlyPrimaryButton(
                       label:
@@ -3183,7 +3191,7 @@ class _OrdersScreenState extends State<OrdersScreen>
           slotId: slot['id'].toString(),
           date: addonsOnly ? null : selectedDate,
           time: addonsOnly ? null : selectedTime,
-          addonsDetailed: nextAddonsDetailed,
+          addonsDetailed: allowsAddons ? nextAddonsDetailed : null,
         ),
         message: addonsOnly ? 'Добавляем допы...' : 'Сохраняем изменения...',
       );

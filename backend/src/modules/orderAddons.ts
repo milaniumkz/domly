@@ -19,6 +19,7 @@ export async function updateOrderAddons(db: Database, orderId: string, customerI
     if(owner?.cleaner_id)await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.cleaner_id]);
     const order = first<any>((await tx.query('SELECT * FROM service_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE',[orderId,customerId])).rows);
     if (!order) throw new ApiError(404,'order_not_found','Заказ не найден.');
+    if (order.manual_dispatch && desired.length) throw new ApiError(400,'package_addons_unavailable','Все услуги этого тарифа уже входят в стоимость.');
     if(order.cleaner_id!==owner?.cleaner_id)throw new ApiError(409,'order_changed','Назначение изменилось. Обновите заказ.');
     if (['completed','cancelled'].includes(order.status)) throw new ApiError(409,'order_not_editable','Этот заказ нельзя изменить.');
     const invoice = first((await tx.query("SELECT id FROM payments WHERE order_id=$1 AND status IN ('pending','invoice_requested') LIMIT 1",[orderId])).rows);

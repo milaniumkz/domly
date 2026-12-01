@@ -3181,8 +3181,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         slot['paymentStatus'] == 'pending_invoice') {
       return 'Ожидание оплаты';
     }
-    if (slot['manualDispatch'] == true && slot['status'] == 'pending_assignment') {
-      return 'Исполнитель свяжется с вами';
+    if (slot['manualDispatch'] == true && const {'pending_assignment', 'confirmed'}.contains(slot['status'])) {
+      return 'С вами свяжется специалист';
     }
     final status = (slot['status'] ?? '').toString().trim().toLowerCase();
     final cleanerName = (slot['cleanerName'] ?? '').toString().trim();

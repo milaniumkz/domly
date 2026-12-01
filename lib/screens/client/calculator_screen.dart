@@ -1,3 +1,4 @@
+import '../../ui/special_cleaning_booking_picker.dart';
 import '../../ui/package_consent_dialog.dart';
 import '../../ui/quarterly_visits_dialog.dart';
 import '../../theme/domly_palette.dart';
@@ -1696,6 +1697,13 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         total = (quote['monthlyPrice'] as num).round();
         if (!mounted) return;
       }
+      ({String date, String startTime})? selectedBooking;
+      if (PackageCatalogUtils.requiresSpecialBooking(pkg)) {
+        selectedBooking = await showSpecialCleaningBookingPicker(
+          context, pkg!['id'].toString(),
+        );
+        if (!mounted || selectedBooking == null) return;
+      }
       final paymentSelection = await showPaymentMethodOptionsDialog(
         context,
         bonusBalance: 0,
@@ -1723,6 +1731,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           packageId: pkg?['id']?.toString(),
           pricingMode: 'custom_quote',
           acceptedTermsVersion: acceptedTermsVersion,
+          selectedBooking: selectedBooking,
           cleaningsPerMonth: _selectedFrequency,
           accessMethod: 'Я дома',
           addons: _selectedAddonLabels(),

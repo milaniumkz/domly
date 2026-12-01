@@ -339,7 +339,7 @@ class CustomerHomeReference extends StatelessWidget {
           text(time, secondary: true),
           info(Icons.home_outlined, '${'Квартира'.tr()} · $area м²'),
           text(manualDispatch
-                  ? 'Исполнитель свяжется с вами, чтобы уточнить детали заказа.'
+                  ? 'С вами свяжется специалист'
                   : 'Дата выбрана. Сообщим, когда назначим исполнителя.',
               secondary: true),
           button(

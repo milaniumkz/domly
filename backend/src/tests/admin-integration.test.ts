@@ -2087,6 +2087,64 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
       }
     });
+    await t.test('special checkout requires a slot and confirmation books it once',async()=>{
+      const pkg=randomUUID(),address=randomUUID();
+      let purchaseId='',invoiceId='',orderId='';
+      try{
+        await db.query(`INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,price_per_m2,features)
+          VALUES($1,'Special prepaid fixture',1,1,0,800,'{"systemKey":"general_cleaning"}')`,[pkg]);
+        await db.query(`INSERT INTO customer_addresses(id,user_id,city,street,house,area,verified_area)
+          VALUES($1,$2,'Астана','Prepaid timing','1',20,20)`,[address,customer]);
+        const options=await request('/packages/'+pkg+'/booking-options','GET',undefined,true);
+        assert.equal(options.status,200);
+        assert.deepEqual(options.json.data.startTimes,['09:00','10:00','11:00','12:00']);
+        const checkout={packageId:pkg,addressId:address,provider:'manual'};
+        const missing=await request('/packages/purchase','POST',checkout,true);
+        assert.equal(missing.status,400,JSON.stringify(missing.json));
+        const selectedBooking={date:options.json.data.firstDate,startTime:'11:00'};
+        const extra=await request('/packages/purchase','POST',{...checkout,selectedBooking,addonsDetailed:[{id:randomUUID()}]},true);
+        assert.equal(extra.json.code,'package_addons_unavailable');
+        const purchased=await request('/packages/purchase','POST',{...checkout,selectedBooking},true);
+        assert.equal(purchased.status,200,JSON.stringify(purchased.json));
+        purchaseId=purchased.json.data.customerPackage.id;
+        invoiceId=purchased.json.data.payment.id;
+        assert.equal((await db.query('SELECT id FROM service_orders WHERE customer_package_id=$1',[purchaseId])).rowCount,0);
+        for(let attempt=0;attempt<2;attempt++){
+          const paid=await request('/payments/'+invoiceId+'/confirm','POST');
+          assert.equal(paid.status,200,JSON.stringify(paid.json));
+        }
+        const orders=(await db.query(`SELECT id,scheduled_date::text AS date,start_time,manual_dispatch,cleaner_id
+          FROM service_orders WHERE customer_package_id=$1`,[purchaseId])).rows;
+        assert.equal(orders.length,1);
+        orderId=orders[0].id;
+        assert.equal(orders[0].date,selectedBooking.date);
+        assert.equal(orders[0].start_time,'11:00:00');
+        assert.equal(orders[0].manual_dispatch,true);
+        assert.equal(orders[0].cleaner_id,null);
+        const proposal=await request('/orders/'+orderId+'/addon-requests','POST',{addonsDetailed:[{id:randomUUID()}]});
+        assert.equal(proposal.json.code,'package_addons_unavailable');
+        const url='/admin/orders/'+orderId+'/special-status';
+        const accepted=await request(url,'PATCH',{status:'confirmed'});
+        assert.equal(accepted.status,200,JSON.stringify(accepted.json));
+        assert.equal(accepted.json.data.status,'confirmed');
+        assert.equal(accepted.json.data.cleaner_id,null);
+        const finished=await request(url,'PATCH',{status:'completed'});
+        assert.equal(finished.status,200,JSON.stringify(finished.json));
+        assert.ok(finished.json.data.completed_at);
+        const history=await request('/orders','GET',undefined,true);
+        assert.equal(history.json.data.find((order:any)=>order.id===orderId).status,'completed');
+      }finally{
+        if(purchaseId){
+          await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[[invoiceId,purchaseId,...(orderId?[orderId]:[])]]);
+          await db.query('DELETE FROM service_orders WHERE customer_package_id=$1',[purchaseId]);
+          await db.query('UPDATE customer_packages SET purchase_payment_id=NULL WHERE id=$1',[purchaseId]);
+          await db.query('DELETE FROM payments WHERE customer_package_id=$1',[purchaseId]);
+          await db.query('DELETE FROM customer_packages WHERE id=$1',[purchaseId]);
+        }
+        await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+      }
+    });
     await t.test('post renovation rejects addon quotes while other tariffs retain addon support',async()=>{
       const pkg=randomUUID();
       try {

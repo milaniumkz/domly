@@ -582,6 +582,7 @@ class FirestoreDataService {
       'id': item['id'],
       'subscriptionId': item['id'],
       'packageId': item['package_id'],
+      'systemKey': item['system_key'],
       'addressId': item['address_id'],
       'package': packageName,
       'packageName': packageName,
@@ -8945,6 +8946,7 @@ class FirestoreDataService {
     String? packageId,
     String? pricingMode,
     String? acceptedTermsVersion,
+    ({String date, String startTime})? selectedBooking,
     int? cleaningsPerMonth,
     required String accessMethod,
     required List<String> addons,
@@ -9185,6 +9187,11 @@ class FirestoreDataService {
             'packageId': normalizedPackageId,
             if (acceptedTermsVersion != null) 'acceptedTermsVersion': acceptedTermsVersion,
             'cleaningsPerMonth': cleaningsPerMonth,
+            if (selectedBooking != null)
+              'selectedBooking': {
+                'date': selectedBooking.date,
+                'startTime': selectedBooking.startTime,
+              },
             'addonsDetailed': addonsDetailed,
             'useBonus': bonusToSpend > 0,
             'requestedBonus': bonusToSpend,

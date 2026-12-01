@@ -2233,7 +2233,8 @@
     "key": "t_e57aab5c64431737",
     "source": "Выбрать время",
     "locations": [
-      "lib/screens/client/package_calendar_screen.dart"
+      "lib/screens/client/package_calendar_screen.dart",
+      "lib/ui/special_cleaning_booking_picker.dart"
     ]
   },
   {
@@ -4810,21 +4811,6 @@
     "source": "Исполнитель будет назначен",
     "locations": [
       "lib/screens/client/client_home_screen.dart"
-    ]
-  },
-  {
-    "key": "t_3707e8b1a00018e0",
-    "source": "Исполнитель свяжется с вами",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart",
-      "lib/screens/client/orders_screen.dart"
-    ]
-  },
-  {
-    "key": "t_650b51b6e25839f6",
-    "source": "Исполнитель свяжется с вами, чтобы уточнить детали заказа.",
-    "locations": [
-      "lib/ui/customer_home_reference.dart"
     ]
   },
   {
@@ -10880,6 +10866,15 @@
     "source": "Русский по умолчанию",
     "locations": [
       "lib/screens/client/settings_screen.dart"
+    ]
+  },
+  {
+    "key": "t_79dae870e3206f66",
+    "source": "С вами свяжется специалист",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/screens/client/orders_screen.dart",
+      "lib/ui/customer_home_reference.dart"
     ]
   },
   {
