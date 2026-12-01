@@ -4814,21 +4814,6 @@
     ]
   },
   {
-    "key": "t_3707e8b1a00018e0",
-    "source": "Исполнитель свяжется с вами",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart",
-      "lib/screens/client/orders_screen.dart"
-    ]
-  },
-  {
-    "key": "t_650b51b6e25839f6",
-    "source": "Исполнитель свяжется с вами, чтобы уточнить детали заказа.",
-    "locations": [
-      "lib/ui/customer_home_reference.dart"
-    ]
-  },
-  {
     "key": "t_b21f205783461869",
     "source": "Исполнитель: {p0}",
     "locations": [
@@ -10881,6 +10866,15 @@
     "source": "Русский по умолчанию",
     "locations": [
       "lib/screens/client/settings_screen.dart"
+    ]
+  },
+  {
+    "key": "t_79dae870e3206f66",
+    "source": "С вами свяжется специалист",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
+      "lib/screens/client/orders_screen.dart",
+      "lib/ui/customer_home_reference.dart"
     ]
   },
   {

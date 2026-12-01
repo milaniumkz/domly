@@ -2612,6 +2612,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     required List<Map<String, dynamic>> cleaners,
     required List<Map<String, dynamic>> orders,
   }) {
+    final special = data['manual_dispatch'] == true;
     final orderId = (data['id'] ?? '').toString();
     final displayId = orderDisplayId(data, fallback: orderId);
     final addonLabels = _formatAddonLabels(data);
@@ -2643,7 +2644,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       subtitle: '$customerName · $packageName',
       badges: [
         _statusBadge(
-          _orderStatusLabel(status),
+          _adminOrderLabel(data),
           color: _orderStatusColor(status),
         ),
         _statusBadge(
@@ -2662,7 +2663,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 width: 42,
                 child: Checkbox(
                   value: _selectedOrderIds.contains(orderId),
-                  onChanged: data['type'] == 'package_purchase'
+                  onChanged: special || data['type'] == 'package_purchase'
                       ? null
                       : (value) {
                           setState(() {
@@ -2681,7 +2682,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               _miniInfo('Сумма', '${data['price'] ?? 0} ₸'),
               _miniInfo('Дата', _adminOrderDateText(data)),
               _miniInfo('Уборок', _adminOrderCleaningsText(data)),
-              _miniInfo('Уборщица', cleanerName),
+              if (!special) _miniInfo('Уборщица', cleanerName),
               if (cleanerId.trim().isNotEmpty)
                 _miniInfo('Телефон уборщицы', cleanerPhone),
               _miniInfo('Время', _adminOrderTimeText(data)),
@@ -2689,7 +2690,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 'Район',
                 (data['serviceArea'] ?? data['district'] ?? '—').toString(),
               ),
-              _miniInfo('Назначение', _adminOrderAssignmentText(data)),
+              if (!special) _miniInfo('Назначение', _adminOrderAssignmentText(data)),
             ],
           ),
           if (_teamOrderSummary(data).isNotEmpty) ...[const SizedBox(height:12),_adminOrderLongInfo('Команда',_teamOrderSummary(data))],
@@ -2710,7 +2711,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           onPressed: () => _openOrderDetails(context, data, displayId),
           child: Text('Детали'.tr()),
         ),
-        TextButton.icon(
+        if (!special) TextButton.icon(
           onPressed: canAdminAssignOrder(data)
               ? () =>
                   _openAssignCleaner(context, orderId, data, cleaners, orders)
@@ -2728,7 +2729,16 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             icon: const Icon(Icons.cancel_outlined),
             label: Text('Отменить заказ'.tr()),
           ),
-        if (data['type'] != 'package_purchase')
+        if (special && _specialOrderLabels.containsKey(status))
+          PopupMenuButton<String>(
+            initialValue: status,
+            onSelected: (value) => _setSpecialOrderStatus(orderId, value),
+            itemBuilder: (context) => [
+              for (final entry in _specialOrderLabels.entries)
+                PopupMenuItem(value: entry.key, child: Text(entry.value.tr())),
+            ],
+          )
+        else if (!special && data['type'] != 'package_purchase')
           PopupMenuButton<String>(
             onSelected: (value) async {
               await _handleSelectedOrdersStatusAction(
@@ -2799,7 +2809,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       'Уборок заказано': _adminOrderCleaningsText(data),
       'Дата': _adminOrderDateText(data),
       'Время': _adminOrderTimeText(data),
-      'Статус': _orderStatusLabel(_adminOrderDisplayStatus(data)),
+      'Статус': _adminOrderLabel(data),
       'Оплата': paymentStatusLabel((data['paymentStatus'] ?? '—').toString()),
       'Сумма': money(data['price'] ?? data['amount']),
       'К доплате': money(data['payableAmount']),
@@ -2916,7 +2926,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       attachment: showInOrders ? Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: () { Navigator.of(context).pop(); _dashboardNavigate('orders'); setState(() => _calendarFocusedOrderId = '${data['id']}'); }, icon: const Icon(Icons.open_in_new), label: const Text('Открыть в заказах — все действия'))) : null,
       sections: [
         _detailSection('Основное', {
-          'Статус': _orderStatusLabel(_adminOrderDisplayStatus(data)),
+          'Статус': _adminOrderLabel(data),
           'Пакет': (data['package'] ??
                   data['packageName'] ??
                   data['frequencyLabel'] ??
@@ -12398,6 +12408,32 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         .toString()
         .trim()
         .isNotEmpty;
+  }
+
+  static const _specialOrderLabels = {
+    'pending_assignment': 'В ожидании',
+    'confirmed': 'Принят',
+    'completed': 'Завершён',
+  };
+
+  String _adminOrderLabel(Map<String, dynamic> data) {
+    final status = _adminOrderDisplayStatus(data);
+    return (data['manual_dispatch'] == true ? _specialOrderLabels[status] : null)
+        ?? _orderStatusLabel(status);
+  }
+
+  Future<void> _setSpecialOrderStatus(String id, String status) async {
+    try {
+      await BackendApiService.instance.patchMap(
+        '/admin/orders/${Uri.encodeComponent(id)}/special-status',
+        body: {'status': status},
+      );
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
   }
 
   String _adminOrderDisplayStatus(Map<String, dynamic> data) {

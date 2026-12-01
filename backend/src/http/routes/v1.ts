@@ -1507,7 +1507,7 @@ export function buildV1Router(deps: {
     const deadline = paidMonthBoundary(now, Number(pkg.months));
     const localDeadline = new Date(deadline.getTime() + 5 * 3600000).toISOString();
     ok(res, {firstDate: earliestSpecialCleaningDate(now.getTime()), startTimes: specialCleaningStartTimes,
-      lastDate: localDeadline.slice(0,10), lastDateStartTimes: specialCleaningStartTimes.filter(time => time < localDeadline.slice(11,16))});
+      lastDate: localDeadline.slice(0,10), lastDateStartTimes: specialCleaningStartTimes.filter(time => `${time}:00.000` < localDeadline.slice(11,23))});
   }));
 
   const purchasePackage = async (req: any) => {
@@ -1683,7 +1683,7 @@ export function buildV1Router(deps: {
     if (manualDispatch) await deps.notifications.create({
       userId: req.user!.id,
       titleRu: 'Запись на уборку принята',
-      bodyRu: 'Исполнитель свяжется с вами, чтобы уточнить детали заказа.',
+      bodyRu: 'С вами свяжется специалист.',
       titleKk: 'Тазалауға жазылу қабылданды',
       bodyKk: 'Орындаушы тапсырыс мәліметтерін нақтылау үшін сізбен байланысады.',
       targetType: 'order',
@@ -2183,7 +2183,7 @@ export function buildV1Router(deps: {
       if (order.cleaner_id) await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[order.cleaner_id]);
       const current = first<any>((await tx.query('SELECT * FROM service_orders WHERE id=$1 FOR UPDATE',[order.id])).rows);
       if (!current || current.cleaner_id !== order.cleaner_id) throw new ApiError(409,'order_changed','Назначение изменилось. Обновите страницу.');
-      if (!['pending_assignment', 'waiting_cleaner', 'assigned', 'pending_payment'].includes(current.status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ уже нельзя перенести.');
+      if (!(current.manual_dispatch && current.status === 'confirmed') && !['pending_assignment', 'waiting_cleaner', 'assigned', 'pending_payment'].includes(current.status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ уже нельзя перенести.');
       const date = req.body.date ?? req.body.scheduledDate ?? (current.scheduled_date instanceof Date ? current.scheduled_date.toISOString().slice(0,10) : String(current.scheduled_date).slice(0,10));
       const startTime = req.body.time ?? req.body.startTime ?? current.start_time;
       const tariff=await purchaseTariff(tx,current.customer_package_id);
@@ -2463,7 +2463,7 @@ export function buildV1Router(deps: {
     if(req.query.orderId){
       editedOrder=first<any>((await deps.db.query('SELECT * FROM service_orders WHERE id=$1 AND customer_id=$2',[String(req.query.orderId),req.user!.id])).rows);
       if(!editedOrder)throw new ApiError(404,'not_found','Заказ не найден.');
-      if(!['assigned','waiting_cleaner','pending_assignment','pending_payment'].includes(editedOrder.status))throw new ApiError(409,'order_not_editable','Этот заказ нельзя перенести.');
+      if(!(editedOrder.manual_dispatch && editedOrder.status==='confirmed') && !['assigned','waiting_cleaner','pending_assignment','pending_payment'].includes(editedOrder.status))throw new ApiError(409,'order_not_editable','Этот заказ нельзя перенести.');
       slotAddressId=editedOrder.address_id;
       tariff=await purchaseTariff(deps.db,editedOrder.customer_package_id);
       if(editedOrder.customer_package_id){
@@ -2641,6 +2641,29 @@ export function buildV1Router(deps: {
       [(payout as any).cleaner_id],
     )).rows;
     ok(res, { payout, zones, orders, payoutHistory });
+  }));
+
+  router.patch('/admin/orders/:id/special-status', auth(['admin','superadmin']), asyncHandler(async (req,res) => {
+    const states = ['pending_assignment','confirmed','completed'];
+    const status = req.body.status;
+    if (!states.includes(status)) throw new ApiError(400,'invalid_status','Недопустимый статус спецзаказа.');
+    const order = await deps.db.atomic(async () => {
+      const current = first<any>((await deps.db.query(
+        'SELECT * FROM service_orders WHERE id=$1 AND manual_dispatch FOR UPDATE',[req.params.id],
+      )).rows);
+      if (!current) throw new ApiError(404,'not_found','Спецзаказ не найден.');
+      if (!states.includes(current.status) || Number(current.payable_amount) > 0) {
+        throw new ApiError(409,'invalid_transition','Этот спецзаказ нельзя изменить.');
+      }
+      if (current.status === status) return current;
+      const updated = first((await deps.db.query(`
+        UPDATE service_orders SET status=$2,completed_at=CASE WHEN $2='completed' THEN NOW() ELSE NULL END,updated_at=NOW()
+        WHERE id=$1 RETURNING *`,[current.id,status])).rows);
+      await deps.db.query(`INSERT INTO order_status_history(order_id,old_status,new_status,actor_id)
+        VALUES($1,$2,$3,$4)`,[current.id,current.status,status,req.user!.id]);
+      return updated;
+    });
+    ok(res,order);
   }));
 
   router.post('/admin/orders/:id/assign-cleaner', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {

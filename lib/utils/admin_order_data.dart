@@ -141,6 +141,7 @@ bool adminOrderNeedsAssignment(Map<String, dynamic> order) {
 }
 
 bool canAdminAssignOrder(Map<String, dynamic> order) =>
+    order['manual_dispatch'] != true &&
     order['type'] != 'package_purchase' &&
     {'pending_assignment', 'waiting_cleaner', 'assigned'}
         .contains(order['orderStatus'] ?? order['status']) &&

@@ -2123,6 +2123,16 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(orders[0].cleaner_id,null);
         const proposal=await request('/orders/'+orderId+'/addon-requests','POST',{addonsDetailed:[{id:randomUUID()}]});
         assert.equal(proposal.json.code,'package_addons_unavailable');
+        const url='/admin/orders/'+orderId+'/special-status';
+        const accepted=await request(url,'PATCH',{status:'confirmed'});
+        assert.equal(accepted.status,200,JSON.stringify(accepted.json));
+        assert.equal(accepted.json.data.status,'confirmed');
+        assert.equal(accepted.json.data.cleaner_id,null);
+        const finished=await request(url,'PATCH',{status:'completed'});
+        assert.equal(finished.status,200,JSON.stringify(finished.json));
+        assert.ok(finished.json.data.completed_at);
+        const history=await request('/orders','GET',undefined,true);
+        assert.equal(history.json.data.find((order:any)=>order.id===orderId).status,'completed');
       }finally{
         if(purchaseId){
           await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[[invoiceId,purchaseId,...(orderId?[orderId]:[])]]);

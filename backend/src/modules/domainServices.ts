@@ -491,6 +491,7 @@ export class SchedulingService {
       const order = first<any>((await tx.query('SELECT * FROM service_orders WHERE id=$1 FOR UPDATE', [orderId])).rows);
       if (!order) throw new ApiError(404, 'not_found', 'Заказ не найден.');
       if (Number(order.payable_amount) > 0) throw new ApiError(409, 'payment_required', 'Сначала оплатите допуслуги.');
+      if (order.manual_dispatch) throw new ApiError(409,'manual_dispatch','Спецзаказ передаётся организации вручную.');
       if (!['pending_assignment','waiting_cleaner','assigned'].includes(order.status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ нельзя назначить повторно.');
       const team=await assignTeamMember(tx,order,cleanerId,actorId,teamSlot);if(team!==undefined)return team;
       if (order.status === 'assigned' && order.cleaner_id === cleanerId) return {order, changed: false};
