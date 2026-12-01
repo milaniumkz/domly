@@ -63,6 +63,14 @@ def sync_launcher(customer, enabled):
             (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8'),
         )
 
+    index_path = customer / 'index.html'
+    index = index_path.read_bytes()
+    classic_touch = b'rel="apple-touch-icon" href="icons/Icon-192.png"'
+    seasonal_touch = b'rel="apple-touch-icon" href="icons/Icon-NewYear-192.png"'
+    old, new = (classic_touch, seasonal_touch) if enabled else (seasonal_touch, classic_touch)
+    if old in index:
+        atomic_write(index_path, index.replace(old, new, 1))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
