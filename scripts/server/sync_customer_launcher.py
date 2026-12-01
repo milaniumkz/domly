@@ -65,11 +65,18 @@ def sync_launcher(customer, enabled):
 
     index_path = customer / 'index.html'
     index = index_path.read_bytes()
-    classic_touch = b'rel="apple-touch-icon" href="icons/Icon-192.png"'
-    seasonal_touch = b'rel="apple-touch-icon" href="icons/Icon-NewYear-192.png"'
-    old, new = (classic_touch, seasonal_touch) if enabled else (seasonal_touch, classic_touch)
-    if old in index:
-        atomic_write(index_path, index.replace(old, new, 1))
+    icon_links = (
+        (b'rel="apple-touch-icon" href="icons/Icon-192.png"',
+         b'rel="apple-touch-icon" href="icons/Icon-NewYear-192.png"'),
+        (b'rel="icon" type="image/png" href="favicon.png"',
+         b'rel="icon" type="image/png" href="icons/Icon-NewYear-192.png"'),
+    )
+    updated = index
+    for classic, seasonal in icon_links:
+        old, new = (classic, seasonal) if enabled else (seasonal, classic)
+        updated = updated.replace(old, new, 1)
+    if updated != index:
+        atomic_write(index_path, updated)
 
 
 def main():

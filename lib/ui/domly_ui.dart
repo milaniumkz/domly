@@ -10,6 +10,7 @@ import '../app/app_scope.dart';
 import '../localization/translation_controller.dart';
 import '../services/firestore_data_service.dart';
 import '../utils/user_error_message.dart';
+import 'customer_new_year.dart';
 import 'tutorial_targets.dart';
 
 export '../localization/translation_controller.dart';
@@ -247,11 +248,13 @@ class DomlyShell extends StatelessWidget {
     required this.child,
     this.bottomNavigationBar,
     this.showBackButton,
+    this.seasonalSnow = false,
   });
 
   final Widget child;
   final Widget? bottomNavigationBar;
   final bool? showBackButton;
+  final bool seasonalSnow;
 
   @override
   Widget build(BuildContext context) {
@@ -259,6 +262,9 @@ class DomlyShell extends StatelessWidget {
 
     final shouldShowBackButton =
         showBackButton ?? _shouldShowShellBackButton(context);
+    final route = ModalRoute.of(context)?.settings.name ?? '';
+    final showSeasonalDecoration = CustomerNewYear.enabledOf(context) &&
+        (seasonalSnow || route.startsWith('/client/') || route == '/notifications');
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: LayoutBuilder(
@@ -292,6 +298,10 @@ class DomlyShell extends StatelessWidget {
                 child: Stack(
                   children: [
                     child,
+                    if (showSeasonalDecoration)
+                      Positioned.fill(
+                        child: NewYearPageDecoration(animated: seasonalSnow),
+                      ),
                     if (shouldShowBackButton) const _DomlyShellBackButton(),
                   ],
                 ),
@@ -772,6 +782,15 @@ class DomlyHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (CustomerNewYear.enabledOf(context))
+            const Positioned(
+              right: -5,
+              top: -9,
+              child: Opacity(
+                opacity: .66,
+                child: NewYearOrnaments(width: 85),
+              ),
+            ),
           Padding(padding: padding, child: child),
         ],
       ),

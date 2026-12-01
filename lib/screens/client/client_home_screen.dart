@@ -1021,6 +1021,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                   }
 
                   return DomlyShell(
+                    seasonalSnow: true,
                     bottomNavigationBar: const DomlyClientBottomNav(
                       currentIndex: 0,
                     ),
@@ -1953,6 +1954,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         _runProtectedAction(() => _homeReferenceAction(action, target,
           const {HomeAction.schedule,HomeAction.package,HomeAction.usage,HomeAction.freeze}.contains(action) ? balancePackage : pkg));
     return DomlyShell(
+        seasonalSnow: true,
         bottomNavigationBar: HomeReferenceNavigation(
             onNavigate: (route) =>
                 Navigator.pushReplacementNamed(context, route)),
@@ -3913,7 +3915,10 @@ class _FigmaHomeHero extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 12),
       child: Row(children: [
-        Image.asset('assets/logo.png',
+        Image.asset(
+            CustomerNewYear.enabledOf(context)
+                ? 'assets/seasonal/logo.webp'
+                : 'assets/logo.png',
             width: 78, height: 64, fit: BoxFit.contain, semanticLabel: 'DomLY'),
         const SizedBox(width: 14),
         Expanded(
@@ -4279,10 +4284,7 @@ class _PromoBannersSectionState extends State<_PromoBannersSection> {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: festive && index == 0
-                            ? TickerMode(
-                                enabled: _currentPage == 0,
-                                child: const NewYearBanner(),
-                              )
+                            ? const NewYearBanner()
                             : PromoBannerCard(
                                 banner: banners[index - (festive ? 1 : 0)],
                               ),

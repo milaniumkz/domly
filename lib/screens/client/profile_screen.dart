@@ -14,6 +14,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../services/address_search_service.dart';
 import '../../services/firestore_data_service.dart';
+import '../../ui/customer_new_year.dart';
 import '../../ui/domly_ui.dart';
 import '../admin_web/widgets/osm_point_picker.dart';
 import '../common/legal_document_screen.dart';
@@ -143,6 +144,14 @@ class ProfileScreen extends StatelessWidget {
                                     height: 27 / 20,
                                   ),
                                 ),
+                                if (CustomerNewYear.enabledOf(context)) ...[
+                                  const Spacer(),
+                                  const SizedBox(
+                                    width: 75,
+                                    height: 26,
+                                    child: NewYearOrnaments(width: 75),
+                                  ),
+                                ],
                               ],
                             ),
                             const SizedBox(height: 10),
