@@ -2396,6 +2396,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                           onTap: () => setState(
                             () => _ordersTabFilter = 'Заказанные уборки',
                           ),
+                        _filterChip(
+                          label: 'История',
+                          selected: _ordersTabFilter == 'История',
+                          onTap: () =>
+                              setState(() => _ordersTabFilter = 'История'),
+                        ),
                         ),
                       ],
                     ),
@@ -3954,7 +3960,10 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       case 'Покупки пакетов':
         return _isAdminPackagePurchaseOrder(data);
       case 'Заказанные уборки':
-        return _isAdminCleaningVisitOrder(data);
+        return _isAdminCleaningVisitOrder(data) &&
+            !(data['manual_dispatch'] == true && data['status'] == 'completed');
+      case 'История':
+        return _isAdminCleaningVisitOrder(data) && data['status'] == 'completed';
       default:
         return true;
     }
