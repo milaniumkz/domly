@@ -267,7 +267,7 @@ test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campai
     const paid={key:paymentId,status:'paid',amount:22000,phone:'+77000000000',externalId:'moon-invoice-fixture',eventId:randomUUID(),eventTime:new Date().toISOString(),payload:{test:true}};
     await t.test('amount and phone must match before payment is activated',async()=>{
       await assert.rejects(acceptMoonPaymentStatus(db,{...paid,amount:1}));
-      await assert.rejects(acceptMoonPaymentStatus(db,{...paid,phone:'+77000000001'}));
+      await assert.rejects(acceptMoonPaymentStatus(db,{...paid,phone:'+77000000099'}));
       assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[paymentId])).rows[0].status,'invoice_requested');
       const result=await acceptMoonPaymentStatus(db,paid);assert.equal(result.status,'paid');
       assert.equal((await db.query("SELECT state FROM moon_ai_outbox WHERE payment_id=$1 AND kind='abandoned_checkout'",[paymentId])).rows[0].state,'cancelled');
@@ -615,7 +615,7 @@ test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campai
           assert.equal(storedRetry.payload.retryOfPaymentId,result.paymentId);
           const matched=await matchMoonPaymentStatus(db,{phone:'+77000000000',amount:1234,status:'invoice_sent',dateTime:new Date().toISOString()});
           assert.equal(matched.resolution,'matched');assert.equal(matched.payment?.id,retry.id);
-          const duplicateAttempt=await fetch(base+`/orders/${addonOrder}/pay`,{method:'POST',headers:{Authorization:'Bearer '+other,'Content-Type':'application/json'},body:JSON.stringify({provider:'kaspi',invoicePhone:'+77000000001'})});
+          const duplicateAttempt=await fetch(base+`/orders/${addonOrder}/pay`,{method:'POST',headers:{Authorization:'Bearer '+other,'Content-Type':'application/json'},body:JSON.stringify({provider:'kaspi',invoicePhone:'+77000000099'})});
           assert.equal(duplicateAttempt.status,409);
           const paidRetry=await matchMoonPaymentStatus(db,{phone:'+77000000000',amount:1234,status:'paid',dateTime:new Date().toISOString()});
           assert.equal(paidRetry.payment?.id,retry.id);assert.equal(paidRetry.payment?.status,'paid');
