@@ -2,6 +2,9 @@
 set -euo pipefail
 
 FLUTTER_BIN=${FLUTTER_BIN:-flutter}
+# Disable for the first regular release after the holidays.
+export DOMLY_NEW_YEAR_ICON="${DOMLY_NEW_YEAR_ICON:-true}"
+
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 
