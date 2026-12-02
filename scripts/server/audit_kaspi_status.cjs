@@ -16,6 +16,12 @@ const {Client}=require('pg');
      ORDER BY p.created_at DESC`,
    recent_callbacks:`SELECT status,resolution,count(*)::int,max(received_at) AS latest
      FROM moon_ai_payment_callbacks WHERE received_at>NOW()-INTERVAL '48 hours' GROUP BY status,resolution`,
+   automatic_expiry:`SELECT p.provider,COUNT(*)::int AS cancelled,
+      COUNT(n.id)::int AS customer_notified,MAX(p.updated_at) AS latest
+      FROM payments p LEFT JOIN notifications n ON n.dedupe_key=CASE p.provider
+        WHEN 'kaspi' THEN 'kaspi-expired:'||p.id::text ELSE 'bcc-expired:'||p.id::text END
+      WHERE p.status='cancelled' AND (p.payload#>>'{kaspiCancellation,source}'='expiry'
+        OR p.payload#>>'{bccCancellation,source}'='expiry') GROUP BY p.provider`,
    open_payments:`SELECT provider,status,count(*)::int AS count FROM payments
       WHERE status IN ('draft','pending','invoice_requested') GROUP BY provider,status ORDER BY provider,status`,
    open_kaspi:`SELECT p.numeric_id,p.status,p.amount,p.created_at,p.invoice_requested_at,
