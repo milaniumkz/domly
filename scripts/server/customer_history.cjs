@@ -7,11 +7,12 @@ async function customerHistory(tx) {
   await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
   const { rows: customers } = await tx.query(`
     SELECT id,full_name,created_at,bonus_balance FROM app_users u
-    WHERE role='customer' AND EXISTS (
+    WHERE role='customer' AND (
+      encode(sha256(convert_to(regexp_replace(phone,'[^0-9]','','g'),'UTF8')),'hex')=$1 OR EXISTS (
       SELECT 1 FROM regexp_split_to_table(lower(trim(u.full_name)), '[[:space:]]+') AS word1
       CROSS JOIN regexp_split_to_table(lower(trim(u.full_name)), '[[:space:]]+') AS word2
       WHERE encode(sha256(convert_to(word1 || ' ' || word2,'UTF8')),'hex') = $1
-    )`, [process.env.CUSTOMER_NAME_HASH]);
+    ))`, [process.env.CUSTOMER_NAME_HASH]);
   if (customers.length !== 1) return { matchCount: customers.length };
 
   const { id, ...customer } = customers[0];
@@ -22,8 +23,11 @@ async function customerHistory(tx) {
     WHERE cp.customer_id=$1 ORDER BY cp.created_at`, [id]);
   const { rows: payments } = await tx.query(`
     SELECT p.id,p.numeric_id,p.order_id,p.customer_package_id,p.status,p.amount,p.bonus_amount,
-           p.created_at,p.updated_at,p.paid_at,p.provider,p.payload->>'kind' AS kind, p.payload->'quote' AS quote
-    FROM payments p WHERE p.customer_id=$1 ORDER BY p.created_at`, [id]);
+           p.created_at,p.updated_at,p.paid_at,p.provider,p.payload->>'kind' AS kind, p.payload->'quote' AS quote,p.invoice_requested_at,p.approval_source,
+           o.state AS dispatch_state,o.failure_code,o.finished_at AS dispatched_at,o.provider_thread_id,
+           (SELECT jsonb_agg(jsonb_build_object('status',cb.status,'at',cb.received_at) ORDER BY cb.received_at)
+             FROM moon_ai_payment_callbacks cb WHERE cb.payment_id=p.id) AS callbacks
+    FROM payments p LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice' WHERE p.customer_id=$1 ORDER BY p.created_at`, [id]);
   const { rows: bonuses } = await tx.query(`
     SELECT b.type,b.amount,b.balance_after,b.reason_ru,b.created_at,b.payment_id,o.numeric_id AS order_number
     FROM bonus_transactions b LEFT JOIN service_orders o ON o.id=b.order_id
