@@ -39,7 +39,23 @@ async function customerHistory(tx) {
     FROM service_orders o LEFT JOIN order_addons oa ON oa.order_id=o.id
     LEFT JOIN catalog_addons a ON a.id=oa.addon_id
     WHERE o.customer_id=$1 GROUP BY o.id ORDER BY o.scheduled_date,o.start_time`, [id]);
-  return { matchCount: 1, customer, packages, payments, bonuses, orders };
+  const start='2026-12-01T00:00:00+05:00', end='2026-12-02T00:00:00+05:00';
+  const {rows: checkoutAttempts} = await tx.query(`
+    SELECT scope,status_code,response->>'code' AS code,response->>'message' AS message,created_at
+    FROM api_idempotency WHERE user_id=$1 AND created_at >= $2 AND created_at < $3 ORDER BY created_at`, [id,start,end]);
+  const {rows: yesterdayOutbox} = await tx.query(`
+    SELECT kind,state,failure_code,created_at,finished_at FROM moon_ai_outbox
+    WHERE customer_id=$1 AND created_at >= $2 AND created_at < $3 ORDER BY created_at`, [id,start,end]);
+  const {rows: payerRecords} = await tx.query(`
+    SELECT numeric_id,provider,status,amount,created_at,invoice_requested_at
+    FROM payments WHERE encode(sha256(convert_to(regexp_replace(invoice_phone,'[^0-9]','','g'),'UTF8')),'hex')=$1
+      AND (created_at >= $2 AND created_at < $3 OR invoice_requested_at >= $2 AND invoice_requested_at < $3)
+    ORDER BY created_at`, [process.env.CUSTOMER_NAME_HASH,start,end]);
+  const {rows: yesterdayCallbacks} = await tx.query(`
+    SELECT status,resolution,amount,received_at FROM moon_ai_payment_callbacks
+    WHERE encode(sha256(convert_to(regexp_replace(phone,'[^0-9]','','g'),'UTF8')),'hex')=$1
+      AND received_at >= $2 AND received_at < $3 ORDER BY received_at`, [process.env.CUSTOMER_NAME_HASH,start,end]);
+  return { matchCount: 1, checkoutAttempts, yesterdayOutbox, payerRecords, yesterdayCallbacks };
 }
 
 function encrypt(report) {
