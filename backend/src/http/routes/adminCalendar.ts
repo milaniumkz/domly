@@ -39,19 +39,22 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
      ORDER BY o.scheduled_date,o.start_time,o.numeric_id,o.id`,[range.from,range.to])).rows;
    const assignments=(await tx.query(`SELECT w.id AS order_id,w.cleaner_id,w.area AS allocated_area,
      COALESCE(m.status,CASE WHEN w.status='completed' THEN 'completed' WHEN w.status='in_progress' THEN 'in_progress' ELSE 'accepted' END) AS member_status
-     FROM cleaner_order_workloads w LEFT JOIN order_team_members m ON m.order_id=w.id AND m.cleaner_id=w.cleaner_id
+     FROM cleaner_order_workloads w JOIN app_users active ON active.id=w.cleaner_id AND active.deleted_at IS NULL
+     LEFT JOIN order_team_members m ON m.order_id=w.id AND m.cleaner_id=w.cleaner_id
      WHERE w.scheduled_date<=$2::date AND (w.scheduled_date>=$1::date OR cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)>$1::date) AND w.status<>'draft'
      ORDER BY w.cleaner_id,w.scheduled_date,w.start_time,w.id`,[range.from,range.to])).rows;
    const workingDays=(await tx.query(`SELECT wd.cleaner_id,wd.work_date::text AS service_date,
      LEFT(wd.start_time::text,5) AS start_time,LEFT(wd.end_time::text,5) AS end_time
      FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests r ON r.id=wd.request_id AND r.status='approved'
+     JOIN app_users active ON active.id=wd.cleaner_id AND active.deleted_at IS NULL
      WHERE wd.work_date BETWEEN $1::date AND $2::date ORDER BY wd.work_date,wd.cleaner_id`,[range.from,range.to])).rows;
-   const approvedWeeks=(await tx.query(`SELECT DISTINCT cleaner_id,week_start::text AS week_start
-     FROM cleaner_work_schedule_requests WHERE status='approved' AND week_start<=$2::date AND week_start+6>=$1::date`,[range.from,range.to])).rows;
+   const approvedWeeks=(await tx.query(`SELECT DISTINCT r.cleaner_id,r.week_start::text AS week_start
+     FROM cleaner_work_schedule_requests r JOIN app_users active ON active.id=r.cleaner_id AND active.deleted_at IS NULL
+     WHERE r.status='approved' AND r.week_start<=$2::date AND r.week_start+6>=$1::date`,[range.from,range.to])).rows;
    const ids=[...new Set([...assignments,...workingDays].map(row=>row.cleaner_id))];
    const cleaners=(await tx.query(`SELECT u.id,u.full_name,u.phone,u.status,u.deleted_at,p.verification_status
      FROM app_users u LEFT JOIN cleaner_profiles p ON p.user_id=u.id
-     WHERE u.role='cleaner' AND ((u.deleted_at IS NULL AND u.status='approved' AND p.verification_status='approved') OR u.id=ANY($1::uuid[]))
+     WHERE u.role='cleaner' AND u.deleted_at IS NULL AND ((u.status='approved' AND p.verification_status='approved') OR u.id=ANY($1::uuid[]))
      ORDER BY COALESCE(NULLIF(u.full_name,''),u.phone),u.id`,[ids])).rows;
    return {...range,orders,assignments,workingDays,approvedWeeks,cleaners,areaNorm:cleanerAreaNorm,areaMaximum:cleanerDailyAreaMaximum,updatedAt:new Date().toISOString()};
   });

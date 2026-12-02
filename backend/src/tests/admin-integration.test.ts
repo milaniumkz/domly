@@ -2464,14 +2464,29 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,status) VALUES($1,$2,$3,'assigned')",[order,customer,oldCleaner]);
         assert.equal((await request('/admin/cleaners/'+oldCleaner,'DELETE')).status,409);
         assert.equal((await db.query('SELECT deleted_at FROM app_users WHERE id=$1',[oldCleaner])).rows[0].deleted_at,null);
-        await db.query("UPDATE service_orders SET status='completed' WHERE id=$1",[order]);
+        await db.query("UPDATE service_orders SET status='completed',scheduled_date='2039-03-09',start_time='10:00',end_time='11:00' WHERE id=$1",[order]);
+        await approvedFixtureShift(oldCleaner,'2039-03-09');
+        const calendarPath='/admin/calendar?from=2039-03-01&to=2039-03-31';
+        assert.ok((await request(calendarPath)).json.data.cleaners.some((row:any)=>row.id===oldCleaner));
         for(let n=0;n<2;n++)assert.equal((await request('/admin/cleaners/'+oldCleaner,'DELETE')).status,200);
         assert.ok(!(await request('/admin/cleaners?search='+phone)).json.data.some((x:any)=>x.id===oldCleaner));
         assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[order])).rows[0].cleaner_id,oldCleaner);
+        const calendar=await request(calendarPath);
+        assert.equal(calendar.status,200,JSON.stringify(calendar.json));
+        assert.ok(!calendar.json.data.cleaners.some((row:any)=>row.id===oldCleaner));
+        for(const section of ['assignments','approvedWeeks','workingDays']){
+          assert.ok(!calendar.json.data[section].some((row:any)=>row.cleaner_id===oldCleaner));
+        }
+        assert.ok(calendar.json.data.orders.some((row:any)=>row.id===order && row.cleaner_id===oldCleaner));
+        const schedules=await request('/admin/work-schedules?status=approved');
+        assert.equal(schedules.status,200);
+        assert.ok(!schedules.json.data.some((row:any)=>row.cleaner_id===oldCleaner));
         const other=(await db.query('SELECT status,deleted_at FROM app_users WHERE id=$1',[otherCustomer])).rows[0];
         assert.equal(other.status,'approved');assert.equal(other.deleted_at,null);
       } finally {
         await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+        await db.query('DELETE FROM cleaner_working_days WHERE cleaner_id=$1',[oldCleaner]);
+        await db.query('DELETE FROM cleaner_work_schedule_requests WHERE cleaner_id=$1',[oldCleaner]);
         await db.query('DELETE FROM cleaner_profiles WHERE user_id=$1',[oldCleaner]);
         await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[[oldCleaner,otherCustomer]]);
       }
