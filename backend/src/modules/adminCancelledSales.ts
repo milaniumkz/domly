@@ -30,9 +30,10 @@ export async function adminCancelledSales(db:Database,query:Record<string,unknow
    u.full_name customer_name,u.phone customer_phone,u.email customer_email,u.deleted_at,
    p.invoice_phone,COALESCE(p.amount,o.total_amount) amount,COALESCE(p.bonus_amount,o.bonus_spent) bonus_amount,p.provider,COALESCE(p.created_at,o.created_at) payment_created_at,
    CASE WHEN p.payload->>'createdBy'='bot' OR cp.purchase_config->>'createdBy'='bot' THEN 'bot' ELSE 'customer' END created_by,
-   CASE WHEN p.payload ? 'kaspiCancellation' OR o.cancellation_reason='Счёт Kaspi отменён' THEN 'Kaspi / MonAI'
+   CASE WHEN p.payload ? 'adminCancellation' THEN 'Администратор'
+     WHEN p.payload ? 'kaspiCancellation' OR o.cancellation_reason='Счёт Kaspi отменён' THEN 'Kaspi / MonAI'
      WHEN o.cancelled_by IS NOT NULL AND o.cancelled_by<>o.customer_id THEN 'Администратор' ELSE 'Клиент / приложение' END cancellation_source,
-   COALESCE(p.payload->'kaspiCancellation','{}') effects,
+   COALESCE(p.payload->'adminCancellation',p.payload->'kaspiCancellation',p.payload->'bccCancellation','{}') effects,
    COALESCE(o.cancellation_reason,'Счёт отменён') reason,
    COALESCE(cp.purchase_config#>>'{packageSnapshot,name_ru}',pkg.name_ru) package_name,
    cp.id package_purchase_id,cp.status package_status,cp.total_cleanings,cp.available_cleanings,cp.months,

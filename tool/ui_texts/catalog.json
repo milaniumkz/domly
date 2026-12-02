@@ -8398,7 +8398,8 @@
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/client/payment_history_screen.dart",
-      "lib/utils/order_display.dart"
+      "lib/utils/order_display.dart",
+      "lib/utils/payment_approval_data.dart"
     ]
   },
   {
@@ -13068,6 +13069,13 @@
     "source": "Через {p0} дн.",
     "locations": [
       "lib/screens/cleaner/cleaner_bonus_screen.dart"
+    ]
+  },
+  {
+    "key": "t_39704f311a86cd23",
+    "source": "Черновик",
+    "locations": [
+      "lib/utils/order_display.dart"
     ]
   },
   {

@@ -100,6 +100,7 @@ String _orderStatusLabel(String status, {String fallback = 'Ожидание'}) 
     case 'paid':
     case 'success':
       return 'Оплачено';
+    case 'reject':
     case 'rejected':
       return 'Отклонено';
     case 'failed':
@@ -119,6 +120,8 @@ String _paymentStatusLabel(String status, {String fallback = 'Ожидание'}
     case 'paid':
     case 'success':
       return 'Оплачено';
+    case 'draft':
+      return 'Черновик';
     case 'initiated':
       return 'Нужен номер KASPI.KZ';
     case 'invoice_requested':

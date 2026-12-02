@@ -346,13 +346,13 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
             assert.equal(first.status,409);assert.equal(first.json.code,'payment_already_processed');
             assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[id])).rows[0].status,status);
           }else{
-            assert.equal(first.status,200,JSON.stringify(first.json));assert.equal(first.json.data.status,'rejected');
-            const history=await request('/admin/payment-history?tab=errors&search='+id);
+            assert.equal(first.status,200,JSON.stringify(first.json));assert.equal(first.json.data.status,'cancelled');
+            const history=await request('/admin/payment-history?tab=cancelled&search='+id);
             assert.equal(history.status,200);assert.equal(history.json.data.items.length,1);
-            assert.equal(history.json.data.items[0].status,'rejected');assert.equal(history.json.data.counts.waiting,0);
+            assert.equal(history.json.data.items[0].status,'cancelled');assert.equal(history.json.data.counts.waiting,0);
             assert.equal(first.json.data.payload.note,'Проверка отклонения');
             const retry=await request('/payments/'+id+'/reject','POST',{});
-            assert.equal(retry.status,200);assert.equal(retry.json.data.status,'rejected');
+            assert.equal(retry.status,200);assert.equal(retry.json.data.status,'cancelled');
             assert.equal((await db.query("SELECT COUNT(*)::int n FROM audit_logs WHERE entity_id=$1 AND action='payment.rejected'",[id])).rows[0].n,1);
           }
         }

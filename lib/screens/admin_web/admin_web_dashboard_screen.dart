@@ -3377,6 +3377,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   }
 
   String _paymentTab = 'all';
+  final _cancelledPaymentIds = <String>{};
+  final _cancellingPaymentIds = <String>{};
   int _paymentHistoryLimit = 50;
   String? _paymentHistoryFilterKey;
   String? _paymentHistoryStreamKey;
@@ -3407,7 +3409,11 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       builder: (context, snapshot) {
         final page = snapshot.data ?? const <String, dynamic>{};
         final docs =
-            (page['items'] as List? ?? []).cast<Map<String, dynamic>>();
+            (page['items'] as List? ?? []).cast<Map<String, dynamic>>().map((doc) {
+              final id = doc['id'].toString();
+              if (doc['status'] == 'cancelled') _cancelledPaymentIds.remove(id);
+              return _cancelledPaymentIds.contains(id) ? {...doc, 'status': 'cancelled'} : doc;
+            }).toList();
         final counts = page['counts'] as Map? ?? const {};
         final total = (page['total'] as num?)?.toInt() ?? 0;
         final invoiceRequests =
@@ -4216,7 +4222,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   ],
                 ),
               ),
-              _statusBadge(status, color: _paymentStatusColor(status)),
+              _statusBadge(paymentStatusLabel(status), color: _paymentStatusColor(status)),
             ],
           ),
           const SizedBox(height: 12),
@@ -4281,13 +4287,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 child: Text('Одобрить'.tr()),
               ),
               OutlinedButton(
-                onPressed: () async {
-                  await _data.reviewManualPayment(
-                    orderId: orderId,
-                    paymentId: paymentId,
-                    approved: false,
-                  );
-                },
+                onPressed: _cancellingPaymentIds.contains(paymentId)
+                    ? null
+                    : () => _cancelPaymentRequest(orderId, paymentId),
                 child: Text('Отклонить'.tr()),
               ),
             ],
@@ -4295,6 +4297,25 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _cancelPaymentRequest(String orderId, String paymentId) async {
+    setState(() => _cancellingPaymentIds.add(paymentId));
+    try {
+      await _data.reviewManualPayment(orderId: orderId, paymentId: paymentId, approved: false);
+      if (!mounted) return;
+      setState(() {
+        _cancelledPaymentIds.add(paymentId);
+        if (_paymentTab == 'waiting') _paymentTab = 'all';
+        _paymentHistoryStreamKey = null;
+      });
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(UserErrorMessage.message(error))),
+      );
+    } finally {
+      if (mounted) setState(() => _cancellingPaymentIds.remove(paymentId));
+    }
   }
 
   Widget _paymentHistoryCard(Map<String, dynamic> d) {
@@ -4429,6 +4450,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   }
 
   bool _isAdminPaymentActionRequired(Map<String, dynamic> data) =>
+      !const {'reject', 'rejected'}.contains(data['status']) &&
       paymentNeedsManualReview(data);
 
   Widget _adminInfoChip(String label, String value) {
