@@ -8,7 +8,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [inspect-phone-usage,customer-history,inspect-special-cleaning, prepare-special-cleaning, prepare-renovation, publish-special-cleaning, new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
+        options: [inspect-cleaner-calendar,inspect-phone-usage,customer-history,inspect-special-cleaning, prepare-special-cleaning, prepare-renovation, publish-special-cleaning, new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
       report_public_key_b64:
         description: Public RSA key for the encrypted reconciliation report
         required: false
@@ -111,6 +111,12 @@ jobs:
             scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/publish_offer.cjs docs/legal/public-offer-20261024.json "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/"
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
               "set -eu; umask 077; mkdir -p '$DEPLOY_PATH/backups/legal'; cd '$DEPLOY_PATH/current'; { printf 'const offerPayload = '; cat '$DEPLOY_PATH/shared/public-offer-20261024.json'; printf ';\\n'; cat '$DEPLOY_PATH/shared/publish_offer.cjs'; } | docker compose -p domly-backend exec -T -e OFFER_OPERATION_ID='${{ github.run_id }}' api node > '$DEPLOY_PATH/backups/legal/${{ github.run_id }}.json'"
+            exit 0
+          fi
+          if [ "$ACTION" = "inspect-cleaner-calendar" ]; then
+            [[ "$EXPECTED_PLAN" =~ ^[a-f0-9]{64}$ ]]
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e CLEANER_NAME_HASH='$EXPECTED_PLAN' api node" < scripts/server/inspect_cleaner_calendar.cjs
             exit 0
           fi
           if [ "$ACTION" = "inspect-phone-usage" ]; then
