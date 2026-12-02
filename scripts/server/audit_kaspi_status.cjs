@@ -5,6 +5,18 @@ const {Client}=require('pg');
  try {
   await db.query('BEGIN READ ONLY');
   const queries={
+   open_kaspi:`SELECT p.numeric_id,p.status,p.amount,p.created_at,p.invoice_requested_at,
+        c.name_ru AS package,o.state,o.failure_code,o.finished_at,
+        p.payload->'moonAi'->>'status' AS callback
+      FROM payments p LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice'
+      LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id LEFT JOIN catalog_packages c ON c.id=cp.package_id
+      WHERE p.provider='kaspi' AND p.status IN ('pending','invoice_requested','draft') ORDER BY p.created_at DESC`,
+   latest_special:`SELECT p.numeric_id,c.features->>'systemKey' AS tariff,p.provider,p.status,o.state,o.failure_code,
+        p.payload->'moonAi'->>'status' AS callback,p.created_at
+      FROM payments p JOIN customer_packages cp ON cp.id=p.customer_package_id JOIN catalog_packages c ON c.id=cp.package_id
+      LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice'
+      WHERE c.features->>'systemKey' IN ('general_cleaning','post_renovation') AND p.created_at>NOW()-INTERVAL '48 hours'
+      ORDER BY p.created_at DESC`,
    recent:`SELECT p.provider,p.status,p.payload->>'kind' kind,o.state,o.failure_code,
      p.payload->'moonAi'->>'status' callback, count(*)::int,max(p.created_at) latest
      FROM payments p LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice'
@@ -30,7 +42,7 @@ const {Client}=require('pg');
   const response=await fetch(base+id,{headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`},signal:AbortSignal.timeout(30000)});
   if(!response.ok)throw Error('Function detail HTTP '+response.status);
   const f=await response.json();
-  console.log(JSON.stringify({functionId:id,keys:Object.keys(f),name:f.name,parameters:(f.parameters||[]).map(x=>({name:x.name,type:x.type,required:x.required})),reactionKeys:Object.keys(f.reaction||{})}));
+  console.log(JSON.stringify({functionId:id,active:f.is_active,keys:Object.keys(f),name:f.name,parameters:(f.parameters||[]).map(x=>({name:x.name,type:x.type,required:x.required})),reactionKeys:Object.keys(f.reaction||{})}));
   if(id===8517){
    const r=await fetch(base+id+'/integrations/',{headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`},signal:AbortSignal.timeout(30000)});
    if(!r.ok)throw Error('Integrations metadata HTTP '+r.status);
