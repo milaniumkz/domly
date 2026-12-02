@@ -2478,6 +2478,9 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
           assert.ok(!calendar.json.data[section].some((row:any)=>row.cleaner_id===oldCleaner));
         }
         assert.ok(calendar.json.data.orders.some((row:any)=>row.id===order && row.cleaner_id===oldCleaner));
+        const schedules=await request('/admin/work-schedules?status=approved');
+        assert.equal(schedules.status,200);
+        assert.ok(!schedules.json.data.some((row:any)=>row.cleaner_id===oldCleaner));
         const other=(await db.query('SELECT status,deleted_at FROM app_users WHERE id=$1',[otherCustomer])).rows[0];
         assert.equal(other.status,'approved');assert.equal(other.deleted_at,null);
       } finally {
