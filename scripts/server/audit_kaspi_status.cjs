@@ -16,6 +16,8 @@ const {Client}=require('pg');
      ORDER BY p.created_at DESC`,
    recent_callbacks:`SELECT status,resolution,count(*)::int,max(received_at) AS latest
      FROM moon_ai_payment_callbacks WHERE received_at>NOW()-INTERVAL '48 hours' GROUP BY status,resolution`,
+   open_payments:`SELECT provider,status,count(*)::int AS count FROM payments
+      WHERE status IN ('draft','pending','invoice_requested') GROUP BY provider,status ORDER BY provider,status`,
    open_kaspi:`SELECT p.numeric_id,p.status,p.amount,p.created_at,p.invoice_requested_at,
         c.name_ru AS package,o.state,o.failure_code,o.finished_at,
         p.payload->'moonAi'->>'status' AS callback
