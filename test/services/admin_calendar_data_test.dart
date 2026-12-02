@@ -3,6 +3,26 @@ import 'package:domly/utils/admin_calendar_data.dart';
 import '../fixtures/admin_calendar_fixture.dart';
 
 void main() {
+  test('special orders stay out of cleaner counts and completed specials leave the calendar', () {
+    final fixture = adminCalendarFixture();
+    final orders = AdminCalendarSnapshot.maps(fixture['orders']);
+    final initial = AdminCalendarSnapshot(fixture);
+    final regular = orders.first;
+    final data = AdminCalendarSnapshot({
+      ...fixture,
+      'orders': [
+        ...orders,
+        {...regular, 'id': 'special', 'manual_dispatch': true, 'status': 'confirmed'},
+        {...regular, 'id': 'completed-special', 'manual_dispatch': true, 'status': 'completed'},
+      ],
+    });
+    const day = '2026-11-28';
+    expect(data.ordersOn(day).length, initial.ordersOn(day).length);
+    expect(data.totalArea(day), initial.totalArea(day));
+    expect(data.unassignedOn(day), initial.unassignedOn(day));
+    expect(data.specialOrdersOn(day).map((order) => order['id']), ['special']);
+  });
+
   test('monthly totals count the order once and each cleaner only their share',
       () {
     final data = AdminCalendarSnapshot(adminCalendarFixture());

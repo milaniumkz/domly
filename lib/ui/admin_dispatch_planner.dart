@@ -689,6 +689,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                               ),
                               key = adminCalendarDay(d),
                               orders = _data!.ordersOn(key),
+                              specials = _data!.specialOrdersOn(key),
                               working = _cleaners
                                   .where(
                                     (c) =>
@@ -736,6 +737,8 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                                       color: green,
                                     ),
                                   ),
+                                  if (specials.isNotEmpty)
+                                    Text('${specials.length} спец.', style: const TextStyle(fontSize: 9)),
                                 ],
                               ),
                             ),
@@ -932,6 +935,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
               '${_cleaners.where((c) => data.workingDay('${c['id']}', _day) != null).length}',
             ),
             _pill('Заказов · $_day', '${data.ordersOn(_day).length}'),
+            _pill('Спецзаказы', '${data.specialOrdersOn(_day).length}'),
             _pill(
               'Площадь · $_day',
               '${data.totalArea(_day).toStringAsFixed(0)} м²',
@@ -944,6 +948,24 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
           ],
         ),
         const SizedBox(height: 16),
+        if (data.specialOrdersOn(_day).isNotEmpty) ...[
+          _panel(Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Спецзаказы', style: TextStyle(fontWeight: FontWeight.w800)),
+              for (final order in data.specialOrdersOn(_day))
+                TextButton(
+                  onPressed: () => widget.onOpenOrder(order),
+                  child: Text(
+                    '№${order['numeric_id']} · ${calendarClockLabel(calendarClockMinutes(order['start_time']))}'
+                    ' · ${order['package_name_ru'] ?? 'Спецзаказ'}'
+                    ' · ${order['status'] == 'confirmed' ? 'Принят' : 'В ожидании'}',
+                  ),
+                ),
+            ],
+          )),
+          const SizedBox(height: 12),
+        ],
         if (data.unassignedOn(_day).isNotEmpty) ...[
           _panel(
             Column(

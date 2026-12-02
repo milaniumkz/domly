@@ -56,7 +56,10 @@ class AdminCalendarVisit {
 
 class AdminCalendarSnapshot {
   AdminCalendarSnapshot(this.raw) {
-    orders = maps(raw['orders']);
+    final allOrders = maps(raw['orders']);
+    orders = allOrders.where((order) => order['manual_dispatch'] != true).toList();
+    specialOrders = allOrders.where((order) => order['manual_dispatch'] == true &&
+        order['status'] != 'completed' && !calendarCancelled(order['status'])).toList();
     cleaners = maps(raw['cleaners']);
     final indexed = {for (final order in orders) '${order['id']}': order};
     visits = [
@@ -109,7 +112,7 @@ class AdminCalendarSnapshot {
   final Map<String, List<AdminCalendarVisit>> _visitsByCleanerDay = {};
   final Map<String, double> _areaByCleanerDay = {}, _rootAreaByDay = {};
   final Map<String, dynamic> raw;
-  late final List<Map<String, dynamic>> orders, cleaners;
+  late final List<Map<String, dynamic>> orders, cleaners, specialOrders;
   late final List<AdminCalendarVisit> visits;
   static List<Map<String, dynamic>> maps(Object? value) =>
       (value is List ? value : const [])
@@ -151,6 +154,9 @@ class AdminCalendarSnapshot {
           .where((order) =>
               includeCancelled || !calendarCancelled(order['status']))
           .toList();
+  List<Map<String, dynamic>> specialOrdersOn(String day) => specialOrders
+      .where((order) => '${order['service_date'] ?? order['scheduled_date']}'.split('T').first == day)
+      .toList();
   List<Map<String, dynamic>> unassignedOn(String day) =>
       ordersOn(day).where((order) {
         if (order['status'] == 'completed') return false;
