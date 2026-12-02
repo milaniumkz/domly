@@ -73,6 +73,7 @@ async function applyUnpaidCancellation(db:Database,payment:any,eventTime:string|
   WHERE payment_id=$1 AND state='pending' AND kind IN ('invoice','abandoned_checkout')`,[payment.id]);
  await db.query(`UPDATE payments SET payload=payload || jsonb_build_object($3::text,$2::jsonb) WHERE id=$1`,[payment.id,result,effectKey]);
  await db.query(`INSERT INTO audit_logs(action,entity_type,entity_id,payload) VALUES($3,'payment',$1,$2)`,[payment.id,{...result,actorKind:source === 'expiry' ? 'system' : 'bot',actorName:source === 'expiry' ? 'DomLY' : 'MooonAI',customerId:payment.customer_id},`payment.${provider}_cancelled`]);
+ return result;
 }
 
 const expiredKaspiInvoice = `
@@ -151,19 +152,24 @@ export async function expireBccSessions(
         WHERE ${expiredBccSession} AND p.id=$2 AND p.external_id=$3 RETURNING p.*`,
         [now, candidate.id, candidate.external_id])).rows[0];
       if (!payment) return;
-      await applyUnpaidCancellation(db, payment, now.toISOString(), 'bcc', 'expiry');
+      const effects = await applyUnpaidCancellation(db, payment, now.toISOString(), 'bcc', 'expiry');
       const openedAt = candidate.payload?.bccSessionOpenedAt ?? candidate.updated_at;
       const newerCheckout = (await db.query(`
         SELECT 1 FROM payments WHERE customer_id=$1 AND id<>$2
           AND GREATEST(created_at,invoice_requested_at,paid_at,(payload->>'bccSessionOpenedAt')::timestamptz)>=$3::timestamptz
         LIMIT 1`, [payment.customer_id,payment.id,openedAt])).rows.length > 0;
       if (payment.customer_id && !newerCheckout) {
+        const cancelledOrder = effects?.scope === 'package' || effects?.cancelledOrderIds.length > 0;
         await notifications.create({
           userId: payment.customer_id,
           titleRu: 'Онлайн-оплата отменена',
-          bodyRu: 'Оплата не поступила за 2 часа. Оформите заявку заново и выберите онлайн-оплату или Kaspi.',
+          bodyRu: cancelledOrder
+            ? 'Заказ отменён: оплата не поступила за 2 часа. Оформите его заново и выберите онлайн-оплату или Kaspi.'
+            : 'Оплата не поступила за 2 часа. Оформите заявку заново и выберите онлайн-оплату или Kaspi.',
           titleKk: 'Онлайн төлем жойылды',
-          bodyKk: 'Төлем 2 сағат ішінде түспеді. Өтінімді қайта рәсімдеп, онлайн төлемді немесе Kaspi таңдаңыз.',
+          bodyKk: cancelledOrder
+            ? 'Төлем 2 сағат ішінде түспегендіктен, тапсырыс жойылды. Қайта рәсімдеп, онлайн төлемді немесе Kaspi таңдаңыз.'
+            : 'Төлем 2 сағат ішінде түспеді. Өтінімді қайта рәсімдеп, онлайн төлемді немесе Kaspi таңдаңыз.',
           targetType: 'payments',
           targetId: payment.id,
           dedupeKey: `bcc-expired:${payment.id}`,
