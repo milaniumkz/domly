@@ -23,3 +23,22 @@ test('a sparse approved week stays aligned across November and December',()=>{co
 test('changing the requested week never displays the old shifts as new days off',async()=>{const{run,messages,handlers,parent}=setup();run("render=()=>{};hasSnapshot=true;snapshot.from='2026-11-30';snapshot.to='2026-12-06';selectedIso='2026-12-09'");const loading=run('reload()');assert.equal(run('hasSnapshot'),false);assert.equal(run('people.length'),0);const api=messages.filter(m=>m.action==='api').slice(-2);for(const m of api){const data=m.path==='/admin/calendar'?{from:'2026-12-07',to:'2026-12-13',cleaners:[{id:'worker',full_name:'Тест'}],workingDays:[{cleaner_id:'worker',service_date:'2026-12-09',start_time:'10:00',end_time:'18:00'}]}:[];handlers.message({origin:'http://fixture',source:parent,data:JSON.stringify({...m,action:'response',data})});}await loading;assert.equal(run('hasSnapshot'),true);assert.equal(run('people[0].days[2]'),true);});
 
 test('date-only and serialized work dates resolve to the same calendar day',()=>{const{run}=setup();run("snapshot.workingDays=[{cleaner_id:snapshot.cleaners[0].id,work_date:'2026-12-02T00:00:00.000Z',start_time:'08:00',end_time:'18:00'}];selectedIso='2026-12-02';applySnapshot()");assert.equal(run('people[0].days[2]'),true);assert.equal(run('people[0].days[3]'),false);});
+
+test('completed and active special orders appear on their own dated rows',()=>{
+ const {run,messages}=setup();
+ run(`snapshot.orders.push(
+  {id:'special-done',numeric_id:80,service_date:'2026-12-03',start_time:'12:00',status:'completed',manual_dispatch:true,package_system_key:'general_cleaning'},
+  {id:'special-active',numeric_id:82,service_date:'2026-12-04',start_time:'11:00',status:'confirmed',manual_dispatch:true,package_system_key:'post_renovation'}
+ );applySnapshot()`);
+ const week=run('gridHTML()');
+ assert.match(week,/Генеральная уборка/);
+ assert.match(week,/Уборка после ремонта/);
+ assert.match(week,/openSpecialOrder\('2026-12-03',0\)[\s\S]*№80[\s\S]*Завершён/);
+ assert.match(week,/openSpecialOrder\('2026-12-04',0\)[\s\S]*№82[\s\S]*Принят/);
+ assert.equal(run("jobs.some(j=>j.uuid==='special-done'||j.uuid==='special-active')"),false);
+ assert.match(run('compactWeekHTML()'),/№80/);
+ assert.doesNotMatch(run('specialDayRows()'),/№80/);
+ run("selectedIso='2026-12-03';openSpecialOrder(selectedIso,0)");
+ assert.match(run('specialDayRows()'),/№80/);
+ assert.equal(messages.at(-1).order.id,'special-done');
+});

@@ -26,7 +26,7 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
    const orders=(await tx.query(`SELECT o.*,COALESCE(NULLIF(o.area,0),a.verified_area,a.area,0) AS area,o.scheduled_date::text AS service_date,
      cu.full_name AS customer_name,cu.phone AS customer_phone,
      a.city,a.settlement,a.street,a.house,a.apartment,a.entrance,a.verified_area,
-     p.name_ru AS package_name_ru,cl.full_name AS cleaner_name,cl.phone AS cleaner_phone,
+     p.name_ru AS package_name_ru,p.features->>'systemKey' AS package_system_key,cl.full_name AS cleaner_name,cl.phone AS cleaner_phone,
      COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',m.cleaner_id,'name',u.full_name,'phone',u.phone,
        'status',m.status,'area',m.allocated_area,'slot',m.slot_number) ORDER BY m.slot_number)
        FROM order_team_members m LEFT JOIN app_users u ON u.id=m.cleaner_id WHERE m.order_id=o.id),'[]'::jsonb) AS team_members,

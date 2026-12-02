@@ -448,6 +448,59 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
     );
   }
 
+  Widget _specialOrderCard(Map<String, dynamic> order) {
+    final status = switch (order['status']) {
+      'completed' => 'Завершён',
+      'confirmed' => 'Принят',
+      'pending_payment' => 'Ожидает оплаты',
+      _ => 'В ожидании',
+    };
+    return TextButton(
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.all(4),
+        backgroundColor: order['status'] == 'completed'
+            ? const Color(0xFFE8F4E9)
+            : const Color(0xFFE9F1FC),
+      ),
+      onPressed: () => widget.onOpenOrder(order),
+      child: Text(
+        '${calendarClockLabel(calendarClockMinutes(order['start_time']))}'
+        ' · №${order['numeric_id']}\n$status',
+        textAlign: TextAlign.start,
+        style: const TextStyle(fontSize: 10),
+      ),
+    );
+  }
+
+  List<String> _specialTypes(List<DateTime> dates) => {
+    for (final date in dates)
+      for (final order in _data!.specialOrdersOn(adminCalendarDay(date)))
+        AdminCalendarSnapshot.specialOrderType(order),
+  }.toList();
+
+  List<Widget> _specialWeekRows(List<DateTime> dates, double labelWidth) => [
+    for (final type in _specialTypes(dates))
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: labelWidth, child: Text(type, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+          for (final date in dates)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final order in _data!.specialOrdersOn(adminCalendarDay(date)))
+                      if (AdminCalendarSnapshot.specialOrderType(order) == type) _specialOrderCard(order),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+  ];
+
   Widget _dayCards() => LayoutBuilder(
         builder: (context, box) {
           final columns = box.maxWidth >= 1200
@@ -472,6 +525,18 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                       ],
                     ),
                   ),
+                ),
+              for (final type in _specialTypes([_selected]))
+                SizedBox(
+                  width: (box.maxWidth - 12 * (columns - 1)) / columns,
+                  child: _panel(Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(type, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      for (final order in _data!.specialOrdersOn(_day))
+                        if (AdminCalendarSnapshot.specialOrderType(order) == type) _specialOrderCard(order),
+                    ],
+                  )),
                 ),
             ],
           );
@@ -595,6 +660,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                             ],
                           ),
                         ),
+                      ..._specialWeekRows(dates, 76),
                     ],
                   ),
                 ),
@@ -644,6 +710,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                       ),
                     ),
                   ),
+                ..._specialWeekRows(dates, 150),
               ],
             ),
           );
@@ -948,24 +1015,6 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
           ],
         ),
         const SizedBox(height: 16),
-        if (data.specialOrdersOn(_day).isNotEmpty) ...[
-          _panel(Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Спецзаказы', style: TextStyle(fontWeight: FontWeight.w800)),
-              for (final order in data.specialOrdersOn(_day))
-                TextButton(
-                  onPressed: () => widget.onOpenOrder(order),
-                  child: Text(
-                    '№${order['numeric_id']} · ${calendarClockLabel(calendarClockMinutes(order['start_time']))}'
-                    ' · ${order['package_name_ru'] ?? 'Спецзаказ'}'
-                    ' · ${order['status'] == 'confirmed' ? 'Принят' : 'В ожидании'}',
-                  ),
-                ),
-            ],
-          )),
-          const SizedBox(height: 12),
-        ],
         if (data.unassignedOn(_day).isNotEmpty) ...[
           _panel(
             Column(
