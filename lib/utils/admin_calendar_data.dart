@@ -59,7 +59,7 @@ class AdminCalendarSnapshot {
     final allOrders = maps(raw['orders']);
     orders = allOrders.where((order) => order['manual_dispatch'] != true).toList();
     specialOrders = allOrders.where((order) => order['manual_dispatch'] == true &&
-        order['status'] != 'completed' && !calendarCancelled(order['status'])).toList();
+        !calendarCancelled(order['status'])).toList();
     cleaners = maps(raw['cleaners']);
     final indexed = {for (final order in orders) '${order['id']}': order};
     visits = [
@@ -154,6 +154,13 @@ class AdminCalendarSnapshot {
           .where((order) =>
               includeCancelled || !calendarCancelled(order['status']))
           .toList();
+  static String specialOrderType(Map<String, dynamic> order) =>
+      switch (order['package_system_key']) {
+        'general_cleaning' => 'Генеральная уборка',
+        'post_renovation' => 'Уборка после ремонта',
+        _ => order['package_name_ru']?.toString() ?? 'Спецзаказы',
+      };
+
   List<Map<String, dynamic>> specialOrdersOn(String day) => specialOrders
       .where((order) => '${order['service_date'] ?? order['scheduled_date']}'.split('T').first == day)
       .toList();

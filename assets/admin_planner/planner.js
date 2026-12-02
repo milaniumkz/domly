@@ -19,13 +19,26 @@ function applySnapshot(){const first=weekStart(selectedIso);dates=Array.from({le
 for(const o of snapshot.orders||[]){const day=String(o.service_date||o.scheduled_date).slice(0,10);if(unassignedOn(day).some(x=>x.id===o.id))jobs.push({id:jobs.length,number:o.numeric_id,uuid:o.id,person:-1,day:(dt(day)-dt(first))/86400000,date:day,start:String(o.start_time||'').slice(0,5),end:String(o.end_time||'').slice(0,5),area:Number(o.area)||0,client:o.customer_name||'Клиент',address:address(o),order:o});}state.requests=requests.map((_,i)=>i);}
 function working(id,day){return (snapshot.workingDays||[]).find(w=>String(w.cleaner_id)===String(id)&&String(w.service_date??w.work_date??'').slice(0,10)===day);}
 function ordersOn(day){return (snapshot.orders||[]).filter(o=>{const root=String(o.service_date||o.scheduled_date).slice(0,10),offset=(dt(day)-dt(root))/86400000,start=min(o.start_time),duration=Number(o.estimated_duration_minutes)||((min(o.end_time)-start+1440)%1440);return o.manual_dispatch!==true&&!['cancelled','canceled','draft'].includes(o.status)&&(duration>0?start-offset*1440<1440&&start+duration-offset*1440>0:day===root);});}
-function specialOrdersOn(day){return (snapshot.orders||[]).filter(o=>o.manual_dispatch===true&&!['completed','cancelled','canceled','draft'].includes(o.status)&&String(o.service_date||o.scheduled_date).slice(0,10)===day);}
-function openSpecialOrder(index){const order=specialOrdersOn(selectedIso)[index];if(order)host('order',{order});}
-function specialOrdersHTML(){
- const list=specialOrdersOn(selectedIso);
- if(!list.length)return '';
- return `<section class="unassigned"><div><div class="unassigned-title">Спецзаказы <span class="tag amber">${list.length}</span></div>
- ${list.map((o,i)=>`<div class="unassigned-order"><b>№${esc(o.numeric_id)}</b><span>${esc(String(o.start_time||'').slice(0,5))}</span><span>${esc(o.package_name_ru||'Спецзаказ')}</span><span>${o.status==='confirmed'?'Принят':'В ожидании'}</span><button class="btn" onclick="openSpecialOrder(${i})">Детали</button></div>`).join('')}</div></section>`;
+function specialOrdersOn(day){return (snapshot.orders||[]).filter(o=>o.manual_dispatch===true&&!['cancelled','canceled','draft'].includes(o.status)&&String(o.service_date||o.scheduled_date).slice(0,10)===day);}
+function specialType(o){
+ return ({general_cleaning:'Генеральная уборка',post_renovation:'Уборка после ремонта'})[o.package_system_key]||o.package_name_ru||'Спецзаказы';
+}
+function openSpecialOrder(day,index){const order=specialOrdersOn(day)[index];if(order)host('order',{order});}
+function specialCards(day,type){
+ const labels={completed:'Завершён',confirmed:'Принят',pending_payment:'Ожидает оплаты'};
+ return specialOrdersOn(day).map((o,i)=>specialType(o)===type?
+   `<button type="button" class="special-order ${o.status==='completed'?'special-completed':''}" onclick="openSpecialOrder('${day}',${i})">
+   <b>${esc(String(o.start_time||'').slice(0,5))} · №${esc(o.numeric_id)}</b><span>${labels[o.status]||'В ожидании'}</span></button>`:'').join('');
+}
+function specialWeekRows(compact=false){
+ const start=weekStart(selectedIso),days=dates.map((_,d)=>add(start,d));
+ const types=[...new Set(days.flatMap(day=>specialOrdersOn(day).map(specialType)))];
+ return types.map(type=>`<div class="${compact?'matrix-person':'person'} special-type">${esc(type)}</div>${days.map(day=>
+   `<div class="${compact?'matrix-day':'cell'} special-cell">${specialCards(day,type)||'—'}</div>`).join('')}`).join('');
+}
+function specialDayRows(){
+ const types=[...new Set(specialOrdersOn(selectedIso).map(specialType))];
+ return types.map(type=>`<section class="special-day-row"><strong>${esc(type)}</strong>${specialCards(selectedIso,type)}</section>`).join('');
 }
 function unassignedOn(day){return ordersOn(day).filter(o=>o.status!=='completed'&&(snapshot.assignments||[]).filter(a=>a.order_id===o.id).length<Number(o.required_cleaners||1));}
 function address(o){return [o.street,o.house,o.apartment?'кв. '+o.apartment:''].filter(Boolean).join(', ');}
@@ -90,8 +103,7 @@ async function saveSwap(){if(activeMutation)return;const first=jobs.find(j=>j.id
 
 function resetShift(){shiftPreview=null;document.getElementById('shift-allow').checked=false;document.getElementById('shift-validation').innerHTML='';document.getElementById('shift-exception').hidden=true;document.getElementById('save-shift').textContent='Проверить и продолжить';}
 
-function unassignedHTML(){return assignmentQueueHTML()+specialOrdersHTML();}
-function assignmentQueueHTML(){const list=jobs.filter(j=>j.person<0&&j.date===selectedIso);return list.length?list.map(j=>`<div class="unassigned"><div><div class="unassigned-title">${I('warning',13)} Требует назначения <span class="tag amber" style="padding:2px 5px">1</span></div><div class="unassigned-order"><b>№${esc(j.number)}</b><span>${esc(j.start)}–${esc(j.end)}</span><span>${j.area} м²</span><span class="mobile-hide">${esc(j.client)}</span><span class="mobile-hide muted">${esc(j.address)}</span></div></div><button class="btn" onclick="openUnassignedOrder(${j.id})">Назначить ${I('arrow',12)}</button></div>`).join(''):`<div class="unassigned" style="border-color:#dfeadf;background:#f8fcf7"><div class="unassigned-title" style="color:#789b7d">${I('check',13)} Все заказы назначены</div></div>`;}
+function unassignedHTML(){const list=jobs.filter(j=>j.person<0&&j.date===selectedIso);return list.length?list.map(j=>`<div class="unassigned"><div><div class="unassigned-title">${I('warning',13)} Требует назначения <span class="tag amber" style="padding:2px 5px">1</span></div><div class="unassigned-order"><b>№${esc(j.number)}</b><span>${esc(j.start)}–${esc(j.end)}</span><span>${j.area} м²</span><span class="mobile-hide">${esc(j.client)}</span><span class="mobile-hide muted">${esc(j.address)}</span></div></div><button class="btn" onclick="openUnassignedOrder(${j.id})">Назначить ${I('arrow',12)}</button></div>`).join(''):`<div class="unassigned" style="border-color:#dfeadf;background:#f8fcf7"><div class="unassigned-title" style="color:#789b7d">${I('check',13)} Все заказы назначены</div></div>`;}
 
 function openAdminMenu(){modal('Администратор','Управление учётной записью.',`<div class="action-links"><button class="btn full" onclick="navigate('notifications')">${I('bell',16)} Уведомления</button><button class="btn full" onclick="navigate('dashboard')">${I('grid',16)} Дашборд</button><button class="btn full" onclick="host('navigate',{section:'logout'})">Выйти</button></div>`);}
 

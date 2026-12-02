@@ -9,3 +9,13 @@
 .page{margin-left:0!important}.mobile-status,.demo-pill,.proto-footer{display:none!important}body{min-height:100vh}.error-banner{margin:0 0 14px;padding:12px;border:1px solid #efd6bd;background:#fff7ec;border-radius:10px;font-size:12px}.loading{opacity:.65;pointer-events:none}.view-month .main-layout>aside{display:block}button:disabled{cursor:wait;opacity:.5}
 
 body.host-drawer .topbar .mobile-menu{display:flex}body.host-drawer .mini-brand{display:none}body.host-drawer .crumb{margin-right:auto;margin-left:10px}
+
+.special-type,.special-cell{background:#f2f6fc;color:#30496b}
+.special-type{font-weight:700;overflow-wrap:anywhere}
+.special-cell{display:flex;flex-direction:column;gap:4px;min-width:0;padding:5px}
+.special-order{display:flex;flex-direction:column;align-items:flex-start;gap:3px;width:100%;min-width:0;border:1px solid #c4d8f0;border-radius:6px;background:#e9f1fc;color:#233d62;text-align:left;padding:5px;cursor:pointer}
+.special-order b,.special-order span{overflow-wrap:anywhere}
+.special-order span{font-size:.85em}
+.special-completed{background:#e8f4e9;border-color:#c0dbca;color:#315847}
+.special-day-row{background:#f2f6fc;color:#30496b;border:1px solid #d2dfef;border-radius:9px;padding:10px;display:grid;gap:7px}
+.matrix-day.special-cell{height:auto;overflow:visible}
