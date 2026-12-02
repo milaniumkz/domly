@@ -11,7 +11,7 @@ const {Client}=require('pg');
       FROM payments p LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice'
       LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id LEFT JOIN catalog_packages c ON c.id=cp.package_id
       WHERE p.provider='kaspi' AND p.status IN ('pending','invoice_requested','draft') ORDER BY p.created_at DESC`,
-   latest_special:`SELECT p.numeric_id,c.features->>'systemKey' AS tariff,p.provider,p.status,o.state,o.failure_code,
+   latest_special:`SELECT p.numeric_id,p.approval_source,p.paid_at,c.features->>'systemKey' AS tariff,p.provider,p.status,o.state,o.failure_code,
         p.payload->'moonAi'->>'status' AS callback,p.created_at
       FROM payments p JOIN customer_packages cp ON cp.id=p.customer_package_id JOIN catalog_packages c ON c.id=cp.package_id
       LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice'
