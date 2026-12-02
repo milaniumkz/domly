@@ -1,40 +1,39 @@
 const { Database } = require('./dist/infrastructure/db/Database');
-const { queueMoonInvoice, moonAiReady } = require('./dist/modules/moonAi');
+const { env } = require('./dist/common/env');
 const db = new Database(process.env.DATABASE_URL);
 
 async function run() {
-  if (!moonAiReady()) throw new Error('Kaspi integration is disabled');
-  const lookup = process.env.INVOICE_PHONE_HASH;
-  const payment = await db.transaction(async tx => {
-    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['live-kaspi-40:' + lookup]);
-    const { rows: [existing] } = await tx.query(`
-      SELECT * FROM payments WHERE provider='kaspi' AND amount=40
-      AND status IN ('pending','invoice_requested')
-      AND encode(sha256(convert_to(regexp_replace(invoice_phone,'[^0-9]','','g'),'UTF8')),'hex')=$1
-      ORDER BY created_at DESC LIMIT 1`, [lookup]);
-    if (existing) return existing;
-    const { rows: [customer] } = await tx.query(`
-      SELECT id,phone FROM app_users WHERE role='customer' AND deleted_at IS NULL AND status NOT IN ('blocked','rejected')
-      AND encode(sha256(convert_to(regexp_replace(phone,'[^0-9]','','g'),'UTF8')),'hex')=$1`, [lookup]);
-    if (!customer) throw new Error('No active DomLY customer for this number');
-    const { rows: [created] } = await tx.query(`
-      INSERT INTO payments(customer_id,provider,status,amount,invoice_phone,payload)
-      VALUES($1,'kaspi','pending',40,$2,'{"kind":"live_invoice_diagnostic"}') RETURNING *`, [customer.id, customer.phone]);
-    return created;
+  const endpoint = new URL(env.moonAiChannelUrl);
+  if (!env.moonAiChannelApiKey) throw new Error('Missing MooonAI channel configuration');
+  const { rows: [dispatch] } = await db.query(`
+    UPDATE moon_ai_outbox o SET payload=o.payload || '{"liveDiagnosticDispatched":true}'
+    FROM payments p WHERE p.id=o.payment_id AND p.numeric_id=182 AND p.amount=40
+      AND p.payload->>'kind'='live_invoice_diagnostic' AND p.status='invoice_requested'
+      AND o.kind='invoice' AND o.state='cancelled' AND o.failure_code='outside_service_zone'
+      AND NOT (o.payload ? 'liveDiagnosticDispatched')
+      AND encode(sha256(convert_to(regexp_replace(p.invoice_phone,'[^0-9]','','g'),'UTF8')),'hex')=$1
+    RETURNING o.id,o.payment_id,o.payload->>'text' AS text`, [process.env.INVOICE_PHONE_HASH]);
+  if (!dispatch) throw new Error('Diagnostic already attempted or not eligible');
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {'X-API-Key':env.moonAiChannelApiKey,'Content-Type':'application/json'},
+    body: JSON.stringify({thread_id:dispatch.id,source:env.moonAiSource+'_invoice',from_type:'user',
+      message_type:'text',data:{text:dispatch.text}}),
+    signal: AbortSignal.timeout(15000),
   });
-
-  const queued = await db.query("SELECT state FROM moon_ai_outbox WHERE payment_id=$1 AND kind='invoice'", [payment.id]);
-  if (!queued.rows.length) await queueMoonInvoice(db, payment, 'Проверочный счёт DomLY на 40 тенге');
-  for (let attempt = 0; attempt < 22; attempt++) {
-    const { rows: [state] } = await db.query(`
-      SELECT p.numeric_id,p.amount,p.status,o.state,o.failure_code,
-        (SELECT cb.status FROM moon_ai_payment_callbacks cb WHERE cb.payment_id=p.id ORDER BY cb.received_at DESC LIMIT 1) AS callback
-      FROM payments p LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice' WHERE p.id=$1`, [payment.id]);
-    if (state.callback || ['failed','uncertain','cancelled'].includes(state.state) || attempt === 21) {
-      console.log('KASPI_TEST=' + JSON.stringify(state));
+  const reply = await response.json().catch(() => null);
+  console.log('MOON_DIAGNOSTIC=' + JSON.stringify({http:response.status,accepted:reply?.accepted===true,threadMatches:reply?.external_thread_id===dispatch.id}));
+  if (!response.ok || reply?.accepted!==true || reply.external_thread_id!==dispatch.id) return;
+  await db.query("UPDATE moon_ai_outbox SET state='sent',failure_code=NULL,provider_thread_id=$2,finished_at=NOW() WHERE id=$1",[dispatch.id,reply.thread_id??null]);
+  for (let i=0;i<25;i++) {
+    const { rows: [callback] } = await db.query(
+      'SELECT status,received_at FROM moon_ai_payment_callbacks WHERE payment_id=$1 ORDER BY received_at DESC LIMIT 1',
+      [dispatch.payment_id]);
+    if (callback || i===24) {
+      console.log('KASPI_RESULT=' + JSON.stringify(callback ?? {status:'awaiting_callback'}));
       return;
     }
-    await new Promise(resolve => setTimeout(resolve, 2500));
+    await new Promise(resolve=>setTimeout(resolve,2500));
   }
 }
-run().catch(error => { console.error(error.code ?? error.message); process.exitCode=1; }).finally(() => db.close());
+run().catch(error=>{console.error(error.code??error.message);process.exitCode=1;}).finally(()=>db.close());
