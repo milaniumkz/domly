@@ -5,6 +5,15 @@ const {Client}=require('pg');
  try {
   await db.query('BEGIN READ ONLY');
   const queries={
+   invoice_exceptions:`SELECT p.numeric_id,p.status,p.amount,p.invoice_requested_at,
+       p.approval_source, o.state,o.failure_code,o.created_at,o.finished_at,
+       p.payload->'moonAi'->>'status' AS callback
+     FROM payments p LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice'
+     WHERE p.provider='kaspi' AND COALESCE(p.invoice_requested_at,p.created_at)>NOW()-INTERVAL '48 hours'
+       AND (o.state IS DISTINCT FROM 'sent' OR NOT (p.payload ? 'moonAi'))
+     ORDER BY p.created_at DESC`,
+   recent_callbacks:`SELECT status,resolution,count(*)::int,max(received_at) AS latest
+     FROM moon_ai_payment_callbacks WHERE received_at>NOW()-INTERVAL '48 hours' GROUP BY status,resolution`,
    open_kaspi:`SELECT p.numeric_id,p.status,p.amount,p.created_at,p.invoice_requested_at,
         c.name_ru AS package,o.state,o.failure_code,o.finished_at,
         p.payload->'moonAi'->>'status' AS callback
