@@ -5,6 +5,13 @@ const {Client}=require('pg');
  try {
   await db.query('BEGIN READ ONLY');
   const queries={
+   recent:`SELECT p.provider,p.status,p.payload->>'kind' kind,o.state,o.failure_code,
+     p.payload->'moonAi'->>'status' callback, count(*)::int,max(p.created_at) latest
+     FROM payments p LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice'
+     WHERE p.created_at>NOW()-INTERVAL '24 hours'
+     GROUP BY 1,2,3,4,5,6 ORDER BY latest DESC`,
+   invoice_queue:`SELECT state,failure_code,count(*)::int,max(created_at) latest,max(finished_at) finished
+     FROM moon_ai_outbox WHERE kind='invoice' AND created_at>NOW()-INTERVAL '48 hours' GROUP BY 1,2`,
    payments:`SELECT status,count(*)::int FROM payments WHERE provider='kaspi' GROUP BY status`,
    callbacks:`SELECT status,resolution,count(*)::int,max(received_at) AS latest FROM moon_ai_payment_callbacks GROUP BY status,resolution`,
    sample:`SELECT status,amount,created_at,updated_at,invoice_requested_at,customer_package_id IS NOT NULL AS package_purchase, payload ? 'moonAiReview' AS review, payload->'moonAi'->>'status' AS callback_status FROM payments WHERE provider='kaspi' AND amount=129600 ORDER BY created_at DESC LIMIT 20`,
