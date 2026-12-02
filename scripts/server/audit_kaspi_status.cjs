@@ -6,7 +6,9 @@ const {Client}=require('pg');
   await db.query('BEGIN READ ONLY');
   const queries={
    invoice_exceptions:`SELECT p.numeric_id,p.status,p.amount,p.invoice_requested_at,
-       p.approval_source, o.state,o.failure_code,o.created_at,o.finished_at,
+       p.approval_source, o.state,o.failure_code,o.created_at,o.finished_at,o.provider_thread_id,
+       (SELECT jsonb_agg(jsonb_build_object('status',cb.status,'received_at',cb.received_at) ORDER BY cb.received_at)
+        FROM moon_ai_payment_callbacks cb WHERE cb.payment_id=p.id) AS linked_callbacks,
        p.payload->'moonAi'->>'status' AS callback
      FROM payments p LEFT JOIN moon_ai_outbox o ON o.payment_id=p.id AND o.kind='invoice'
      WHERE p.provider='kaspi' AND COALESCE(p.invoice_requested_at,p.created_at)>NOW()-INTERVAL '48 hours'
