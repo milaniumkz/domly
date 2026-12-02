@@ -286,6 +286,10 @@ async function applyMoonPaymentStatus(db: Database, input: MoonPaymentStatusInpu
       if(p.status==='cancelled'&&input.status==='cancelled')await applyKaspiCancellation(db,p,input.eventTime);
       return p;
     }
+    if (p.status==='cancelled' && input.status==='paid' && p.payload?.kaspiCancellation?.source==='expiry') {
+      await tx.query(`UPDATE payments SET payload=payload || jsonb_build_object('moonAiReview',$2::jsonb)
+        WHERE id=$1`, [p.id,{reason:'paid_after_local_expiry',eventTime:input.eventTime}]);
+    }
     if(['paid','refunded','cancelled'].includes(p.status)){if(p.status==='cancelled'&&input.status==='cancelled')await applyKaspiCancellation(db,p,input.eventTime);return p;}
     const updated=(await tx.query(`UPDATE payments SET status=$2::payment_status,external_id=COALESCE($3,external_id),
       paid_at=CASE WHEN $2='paid' THEN COALESCE($4::timestamptz,paid_at,NOW()) ELSE paid_at END,
