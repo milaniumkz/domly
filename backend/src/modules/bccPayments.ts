@@ -29,7 +29,7 @@ export async function reconcileBccPayment(db: Database, gateway: PaymentGatewayS
     if (current.provider!=='bcc' || current.external_id!==payment.external_id) {
       throw new ApiError(409,'bcc_session_changed','Способ оплаты или платёжная сессия изменились.');
     }
-    if (current.status==='cancelled' && current.payload?.bccCancellation?.source==='expiry') {
+    if (current.status==='cancelled' && (current.payload?.bccCancellation?.source==='expiry' || current.payload?.adminCancellation)) {
       if (status==='paid' && !config.test) await tx.query(`
         UPDATE payments SET payload=payload || jsonb_build_object('bccExpiryReview',$2::jsonb) WHERE id=$1`,
         [current.id,{reason:'paid_after_local_expiry',checkedAt:new Date().toISOString()}]);

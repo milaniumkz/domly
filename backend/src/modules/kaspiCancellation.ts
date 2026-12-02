@@ -9,13 +9,17 @@ export async function applyKaspiCancellation(db:Database,payment:any,eventTime:s
  return applyUnpaidCancellation(db,payment,eventTime,'kaspi',source);
 }
 
-async function applyUnpaidCancellation(db:Database,payment:any,eventTime:string|null,provider: 'kaspi' | 'bcc',source: 'kaspi' | 'expiry') {
- const effectKey = provider === 'kaspi' ? 'kaspiCancellation' : 'bccCancellation';
- const reason = provider === 'kaspi' ? 'Счёт Kaspi отменён' : 'Истёк срок онлайн-оплаты BCC';
+export async function applyAdminPaymentCancellation(db: Database, payment: any, actorId: string) {
+ return applyUnpaidCancellation(db,payment,null,payment.provider,'admin',actorId);
+}
+
+async function applyUnpaidCancellation(db:Database,payment:any,eventTime:string|null,provider: string,source: 'kaspi' | 'expiry' | 'admin',actorId?: string) {
+ const effectKey = source === 'admin' ? 'adminCancellation' : provider === 'kaspi' ? 'kaspiCancellation' : 'bccCancellation';
+ const reason = source === 'admin' ? 'Платёж отменён администратором' : provider === 'kaspi' ? 'Счёт Kaspi отменён' : 'Истёк срок онлайн-оплаты BCC';
  await db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[payment.customer_id]);
  payment=(await db.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE',[payment.id])).rows[0];
  if(!payment||payment.provider!==provider||payment.status!=='cancelled'||payment.paid_at)return;
- if(payment.payload?.[effectKey]?.appliedAt)return;
+ if(payment.payload?.[effectKey]?.appliedAt || payment.payload?.adminCancellation?.appliedAt)return;
  const result:any={at:eventTime??new Date().toISOString(),appliedAt:new Date().toISOString(),source,scope:'payment',cancelledOrderIds:[],cancelledAddonIds:[],bonusReturned:0};
  const refund=async(p:any)=>{
   const net=Number((await db.query("SELECT COALESCE(-SUM(amount),0) AS n FROM bonus_transactions WHERE user_id=$1 AND payment_id=$2 AND type IN ('spend','refund')",[p.customer_id,p.id])).rows[0].n);
@@ -24,8 +28,8 @@ async function applyUnpaidCancellation(db:Database,payment:any,eventTime:string|
  };
  const cancelOrder=async(order:any)=>{
   if(!['draft','pending_payment','pending_assignment','waiting_cleaner','assigned'].includes(order.status)){result.requiresReview=true;return false;}
-  await db.query("UPDATE service_orders SET status='cancelled',cancellation_reason=$2,updated_at=NOW() WHERE id=$1",[order.id,reason]);
-  await db.query("INSERT INTO order_status_history(order_id,old_status,new_status,comment) VALUES($1,$2,'cancelled',$3)",[order.id,order.status,reason]);
+  await db.query("UPDATE service_orders SET status='cancelled',cancellation_reason=$2,cancelled_by=$3,updated_at=NOW() WHERE id=$1",[order.id,reason,actorId??null]);
+  await db.query("INSERT INTO order_status_history(order_id,old_status,new_status,comment,actor_id) VALUES($1,$2,'cancelled',$3,$4)",[order.id,order.status,reason,actorId??null]);
   await db.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND status='offered'",[order.id]);
   await db.query("UPDATE order_addons SET payment_status='cancelled' WHERE order_id=$1 AND payment_status IN ('draft','pending','invoice_requested') AND paid_separately=FALSE",[order.id]);
   result.cancelledOrderIds.push(order.id);return true;
@@ -72,7 +76,7 @@ async function applyUnpaidCancellation(db:Database,payment:any,eventTime:string|
  await db.query(`UPDATE moon_ai_outbox SET state='cancelled',failure_code='payment_cancelled',finished_at=NOW()
   WHERE payment_id=$1 AND state='pending' AND kind IN ('invoice','abandoned_checkout')`,[payment.id]);
  await db.query(`UPDATE payments SET payload=payload || jsonb_build_object($3::text,$2::jsonb) WHERE id=$1`,[payment.id,result,effectKey]);
- await db.query(`INSERT INTO audit_logs(action,entity_type,entity_id,payload) VALUES($3,'payment',$1,$2)`,[payment.id,{...result,actorKind:source === 'expiry' ? 'system' : 'bot',actorName:source === 'expiry' ? 'DomLY' : 'MooonAI',customerId:payment.customer_id},`payment.${provider}_cancelled`]);
+ if(source!=='admin') await db.query(`INSERT INTO audit_logs(action,entity_type,entity_id,payload) VALUES($3,'payment',$1,$2)`,[payment.id,{...result,actorKind:source === 'expiry' ? 'system' : 'bot',actorName:source === 'expiry' ? 'DomLY' : 'MooonAI',customerId:payment.customer_id},`payment.${provider}_cancelled`]);
  return result;
 }
 

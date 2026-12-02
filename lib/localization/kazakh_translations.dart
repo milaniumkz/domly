@@ -1,5 +1,6 @@
 // Bundled Kazakh UI catalog; source strings and parameter names stay stable.
 const Map<String,String> kKazakhTranslations = {
+  "Черновик": "Жоба",
   "Завершён": "Аяқталды",
   "Принят": "Қабылданды",
   "В ожидании": "Күтуде",

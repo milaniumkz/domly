@@ -76,6 +76,15 @@ test('Kaspi cancellation: atomic business effects, paid base protection and comp
    try{assert.equal((await callback(p)).status,500);}finally{db.query=query;}
    assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[p])).rows[0].status,'invoice_requested');assert.equal((await db.query('SELECT status FROM customer_packages WHERE id=$1',[cp])).rows[0].status,'pending_payment');assert.equal((await callback(p)).status,200);
   });
+  await t.test('admin rejection closes the unpaid package and related order',async()=>{
+   const cp=await pkg(),o=await order(cp,'pending_payment'),p=await payment(cp,null);
+   const result=await fetch(base+'/payments/'+p+'/reject',{method:'POST',headers:{Authorization:'Bearer '+token('superadmin'),'Content-Type':'application/json'},body:JSON.stringify({note:'Администратор отклонил запрос'})});
+   assert.equal(result.status,200);
+   assert.equal(((await result.json()) as any).data.status,'cancelled');
+   assert.equal((await db.query('SELECT status FROM customer_packages WHERE id=$1',[cp])).rows[0].status,'cancelled');
+   const row=(await db.query('SELECT status,cancelled_by FROM service_orders WHERE id=$1',[o])).rows[0];
+   assert.equal(row.status,'cancelled');assert.equal(row.cancelled_by,admin);
+  });
   await t.test('paid payment is not cancelled by a delayed cancel event',async()=>{
    const p=await payment(null,null,1000,'paid');assert.equal((await callback(p)).status,200);assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[p])).rows[0].status,'paid');
   });

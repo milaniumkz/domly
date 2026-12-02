@@ -18,6 +18,9 @@ String paymentApprovalLabel(Map<String, dynamic> payment) {
         ? 'Тест BCC успешен; настоящая оплата не подтверждена'
         : 'Тестовый платёж BCC — реальные деньги не списываются';
   }
+  if (const {'cancelled', 'canceled'}.contains(payment['status'] ?? payment['paymentStatus'])) {
+    return 'Отменено';
+  }
   if (payment['integrationReview'] != null) {
     return 'Интеграция: нужна ручная проверка';
   }

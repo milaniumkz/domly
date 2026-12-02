@@ -1,3 +1,4 @@
+import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
 import {adminPushCampaignRouter} from '../../modules/adminPushCampaigns';
 import {cleanerWorkloadRouter} from './cleanerWorkload';
 import {adminCalendarRouter} from './adminCalendar';
@@ -2731,18 +2732,21 @@ export function buildV1Router(deps: {
 
   router.post('/payments/:id/reject', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const payment = await deps.db.atomic(async()=>{
+      const owner=first<any>((await deps.db.query('SELECT customer_id FROM payments WHERE id=$1',[req.params.id])).rows);
+      if(owner?.customer_id)await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.customer_id]);
       const existing=first<any>((await deps.db.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE',[req.params.id])).rows);
       if(!existing)throw new ApiError(404,'not_found','Платёж не найден.');
-      if(existing.status==='rejected')return existing;
-      if(!['draft','pending','invoice_requested'].includes(existing.status)){
+      if(existing.status==='cancelled' && existing.payload?.adminCancellation)return existing;
+      if(existing.paid_at || !['draft','pending','invoice_requested','rejected'].includes(existing.status)){
         throw new ApiError(409,'payment_already_processed','Платёж уже обработан. Обновите список платежей.');
       }
-      const updated=first((await deps.db.query(
-        `UPDATE payments SET status='rejected',payload=payload || $2::jsonb,updated_at=NOW() WHERE id=$1 RETURNING *`,
+      const updated=first<any>((await deps.db.query(
+        `UPDATE payments SET status='cancelled',payload=payload || $2::jsonb,updated_at=NOW() WHERE id=$1 RETURNING *`,
         [req.params.id,{note:req.body.note??null}],
       )).rows);
+      await applyAdminPaymentCancellation(deps.db,updated,req.user!.id);
       await recordAudit('payment.rejected','payment',String(req.params.id),{note:req.body.note??null},req.user?.id);
-      return updated;
+      return first((await deps.db.query('SELECT * FROM payments WHERE id=$1',[req.params.id])).rows);
     });
     ok(res, payment);
   }));
