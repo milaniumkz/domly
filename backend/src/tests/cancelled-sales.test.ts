@@ -9,6 +9,8 @@ import {errorHandler} from '../common/api';
 import {buildV1Router} from '../http/routes/v1';
 import {BonusService} from '../modules/domainServices';
 import {env} from '../common/env';
+import {expireKaspiInvoices, expireBccSessions} from '../modules/kaspiCancellation';
+import {PaymentGatewayService} from '../modules/integrations';
 
 test('Kaspi cancellation: atomic business effects, paid base protection and complete admin records',{skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL},async t=>{
  const db=new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);configureAuthDatabase(db);
@@ -76,6 +78,39 @@ test('Kaspi cancellation: atomic business effects, paid base protection and comp
   });
   await t.test('paid payment is not cancelled by a delayed cancel event',async()=>{
    const p=await payment(null,null,1000,'paid');assert.equal((await callback(p)).status,200);assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[p])).rows[0].status,'paid');
+  });
+  await t.test('unpaid invoices expire by provider and only abandoned BCC sessions notify',async()=>{
+   const sent:any[]=[];
+   const notifications={create:async(input:any)=>{sent.push(input);return null;}};
+   const now=new Date();
+   const oldKaspi=await payment(await pkg(),null);
+   const recentKaspi=await payment(await pkg(),null);
+   const paidKaspi=await payment(null,null,1000,'paid');
+   await db.query("UPDATE payments SET invoice_requested_at=NOW()-INTERVAL '36 hours 1 minute' WHERE id=ANY($1::uuid[])",[[oldKaspi,paidKaspi]]);
+   await expireKaspiInvoices(db,notifications,now);
+   await expireKaspiInvoices(db,notifications,now);
+   const status=async(id:string)=>(await db.query('SELECT status FROM payments WHERE id=$1',[id])).rows[0].status;
+   assert.equal(await status(oldKaspi),'cancelled');
+   assert.equal(await status(recentKaspi),'invoice_requested');
+   assert.equal(await status(paidKaspi),'paid');
+   assert.equal(sent.filter(n=>n.targetId===oldKaspi).length,1);
+   const oldBcc=await payment(await pkg(),null,1000,'pending');
+   const bankPaid=await payment(await pkg(),null,1000,'pending');
+   const oldTime=new Date(now.getTime()-121*60000).toISOString();
+   await db.query(`UPDATE payments SET provider='bcc',external_id=id::text,payload=jsonb_build_object(
+     'bccSessionOpenedAt',$2::text,'providerPayload',jsonb_build_object('ORDER',id::text))
+     WHERE id=ANY($1::uuid[])`,[[oldBcc,bankPaid],oldTime]);
+   const previousBcc={mode:env.bccMode,notify:env.bccNotifyUrl};
+   env.bccMode='test';env.bccNotifyUrl='https://example.test/bcc';
+   const lookup=(async (_gateway:any,p:any)=>({status:p.id===bankPaid?'paid':'pending'})) as any;
+   try {
+    await expireBccSessions(db,notifications,new PaymentGatewayService(),now,lookup);
+    assert.equal(await status(oldBcc),'cancelled');
+    assert.equal(await status(bankPaid),'pending');
+    assert.equal(sent.filter(n=>n.targetId===oldBcc).length,0,'newer checkout suppresses the abandoned payment notification');
+   } finally {
+    env.bccMode=previousBcc.mode;env.bccNotifyUrl=previousBcc.notify;
+   }
   });
   await t.test('admin-only list contains bot origin, original tariff/address, all amounts and related orders',async()=>{
    assert.equal((await list('', 'customer')).status,403);assert.equal((await fetch(base+'/admin/cancelled-sales')).status,401);

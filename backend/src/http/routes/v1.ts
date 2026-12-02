@@ -2949,7 +2949,8 @@ export function buildV1Router(deps: {
       });
     }
     const actualStatus = status === 'invoice_sent' ? 'invoice_requested' : status;
-    if (result.payment?.customer_id && result.payment.status === actualStatus && status !== 'paid') {
+    if (result.payment?.customer_id && result.payment.status === actualStatus && status !== 'paid' &&
+        !(status === 'cancelled' && result.payment.payload?.kaspiCancellation?.source === 'expiry')) {
       const labels = {
         invoice_sent: ['Счёт Kaspi выставлен', 'Счёт выставлен на указанный номер. Оплатите его в приложении Kaspi.'],
         rejected: ['Счёт Kaspi: отказ или ошибка', 'Не удалось провести счёт. Проверьте платёж в истории или обратитесь в поддержку.'],
@@ -5619,7 +5620,10 @@ function formatPaymentAddress(address?: {
 
 export async function updatePaymentProviderPayload(db: Database, paymentId: string, provider: unknown) {
   await db.query(
-    `UPDATE payments SET payload=payload || $2::jsonb, external_id=COALESCE($3, external_id), updated_at=NOW() WHERE id=$1`,
+    `UPDATE payments SET payload=payload || $2::jsonb ||
+      CASE WHEN provider='bcc' AND $2::jsonb->'providerPayload'->>'ORDER' IS NOT NULL
+      THEN jsonb_build_object('bccSessionOpenedAt',NOW()) ELSE '{}'::jsonb END,
+      external_id=COALESCE($3, external_id), updated_at=NOW() WHERE id=$1`,
     [
       paymentId,
       provider,

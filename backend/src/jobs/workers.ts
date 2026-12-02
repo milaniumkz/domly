@@ -1,3 +1,4 @@
+import {expireKaspiInvoices, expireBccSessions} from '../modules/kaspiCancellation';
 import {recoverAddonCheckouts} from '../modules/addonCheckoutRecovery';
 import {queuePackageRenewals} from '../modules/packageRenewal';
 import {processPackageUsage} from '../modules/packageUsage';
@@ -6,7 +7,7 @@ import {anonymizeExpiredAccountDeletions} from '../modules/accountDeletion';
 import {processNotificationDeliveries} from '../modules/notificationDelivery';
 import {translateKazakh,sendLocalizedPush} from '../localization';
 import {technicalTick} from '../technical/runtime';
-import {StorageService} from '../modules/integrations';
+import {StorageService, PaymentGatewayService} from '../modules/integrations';
 import {observeWorker} from '../technical/jobs';
 import {processMoonOutbox,notifyMoonInvoiceFailures} from '../modules/moonAi';
 import { Queue, Worker } from 'bullmq';
@@ -104,6 +105,8 @@ workers.push(new Worker('payments', async (job) => {
 }, { connection }));
 
 workers.push(new Worker('maintenance', async (job) => {
+  if(job.name==='expire-bcc-sessions'){await expireBccSessions(db,notificationService,new PaymentGatewayService());return;}
+  if(job.name==='expire-kaspi-invoices'){await expireKaspiInvoices(db,notificationService);return;}
   if(job.name==='package-month-expiry'){await processPackageUsage(db,notificationService);await queuePackageRenewals(db);return;}
   if(job.name==='anonymize-deleted-accounts'){await anonymizeExpiredAccountDeletions(db);return;}
   if (job.name === 'cleanup-expired-auth') {
@@ -209,6 +212,14 @@ void (async()=>{
 
 void maintenanceQueue.add('anonymize-deleted-accounts', {}, {
   jobId:'anonymize-deleted-accounts',repeat:{every:300_000},removeOnComplete:true,
+});
+
+void maintenanceQueue.add('expire-bcc-sessions', {}, {
+  jobId:'expire-bcc-sessions',repeat:{every:60_000},removeOnComplete:true,
+});
+
+void maintenanceQueue.add('expire-kaspi-invoices', {}, {
+  jobId:'expire-kaspi-invoices',repeat:{every:60_000},removeOnComplete:true,
 });
 
 void maintenanceQueue.add('package-month-expiry', {}, {
