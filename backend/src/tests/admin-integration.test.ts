@@ -2434,6 +2434,20 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(rows.length,1);assert.equal(rows[0].body_ru,'Клиент отправил документы на проверку площади.');
         assert.equal((await db.query('SELECT verified_area FROM customer_addresses WHERE id=$1',[address])).rows[0].verified_area,null);
         await db.query("UPDATE customer_addresses SET area_invalidated_at=NOW()+INTERVAL '1 second' WHERE id=$1",[address]);
+        await db.query("UPDATE app_settings SET value='true' WHERE key='enforceServiceZones'");
+        try {
+          for(const [path,method,body] of [
+            ['/admin/quality-checks/'+check+'/approve','POST',{approvedArea:90}],
+            ['/admin/quality-checks/'+check,'PATCH',{status:'approved',approvedArea:90}],
+          ] as const){
+            const refused=await request(path,method,body);
+            assert.equal(refused.status,409,JSON.stringify(refused.json));
+            assert.equal(refused.json.code,'area_address_changed_after_upload');
+            assert.match(refused.json.message,/адрес был изменён.*квитанцию/);
+          }
+        }finally{
+          await db.query("UPDATE app_settings SET value='false' WHERE key='enforceServiceZones'");
+        }
         const old=await request('/quality-checks/from-file','POST',{addressId:address,actualArea:90,fileId:document},true);
         assert.equal(old.status,409);
         assert.equal(old.json.code,'address_area_reverification_required');
