@@ -20,7 +20,7 @@ try {
  LEFT JOIN customer_addresses a ON a.id=q.address_id
  LEFT JOIN files f ON f.id=q.document_file_id
  WHERE encode(sha256(convert_to(regexp_replace(u.phone,'[^0-9]','','g'),'UTF8')),'hex')=$1 AND u.role='customer'
-   AND q.status IN ('pending','scheduled') ORDER BY q.updated_at DESC LIMIT 10
+   AND q.status IN ('pending','scheduled','approved') ORDER BY q.updated_at DESC LIMIT 10
  `,[process.env.CASE_DIGEST])).rows;
  console.log(JSON.stringify(rows));
  await db.query('ROLLBACK');
