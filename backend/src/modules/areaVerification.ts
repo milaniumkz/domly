@@ -18,3 +18,17 @@ export async function confirmArea(client:Queryable,userId:string,addressId:strin
   }
   return address;
 }
+
+
+/** Keep the exact cause on staff review screens when a previously uploaded file became stale. */
+export async function explainAreaReviewError(client:Queryable,checkId:string,error:unknown):Promise<never>{
+  if((error as {code?:string})?.code==='PZ002'){
+    const stale=(await client.query(`SELECT 1 FROM quality_check_requests q
+      JOIN customer_addresses a ON a.id=q.address_id AND a.user_id=q.customer_id
+      JOIN files f ON f.id=q.document_file_id AND f.owner_id=q.customer_id
+      WHERE q.id=$1 AND f.created_at<a.area_invalidated_at`,[checkId])).rows.length;
+    if(stale)throw new ApiError(409,'area_address_changed_after_upload',
+      'После отправки этого документа адрес был изменён. Попросите клиента отправить новый технический план или квитанцию за коммунальные услуги с текущим адресом.');
+  }
+  throw error;
+}

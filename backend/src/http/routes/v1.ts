@@ -37,7 +37,7 @@ import {validatePromotionBody} from '../../modules/promotionValidation';
 import {saveOrderReview} from '../../modules/orderReviews';
 import {canonicalMediaUrl, httpsMediaUrl, mediaLinksMiddleware, verifyMediaLink, storageKey} from '../../modules/mediaLinks';
 import { transitionOrder, releaseCleanerAssignment } from '../../modules/orderLifecycle';
-import {confirmArea} from '../../modules/areaVerification';
+import {confirmArea,explainAreaReviewError} from '../../modules/areaVerification';
 import { verifyCleaner } from '../../modules/cleanerVerification';
 import { qualifyReferral, referralDiscount } from '../../modules/referrals';
 import { packageQuote } from '../../modules/packageQuote';
@@ -3762,7 +3762,7 @@ export function buildV1Router(deps: {
       updated.approved_area=area;
     }
     return updated;
-    });
+    }).catch(error=>explainAreaReviewError(deps.db,String(req.params.id),error));
     await recordAudit('quality_check.updated', 'quality_check', String(req.params.id), { fields: Object.keys(req.body) }, req.user?.id);
     ok(res, row);
   }));
@@ -3777,7 +3777,7 @@ export function buildV1Router(deps: {
       await confirmArea(client,current.customer_id,current.address_id,area);
       const row=first<any>((await client.query(`UPDATE quality_check_requests SET status='approved',approved_area=$2,admin_id=$3,recalculation_amount=COALESCE($4,0),updated_at=NOW() WHERE id=$1 RETURNING *`,[req.params.id,area,req.user!.id,req.body.recalculationAmount??0])).rows)!;
       return {row, changed:true};
-    });
+    }).catch(error=>explainAreaReviewError(deps.db,String(req.params.id),error));
     const row=approval.row;
     if (approval.changed) await deps.notifications.create({
       userId: row.customer_id,
