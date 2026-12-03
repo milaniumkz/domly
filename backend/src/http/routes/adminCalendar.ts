@@ -29,32 +29,32 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
      p.name_ru AS package_name_ru,p.features->>'systemKey' AS package_system_key,cl.full_name AS cleaner_name,cl.phone AS cleaner_phone,
      COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',m.cleaner_id,'name',u.full_name,'phone',u.phone,
        'status',m.status,'area',m.allocated_area,'slot',m.slot_number) ORDER BY m.slot_number)
-       FROM order_team_members m LEFT JOIN app_users u ON u.id=m.cleaner_id WHERE m.order_id=o.id),'[]'::jsonb) AS team_members,
+       FROM order_team_members m LEFT JOIN app_users u ON u.id=m.cleaner_id WHERE m.order_id=o.id AND NOT u.store_review_only),'[]'::jsonb) AS team_members,
      COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',f.cleaner_id,'name',u.full_name,'expires_at',f.expires_at))
-       FROM order_offers f JOIN app_users u ON u.id=f.cleaner_id WHERE f.order_id=o.id AND f.status='offered' AND f.expires_at>NOW()),'[]'::jsonb) AS offers
+       FROM order_offers f JOIN app_users u ON u.id=f.cleaner_id WHERE f.order_id=o.id AND NOT u.store_review_only AND f.status='offered' AND f.expires_at>NOW()),'[]'::jsonb) AS offers
      FROM service_orders o JOIN app_users cu ON cu.id=o.customer_id
      LEFT JOIN app_users cl ON cl.id=o.cleaner_id LEFT JOIN customer_addresses a ON a.id=o.address_id
      LEFT JOIN catalog_packages p ON p.id=o.package_id
-     WHERE o.scheduled_date<=$2::date AND (o.scheduled_date>=$1::date OR cleaning_end_at(o.scheduled_date,o.start_time,o.end_time,o.estimated_duration_minutes)>$1::date) AND o.status<>'draft'
+     WHERE NOT cu.store_review_only AND o.scheduled_date<=$2::date AND (o.scheduled_date>=$1::date OR cleaning_end_at(o.scheduled_date,o.start_time,o.end_time,o.estimated_duration_minutes)>$1::date) AND o.status<>'draft'
      ORDER BY o.scheduled_date,o.start_time,o.numeric_id,o.id`,[range.from,range.to])).rows;
    const assignments=(await tx.query(`SELECT w.id AS order_id,w.cleaner_id,w.area AS allocated_area,
      COALESCE(m.status,CASE WHEN w.status='completed' THEN 'completed' WHEN w.status='in_progress' THEN 'in_progress' ELSE 'accepted' END) AS member_status
-     FROM cleaner_order_workloads w JOIN app_users active ON active.id=w.cleaner_id AND active.deleted_at IS NULL
+     FROM cleaner_order_workloads w JOIN app_users active ON active.id=w.cleaner_id AND active.deleted_at IS NULL AND NOT active.store_review_only
      LEFT JOIN order_team_members m ON m.order_id=w.id AND m.cleaner_id=w.cleaner_id
      WHERE w.scheduled_date<=$2::date AND (w.scheduled_date>=$1::date OR cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)>$1::date) AND w.status<>'draft'
      ORDER BY w.cleaner_id,w.scheduled_date,w.start_time,w.id`,[range.from,range.to])).rows;
    const workingDays=(await tx.query(`SELECT wd.cleaner_id,wd.work_date::text AS service_date,
      LEFT(wd.start_time::text,5) AS start_time,LEFT(wd.end_time::text,5) AS end_time
      FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests r ON r.id=wd.request_id AND r.status='approved'
-     JOIN app_users active ON active.id=wd.cleaner_id AND active.deleted_at IS NULL
+     JOIN app_users active ON active.id=wd.cleaner_id AND active.deleted_at IS NULL AND NOT active.store_review_only
      WHERE wd.work_date BETWEEN $1::date AND $2::date ORDER BY wd.work_date,wd.cleaner_id`,[range.from,range.to])).rows;
    const approvedWeeks=(await tx.query(`SELECT DISTINCT r.cleaner_id,r.week_start::text AS week_start
-     FROM cleaner_work_schedule_requests r JOIN app_users active ON active.id=r.cleaner_id AND active.deleted_at IS NULL
+     FROM cleaner_work_schedule_requests r JOIN app_users active ON active.id=r.cleaner_id AND active.deleted_at IS NULL AND NOT active.store_review_only
      WHERE r.status='approved' AND r.week_start<=$2::date AND r.week_start+6>=$1::date`,[range.from,range.to])).rows;
    const ids=[...new Set([...assignments,...workingDays].map(row=>row.cleaner_id))];
    const cleaners=(await tx.query(`SELECT u.id,u.full_name,u.phone,u.status,u.deleted_at,p.verification_status
      FROM app_users u LEFT JOIN cleaner_profiles p ON p.user_id=u.id
-     WHERE u.role='cleaner' AND u.deleted_at IS NULL AND ((u.status='approved' AND p.verification_status='approved') OR u.id=ANY($1::uuid[]))
+     WHERE u.role='cleaner' AND u.deleted_at IS NULL AND NOT u.store_review_only AND ((u.status='approved' AND p.verification_status='approved') OR u.id=ANY($1::uuid[]))
      ORDER BY COALESCE(NULLIF(u.full_name,''),u.phone),u.id`,[ids])).rows;
    return {...range,orders,assignments,workingDays,approvedWeeks,cleaners,areaNorm:cleanerAreaNorm,areaMaximum:cleanerDailyAreaMaximum,updatedAt:new Date().toISOString()};
   });

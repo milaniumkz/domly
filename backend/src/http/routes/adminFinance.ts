@@ -132,7 +132,7 @@ WITH bounds AS (
     FROM settled WHERE category='addon' AND bonus_amount>0 AND booked_at IS NOT NULL
   UNION ALL SELECT u.id,u.numeric_id,u.id,u.created_at,'Регистрация',NULL,types.metric,1
     FROM app_users u CROSS JOIN (VALUES ('customers'),('new_customers')) AS types(metric)
-    WHERE u.role='customer' AND u.deleted_at IS NULL
+    WHERE u.role='customer' AND u.deleted_at IS NULL AND NOT u.store_review_only
 ), period_events AS (
   SELECT e.* FROM events e CROSS JOIN bounds b
   WHERE e.occurred_at IS NOT NULL AND (b.until IS NULL OR e.occurred_at<b.until)

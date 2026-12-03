@@ -14,7 +14,7 @@ function draft(input:any):Draft {
  if(title.length>120||body.length>1500||/[\r\n]/.test(title)||Buffer.byteLength(JSON.stringify({title,body}),'utf8')>3000)throw new ApiError(400,'notification_text_too_long','Заголовок или текст слишком длинный для пуш-уведомления. Сократите сообщение.');
  return {audience,title,body};
 }
-const audienceSql="u.deleted_at IS NULL AND ($1::text='all' OR u.role::text=$1)";
+const audienceSql="u.deleted_at IS NULL AND NOT u.store_review_only AND ($1::text='all' OR u.role::text=$1)";
 const campaignSelect=`SELECT c.*,COALESCE(NULLIF(u.full_name,''),'Администратор') AS created_by_name,
  s.stored,s.processed,s.pending,s.retrying
  FROM admin_push_campaigns c LEFT JOIN app_users u ON u.id=c.created_by

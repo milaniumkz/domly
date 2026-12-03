@@ -58,6 +58,33 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
 
     await db.query("INSERT INTO files(id,owner_id,bucket,object_key,public_url) VALUES($1,$2,'test',$3,'https://example.com/document')",[file,cleaner,file]);
     await db.query("INSERT INTO cleaner_documents(cleaner_id,type,file_id) VALUES($1,'selfieUrl',$2)",[cleaner,file]);
+    await t.test('store review profiles cannot receive live orders or appear in the calendar',async()=>{
+      const reviewCleaner=randomUUID(),reviewCustomer=randomUUID(),order=randomUUID(),day='2048-05-04';
+      try{
+        for(const [id,role] of [[reviewCleaner,'cleaner'],[reviewCustomer,'customer']]){
+          await db.query("INSERT INTO app_users(id,phone,role,status,store_review_only) VALUES($1,$2,$3,'approved',TRUE)",[id,'store-review-'+id,role]);
+        }
+        await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[reviewCleaner]);
+        await approvedFixtureShift(reviewCleaner,day);
+        await db.query("INSERT INTO service_orders(id,customer_id,scheduled_date,start_time,end_time,area,status) VALUES($1,$2,$3,'10:00','11:00',60,'draft')",[order,customer,day]);
+        const calendar=await request('/admin/calendar?from='+day+'&to='+day);
+        assert.equal(calendar.status,200);
+        for(const key of ['cleaners','approvedWeeks','workingDays','assignments']){
+          assert.ok(Array.isArray(calendar.json.data[key]));
+          assert.ok(!calendar.json.data[key].some((row:any)=>(row.cleaner_id??row.id)===reviewCleaner));
+        }
+        const slot=await db.query("SELECT domly_cleaner_slot_allowed($1,$2,'10:00','11:00',60,60) AS allowed",[reviewCleaner,day]);
+        assert.equal(slot.rows[0].allowed,false);
+        await assert.rejects(db.query('UPDATE service_orders SET cleaner_id=$1 WHERE id=$2',[reviewCleaner,order]),{code:'PZ007'});
+        await assert.rejects(db.query("INSERT INTO order_offers(order_id,cleaner_id,expires_at) VALUES($1,$2,NOW()+INTERVAL '1 hour')",[order,reviewCleaner]),{code:'PZ007'});
+        await assert.rejects(db.query('INSERT INTO order_team_members(order_id,cleaner_id,slot_number,allocated_area) VALUES($1,$2,0,60)',[order,reviewCleaner]),{code:'PZ007'});
+        await assert.rejects(db.query('UPDATE service_orders SET customer_id=$1 WHERE id=$2',[reviewCustomer,order]),{code:'PZ007'});
+      }finally{
+        await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[[reviewCleaner,reviewCustomer]]);
+      }
+    });
+
     await t.test('dispatch preview, exceptions, conflicts, notifications and weekly shifts preserve data',async()=>{
       const workers=[randomUUID(),randomUUID()],orders=[randomUUID(),randomUUID(),randomUUID()];
       try{

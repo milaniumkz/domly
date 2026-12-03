@@ -40,7 +40,7 @@ export async function dispatchOrder(db:Database,notifications:NotificationServic
   const end=new Date(Date.parse(date+'T'+time+':00Z')+duration*60000).toISOString().slice(11,16);
   const warnings:string[]=[];
   for(const c of crew){
-   const u=(await db.query("SELECT u.id,u.full_name FROM app_users u JOIN cleaner_profiles p ON p.user_id=u.id WHERE u.id=$1 AND u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND p.verification_status='approved' FOR UPDATE OF u",[c.id])).rows[0];
+   const u=(await db.query("SELECT u.id,u.full_name FROM app_users u JOIN cleaner_profiles p ON p.user_id=u.id WHERE u.id=$1 AND u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND NOT u.store_review_only AND p.verification_status='approved' FOR UPDATE OF u",[c.id])).rows[0];
    if(!u)throw new ApiError(409,'cleaner_inactive','Исполнитель не активен или не прошёл проверку.');
    const overlap=(await db.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND id<>$2 AND status NOT IN ('cancelled','draft')
     AND scheduled_date+start_time<cleaning_end_at($3::date,$4::time,$5::time,$6::int)
@@ -92,7 +92,7 @@ export async function dispatchShift(db:Database,notifications:NotificationServic
  if(date<workingScheduleWeeks().today)throw new ApiError(400,'past_shift','Прошедшие смены изменять нельзя.');
  return db.atomic(async()=>{
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
-  const user=(await db.query("SELECT id FROM app_users WHERE id=$1 AND role='cleaner' AND deleted_at IS NULL FOR UPDATE",[cleaner])).rows[0];
+  const user=(await db.query("SELECT id FROM app_users WHERE id=$1 AND role='cleaner' AND deleted_at IS NULL AND NOT store_review_only FOR UPDATE",[cleaner])).rows[0];
   if(!user)throw new ApiError(404,'not_found','Уборщица не найдена.');
   const conflicts=(await db.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND scheduled_date=$2 AND status NOT IN ('cancelled','draft','completed')
     AND ($3::boolean=FALSE OR start_time<$4::time OR start_time>$5::time OR cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>scheduled_date+$5::time+INTERVAL '2 hours')`,[cleaner,date,input.working,start,end])).rows;
@@ -133,7 +133,7 @@ export async function dispatchWeek(db:Database,notifications:NotificationService
  const reason=String(input.reason??'').trim();if(reason.length>2000)throw new ApiError(400,'invalid_reason','Причина слишком длинная.');
  return db.atomic(async()=>{
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
-  const user=(await db.query("SELECT id FROM app_users WHERE id=$1 AND role='cleaner' AND deleted_at IS NULL FOR UPDATE",[cleaner])).rows[0];
+  const user=(await db.query("SELECT id FROM app_users WHERE id=$1 AND role='cleaner' AND deleted_at IS NULL AND NOT store_review_only FOR UPDATE",[cleaner])).rows[0];
   if(!user)throw new ApiError(404,'not_found','Уборщица не найдена.');
   const previous=(await db.query('SELECT work_date::text AS date,start_time::text,end_time::text FROM cleaner_working_days WHERE cleaner_id=$1 AND work_date BETWEEN $2::date AND $2::date+6',[cleaner,week])).rows;
   const days=submitted.map((d:any)=>{if(d.date>=today)return d;const old=previous.find(r=>r.date===d.date);return {date:d.date,working:!!old,...(old?{startTime:old.start_time.slice(0,5),endTime:old.end_time.slice(0,5)}:{})};});
@@ -162,7 +162,7 @@ export async function reviewDispatchSchedule(db:Database,notifications:Notificat
  if(!uuid.test(id))throw new ApiError(400,'invalid_request','Выберите заявку.');
  return db.atomic(async()=>{
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
-  const owner=(await db.query('SELECT cleaner_id FROM cleaner_work_schedule_requests WHERE id=$1',[id])).rows[0];
+  const owner=(await db.query('SELECT r.cleaner_id FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id WHERE r.id=$1 AND NOT u.store_review_only',[id])).rows[0];
   if(!owner)throw new ApiError(404,'not_found','Заявка не найдена.');
   await db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.cleaner_id]);
   const request=(await db.query('SELECT *,week_start::text AS week FROM cleaner_work_schedule_requests WHERE id=$1 FOR UPDATE',[id])).rows[0];
