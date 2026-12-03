@@ -1,3 +1,4 @@
+import 'admin_finance_screen.dart';
 import 'package:flutter/foundation.dart';
 import '../../ui/admin_reference_planner.dart';
 import '../../ui/admin_reviewed_accounts_notice.dart';
@@ -387,7 +388,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               onNavigate:(section){if(section=='logout'){_handleSignOut();}else{_dashboardNavigate(section);}},
               onMenu:()=>Scaffold.of(plannerContext).openDrawer(),
               drawerOpen:_plannerDrawerOpen,
-            )) : LayoutBuilder(
+            )) : currentSection.key == 'finance'
+                ? const AdminFinanceScreen()
+                : LayoutBuilder(
               builder: (context, constraints) {
                 const minContentWidth = 0.0;
                 final contentWidth = constraints.maxWidth < minContentWidth
@@ -813,7 +816,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   Widget _buildSidebar({required bool compact}) {
     final sections = _sections;
     const firstSections = <String>[
-      'dashboard', 'orders', 'calendar', 'payments', 'quality_control',
+      'dashboard', 'orders', 'calendar', 'payments', 'finance', 'quality_control',
       'area', 'customers', 'cleaners', 'verifications', 'cleaner_photos',
     ];
     final orderedIndexes = <int>[
@@ -993,6 +996,13 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           subtitle: 'Статусы оплат по заказам и контроль денежных поступлений.',
           icon: Icons.payments_outlined,
           builder: _payments,
+        ),
+        _AdminSection(
+          key: 'finance',
+          title: 'Финансы',
+          subtitle: 'Продажи, бонусы и клиенты.',
+          icon: Icons.account_balance_wallet_outlined,
+          builder: () => const AdminFinanceScreen(),
         ),
         _AdminSection(
           key: 'cancelled_sales',

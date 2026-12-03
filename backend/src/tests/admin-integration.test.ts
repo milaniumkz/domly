@@ -550,6 +550,56 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
       }
     });
+    await t.test('finance totals and drill-downs share the Astana reporting period',async()=>{
+      const customerId=randomUUID(),pkg=randomUUID(),wallet=randomUUID(),addon=randomUUID(),order=randomUUID();
+      const cash=randomUUID(),bonus=randomUUID(),refund=randomUUID(),pending=randomUUID();
+      const period='?from=2026-09-10&to=2026-09-10';
+      try {
+        await db.query("INSERT INTO app_users(id,phone,role,full_name,created_at) VALUES($1,$2,'customer','Finance fixture','2026-09-09 19:00Z')",[customerId,'finance-'+customerId]);
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'Finance package',4,900)",[pkg]);
+        await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,4,4,'active')",[wallet,customerId,pkg]);
+        await db.query("INSERT INTO catalog_addons(id,title_ru,price,duration_minutes) VALUES($1,'Finance extras',80,1)",[addon]);
+        await db.query("INSERT INTO service_orders(id,customer_id,customer_package_id,addon_amount,status) VALUES($1,$2,$3,160,'completed')",[order,customerId,wallet]);
+        await db.query(`INSERT INTO payments(id,customer_id,customer_package_id,order_id,provider,status,amount,bonus_amount,payload,paid_at,updated_at)
+          VALUES ($1,$5,$6,NULL,'kaspi','paid',900,100,$8,'2026-09-09 19:00Z','2026-09-09 19:00Z'),
+          ($2,$5,NULL,$7,'bonus','paid',0,160,'{}','2026-09-10 18:00Z','2026-09-10 18:00Z'),
+          ($3,$5,NULL,$7,'bcc','refunded',100,0,'{"refundAmount":35,"kind":"addon_request_payment"}','2026-09-09 18:59Z','2026-09-10 19:00Z'),
+          ($4,$5,NULL,$7,'kaspi','invoice_requested',70,0,'{}',NULL,'2026-09-10 18:00Z')`,[
+          cash,bonus,refund,pending,customerId,wallet,order,
+          {kind:'package_purchase',quote:{subtotal:1000,packageDiscountAmount:0,addons:[{title:'Bundle extra',quantity:1,total:200}]}},
+        ]);
+        await db.query("INSERT INTO payment_events(payment_id,provider,event_type,status,created_at) VALUES($1,'bcc','refund_requested','refunded','2026-09-10 18:59Z')",[refund]);
+        await db.query(`INSERT INTO order_addons(order_id,addon_id,quantity,price,payment_status,settled_payment_id,created_at)
+          VALUES($1,$2,2,80,'paid',$3,'2026-09-10 17:00Z'),
+          ($1,$2,4,80,'cancelled',NULL,'2026-09-10 17:00Z')`,[order,addon,bonus]);
+        const result=await request('/admin/finance'+period);
+        assert.equal(result.status,200,JSON.stringify(result.json));
+        const data=result.json.data;
+        for (const [key,value] of Object.entries({net:865,gross:900,package_cash:720,addon_cash:180,packages:1,addons:2,bonus_addons:2,bonus_spent:180,new_customers:1,refunds:35})) {
+          assert.equal(Number(data.metrics[key]),value,key);
+          const details=await request('/admin/finance'+period+'&metric='+key);
+          assert.equal(details.status,200,JSON.stringify(details.json));
+          assert.equal(details.json.data.items.reduce((sum:number,row:any)=>sum+Number(row.value),0),value,key);
+        }
+        assert.deepEqual(data.series,[{day:'2026-09-10',value:900,through:'2026-09-10'}]);
+        const day=await request('/admin/finance'+period+'&metric=gross&day=2026-09-10&through=2026-09-10');
+        assert.equal(day.status,200,JSON.stringify(day.json));
+        assert.deepEqual(day.json.data.items.map((item:any)=>item.id),[cash]);
+        assert.equal((await request('/admin/finance'+period,'GET',undefined,true)).status,403);
+        assert.equal((await request('/admin/finance?from=2026-02-30')).status,400);
+        assert.equal((await request('/admin/finance?from=2026-09-11&to=2026-09-10')).status,400);
+        assert.equal((await request('/admin/finance?metric=not_a_metric')).status,400);
+      } finally {
+        await db.query('DELETE FROM payment_events WHERE payment_id=$1',[refund]);
+        await db.query('DELETE FROM order_addons WHERE order_id=$1',[order]);
+        await db.query('DELETE FROM payments WHERE id=ANY($1::uuid[])',[[cash,bonus,refund,pending]]);
+        await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+        await db.query('DELETE FROM customer_packages WHERE id=$1',[wallet]);
+        await db.query('DELETE FROM catalog_addons WHERE id=$1',[addon]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+        await db.query('DELETE FROM app_users WHERE id=$1',[customerId]);
+      }
+    });
     await t.test('customer info receives the configured tier descriptions and thresholds',async()=>{
       const response=await request('/me','GET',undefined,true);
       assert.equal(response.status,200);
