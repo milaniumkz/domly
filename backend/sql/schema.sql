@@ -2203,3 +2203,7 @@ CREATE TABLE IF NOT EXISTS admin_notice_reviews (
 );
 
 ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS manual_dispatch BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Release any capacity tentatively held before an account was marked for review.
+UPDATE service_orders o SET manual_dispatch=TRUE
+FROM app_users u WHERE u.id=o.customer_id AND u.store_review_only AND NOT o.manual_dispatch;
