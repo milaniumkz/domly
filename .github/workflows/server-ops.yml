@@ -1,4 +1,4 @@
-name: Recover one submitted area plan
+name: Read-only area review audit
 on:
   workflow_dispatch:
     inputs:
@@ -14,7 +14,7 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
-      - name: Link current plan to its open review
+      - name: Inspect plan metadata only
         env:
           KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
           HOST_KEYS: ${{ secrets.VPS_KNOWN_HOSTS }}
