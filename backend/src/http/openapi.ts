@@ -314,7 +314,7 @@ export const openApiSpec = {
     },
     '/translations': { get: { summary: 'Публичный словарь переводов RU/KK', responses: okError() } },
     '/packages/{id}/booking-options': {
-      get: { ...secured('Даты и время спецуборки перед оплатой'), parameters: [path('id')] },
+      get: { ...secured('Даты и время разовой или специальной уборки перед оплатой'), parameters: [path('id')] },
     },
     '/packages/purchase': {
       post: {

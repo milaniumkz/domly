@@ -12,13 +12,15 @@ export async function cancelHomePurchase(db:Database,bonus:BonusService,userId:s
   if(!pkg || !['pending_payment','cancelled'].includes(pkg.status))throw new ApiError(409,'purchase_not_pending','Оплаченный пакет нельзя отменить как заявку.');
   const payments=(await tx.query('SELECT * FROM payments WHERE customer_package_id=$1 ORDER BY id FOR UPDATE',[pkg.id])).rows;
   if(payments.some(p=>['paid','refunded'].includes(p.status)))throw new ApiError(409,'purchase_not_pending','Оплата уже подтверждена.');
-  if((await tx.query("SELECT id FROM service_orders WHERE customer_package_id=$1 AND status<>'cancelled' LIMIT 1",[pkg.id])).rows.length)throw new ApiError(409,'purchase_has_orders','У пакета есть активные уборки.');
+  const checkoutOrderId=pkg.purchase_config?.checkoutOrderId??null;
+  if((await tx.query("SELECT id FROM service_orders WHERE customer_package_id=$1 AND status<>'cancelled' AND (id IS DISTINCT FROM $2::uuid OR status<>'pending_payment') LIMIT 1",[pkg.id,checkoutOrderId])).rows.length)throw new ApiError(409,'purchase_has_orders','У пакета есть активные уборки.');
   let returned=0;
   for(const p of payments){
    const balance=Number((await tx.query("SELECT COALESCE(-SUM(amount),0) AS remaining FROM bonus_transactions WHERE user_id=$1 AND payment_id=$2 AND type IN ('spend','refund')",[userId,p.id])).rows[0].remaining);
    if(balance>0){await bonus.refund(userId,balance,'Возврат за отменённую покупку',undefined,p.id,tx);returned+=balance;}
   }
   await tx.query("UPDATE payments SET status='cancelled',updated_at=NOW() WHERE customer_package_id=$1 AND status NOT IN ('paid','refunded','cancelled')",[pkg.id]);
+  if(checkoutOrderId)await tx.query("UPDATE service_orders SET status='cancelled',cancellation_reason='Покупка отменена',updated_at=NOW() WHERE id=$1 AND customer_package_id=$2 AND status='pending_payment'",[checkoutOrderId,pkg.id]);
   await tx.query("UPDATE customer_packages SET status='cancelled',updated_at=NOW() WHERE id=$1",[pkg.id]);
   return {cancelled:true,bonusReturned:returned};
  });

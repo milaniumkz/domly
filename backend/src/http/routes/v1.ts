@@ -8,7 +8,7 @@ import {assertCleanerCapacity} from '../../modules/cleanerCapacity';
 import {saveCleanerVerificationDraft,cleanerVerificationFields} from '../../modules/cleanerVerificationDrafts';
 import {customerCrmRouter} from './customerCrm';
 import {refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity,paidMonthBoundary} from '../../modules/packageUsage';
-import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation, isManuallyDispatchedCleaning, packageAllowsAddons} from '../../modules/packageTerms';
+import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation, isManuallyDispatchedCleaning, isSingleCleaning, packageAllowsAddons} from '../../modules/packageTerms';
 import {apartmentNumber} from '../../modules/addressFields';
 import {rejectAreaDocument} from '../../modules/areaRejection';
 import {areaPlanEvidenceJoin,areaPlanEvidenceColumns} from '../../modules/areaPlanEvidence';
@@ -29,7 +29,7 @@ import { customerMonthlyProgress,normalizeCustomerTierRules,customerTierDiscount
 import {addonBonusPercent,topUpPendingBonus} from '../../modules/bonusPolicy';
 import {idempotent,idempotentTransaction} from '../../common/idempotency';
 import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
-import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestSpecialCleaningDate, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
+import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
 import {revokeRealtimeSessions} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
 import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueAssistantMessage, acceptMoonChatEvent, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
@@ -360,6 +360,9 @@ export function buildV1Router(deps: {
     if (payment.status && payment.status !== 'paid') return payment;
     // Serialize with bonus debit/cancellation without acquiring a second pool connection.
     await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE', [payment.customer_id]);
+    if(payment.customer_package_id && (await deps.db.query(
+      "SELECT 1 FROM customer_packages WHERE id=$1 AND purchase_config ? 'checkoutOrderId'",[payment.customer_package_id],
+    )).rows.length)await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
     const acquiredPayment = await acquirePaymentApplication(deps.db, payment.id);
     if (!acquiredPayment) {
       return { ...payment, alreadyApplied: true };
@@ -384,8 +387,25 @@ export function buildV1Router(deps: {
       payment.appliedPromotions = await applyPackagePromotions(payment);
       await qualifyReferral(deps.db, payment);
       payment.qualityCheck = await ensurePackageQualityCheck(deps.db, deps.notifications, payment.customer_package_id);
-      const booking = activated.rows[0]?.purchase_config?.selectedBooking;
-      if (booking) {
+      const configuration = activated.rows[0]?.purchase_config;
+      const booking = configuration?.selectedBooking;
+      const heldOrderId = configuration?.checkoutOrderId;
+      if(heldOrderId && booking){
+        bookingExpired = Date.parse(`${booking.date}T${booking.startTime}:00+05:00`) <= Date.now() ||
+          (packageUsage.managed && !packageUsage.expiryPaused && !bookingPeriod(packageUsage.periods, booking.date, booking.startTime));
+        if(bookingExpired){
+          const cancelled=await deps.db.query("UPDATE service_orders SET status='cancelled',cancellation_reason='Оплата после времени уборки',updated_at=NOW() WHERE id=$1 AND customer_package_id=$2 AND status='pending_payment' RETURNING id",[heldOrderId,payment.customer_package_id]);
+          if(cancelled.rows.length){
+            await deps.db.query('UPDATE customer_packages SET available_cleanings=available_cleanings+1 WHERE id=$1',[payment.customer_package_id]);
+            await refreshPackageUsage(deps.db,payment.customer_package_id);
+          }
+        }else{
+          const held=(await deps.db.query("SELECT id FROM service_orders WHERE id=$1 AND customer_package_id=$2 AND status='pending_payment' FOR UPDATE",
+            [heldOrderId,payment.customer_package_id])).rows[0];
+          if(held)payment.order_id=held.id;
+          else bookingExpired=true;
+        }
+      }else if (booking) {
         bookingExpired = Date.parse(`${booking.date}T${booking.startTime}:00+05:00`) <= Date.now() ||
           (packageUsage.managed && !packageUsage.expiryPaused && !bookingPeriod(packageUsage.periods, booking.date, booking.startTime));
         if (!bookingExpired) {
@@ -411,6 +431,11 @@ export function buildV1Router(deps: {
       await deps.db.query(`UPDATE order_addons SET payment_status='paid',settled_payment_id=$2 WHERE order_id=$1 AND payment_status='pending' AND paid_separately=FALSE AND requires_customer_approval IS DISTINCT FROM TRUE`, [payment.order_id,payment.id]);
       const assigned = first<any>((await deps.db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[payment.order_id])).rows);
       if (!assigned?.cleaner_id) await offerNextCleanerAndNotify(payment.order_id);
+      if(payment.customer_package_id){
+        await notifySpecialistAddons(deps.db,deps.notifications,payment.order_id);
+        await deps.notifications.createAdminEvent({event:'new_order',titleRu:'Новый заказ',bodyRu:'Клиент оплатил разовую уборку.',
+          targetType:'order',targetId:payment.order_id,dedupeKey:`order-${payment.order_id}`});
+      }
     }
     if (payment.customer_id) {
       await deps.notifications.create({
@@ -1518,11 +1543,37 @@ export function buildV1Router(deps: {
   }));
 
   router.get('/packages/:id/booking-options', auth(['customer']), asyncHandler(async (req,res) => {
-    const {rows: [pkg]} = await deps.db.query('SELECT features,months FROM catalog_packages WHERE id=$1 AND active=TRUE',[req.params.id]);
-    if (!isManuallyDispatchedCleaning(pkg)) throw new ApiError(404,'not_found','Тариф не найден.');
+    const {rows: [pkg]} = await deps.db.query('SELECT * FROM catalog_packages WHERE id=$1 AND active=TRUE',[req.params.id]);
+    if (!isManuallyDispatchedCleaning(pkg) && !isSingleCleaning(pkg)) throw new ApiError(404,'not_found','Тариф не найден.');
     const now = new Date();
     const deadline = paidMonthBoundary(now, Number(pkg.months));
     const localDeadline = new Date(deadline.getTime() + 5 * 3600000).toISOString();
+    if(isSingleCleaning(pkg)){
+      const firstDate=earliestBookingDate(now.getTime()),lastDate=localDeadline.slice(0,10);
+      const date=typeof req.query.date==='string'?req.query.date:'';
+      if(!date){ok(res,{firstDate,lastDate});return;}
+      if(!isBookableDate(date,now.getTime()) || date>lastDate){ok(res,{firstDate,lastDate,startTimes:[]});return;}
+      const address=(await deps.db.query(`SELECT id,COALESCE(verified_area,area) AS area,area AS entered_area FROM customer_addresses
+        WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY is_primary DESC,created_at DESC LIMIT 1`,
+        [req.user!.id,req.query.addressId??null])).rows[0];
+      if(!address?.area)throw new ApiError(400,'area_required','Выберите адрес и заполните площадь квартиры.');
+      let addonsDetailed:unknown=[];
+      if(req.query.addonsDetailed!==undefined){
+        try{addonsDetailed=JSON.parse(String(req.query.addonsDetailed));}catch{throw new ApiError(400,'invalid_addons','Проверьте допуслуги.');}
+        if(!Array.isArray(addonsDetailed))throw new ApiError(400,'invalid_addons','Проверьте допуслуги.');
+      }
+      const quote=await packageQuote(deps.db,{packageId:pkg.id,area:Number(address.entered_area),customerId:req.user!.id,addonsDetailed});
+      const labor=await estimateCleaningDurationMinutes(deps.db,address.id,[],pkg)+quote.addons.reduce((sum,item)=>sum+(item.separate?0:item.durationMinutes),0);
+      const settings=await readAppSettings(deps.db);
+      const starts=Array.isArray(settings.slotStartTimes)?settings.slotStartTimes.map(String):['10:00','12:00','14:00','16:00','18:00'];
+      const slots=await Promise.all(starts.filter(start=>isBookableStart(date,start,now.getTime()) &&
+        Date.parse(`${date}T${start.slice(0,5)}:00+05:00`)<deadline.getTime()).map(async start=>{
+        const plan=await planCleaningTeam(deps.db,{date,startTime:start,area:Number(address.area),laborMinutes:labor,hasAddons:quote.addons.length>0});
+        return plan?{startTime:start,endTime:plan.endTime}:null;
+      }));
+      ok(res,{firstDate,lastDate,slots:slots.filter(Boolean)});
+      return;
+    }
     ok(res, {firstDate: earliestSpecialCleaningDate(now.getTime()), startTimes: specialCleaningStartTimes,
       lastDate: localDeadline.slice(0,10), lastDateStartTimes: specialCleaningStartTimes.filter(time => `${time}:00.000` < localDeadline.slice(11,23))});
   }));
@@ -1536,11 +1587,13 @@ export function buildV1Router(deps: {
     if (!pkg) throw new ApiError(404, 'not_found', 'Пакет не найден.');
     acceptPackageTerms(pkg, req.body.acceptedTermsVersion);
     let selectedBooking: {date: string; startTime: string; selectedAt: number} | undefined;
-    if (isManuallyDispatchedCleaning(pkg) && (!req.botOrdering || req.body.selectedBooking != null)) {
+    const reserveBeforePayment=isSingleCleaning(pkg) && req.body.selectedBooking!=null;
+    if (reserveBeforePayment || (isManuallyDispatchedCleaning(pkg) && (!req.botOrdering || req.body.selectedBooking != null))) {
       const selectedAt = Date.now();
       const booking = req.body.selectedBooking;
       if (!booking) throw new ApiError(400,'special_cleaning_booking_required','Выберите дату и время уборки перед оплатой. Если календарь не открылся, оформите заказ на domly.kz.');
-      validateSpecialCleaningBooking(booking?.date, booking?.startTime, selectedAt);
+      if(reserveBeforePayment)validateBookingStart(booking?.date, booking?.startTime, selectedAt);
+      else validateSpecialCleaningBooking(booking?.date, booking?.startTime, selectedAt);
       selectedBooking = {date: String(booking.date), startTime: String(booking.startTime).slice(0,5), selectedAt};
       if (Date.parse(`${selectedBooking.date}T${selectedBooking.startTime}:00+05:00`) >=
           paidMonthBoundary(new Date(selectedAt), Number(pkg.months)).getTime()) {
@@ -1555,22 +1608,36 @@ export function buildV1Router(deps: {
     const quote = await packageQuote(deps.db, {...req.body, area: Number(address.area), customerId: req.user!.id});
     const termsAcceptance = acceptPackageTerms(quote.packageSnapshot, req.body.acceptedTermsVersion);
     const total = quote.monthlyPrice;
-    const customerPackage = first((await deps.db.query(
-      `INSERT INTO customer_packages (customer_id, package_id, address_id, total_cleanings, available_cleanings, months, status, purchase_config)
-       VALUES ($1,$2,$3,$4,$4,$5,'pending_payment',$6) RETURNING *`,
-      [req.user!.id, pkg.id, address.id, quote.cleaningCount, pkg.months, {...quote,addressSnapshot:address,termsAcceptance,selectedBooking}],
-    )).rows);
-    const payment = await deps.payments.createPayment({
-      customerId: req.user!.id,
-      customerPackageId: (customerPackage as { id: string }).id,
-      provider: req.body.provider ?? 'kaspi',
-      applyReferralDiscount: false,
-      amount: total,
-      useBonus: req.body.useBonus === true,
-      requestedBonus: Number(req.body.requestedBonus ?? 0),
-      invoicePhone: req.body.invoicePhone,
-      payload: { kind: 'package_purchase', mInfo: formatPaymentAddress(address), quote },
-    });
+    const persistPurchase=async()=>{
+      if(reserveBeforePayment){
+        await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[req.user!.id]);
+        await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
+      }
+      const customerPackage = first<{id:string}>((await deps.db.query(
+        `INSERT INTO customer_packages (customer_id, package_id, address_id, total_cleanings, available_cleanings, months, status, purchase_config)
+         VALUES ($1,$2,$3,$4,$4,$5,'pending_payment',$6) RETURNING *`,
+        [req.user!.id, pkg.id, address.id, quote.cleaningCount, pkg.months, {...quote,addressSnapshot:address,termsAcceptance,selectedBooking}],
+      )).rows)!;
+      if(reserveBeforePayment && selectedBooking){
+        const held=await createOrder({user:req.user!,body:{customerPackageId:customerPackage.id,
+          date:selectedBooking.date,startTime:selectedBooking.startTime}},undefined,true);
+        await deps.db.query("UPDATE customer_packages SET purchase_config=purchase_config||jsonb_build_object('checkoutOrderId',$2::text) WHERE id=$1",
+          [customerPackage.id,held.order!.id]);
+      }
+      const payment=await deps.payments.createPayment({
+        customerId:req.user!.id,
+        customerPackageId:customerPackage.id,
+        provider:req.body.provider??'kaspi',
+        applyReferralDiscount:false,
+        amount:total,
+        useBonus:req.body.useBonus===true,
+        requestedBonus:Number(req.body.requestedBonus??0),
+        invoicePhone:req.body.invoicePhone,
+        payload:{kind:'package_purchase',mInfo:formatPaymentAddress(address),quote},
+      });
+      return {customerPackage,payment};
+    };
+    const {customerPackage,payment}=reserveBeforePayment?await deps.db.atomic(persistPurchase):await persistPurchase();
     await deps.notifications.createAdminEvent({
       event: 'new_payment',
       titleRu: 'Новая заявка на оплату',
@@ -1597,7 +1664,7 @@ export function buildV1Router(deps: {
   };
   router.post('/packages/purchase', auth(['customer']), idempotent(deps.db,'package_purchase'), asyncHandler(async(req,res)=>{ok(res,await purchasePackage(req));}));
 
-  const createOrder = async (req: any, selectedAt?: number) => {
+  const createOrder = async (req: any, selectedAt?: number, holdForPayment=false) => {
     const result = await idempotentTransaction(deps.db, req, async () => {
     // A paid special booking already holds its package lock and uses no cleaner capacity.
     if (selectedAt === undefined) await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
@@ -1611,7 +1678,7 @@ export function buildV1Router(deps: {
     const manualDispatch = isManuallyDispatchedCleaning(tariff);
     if (manualDispatch) validateSpecialCleaningBooking(req.body.date, req.body.startTime, selectedAt);
     else validateBookingStart(req.body.date, req.body.startTime);
-    if (!customerPackage || customerPackage.status !== 'active') throw new ApiError(402, 'payment_required', 'Сначала подтвердите оплату пакета.');
+    if (!customerPackage || customerPackage.status !== (holdForPayment?'pending_payment':'active')) throw new ApiError(402, 'payment_required', 'Сначала подтвердите оплату пакета.');
     if (customerPackage.freeze_until && String(req.body.date) < String(customerPackage.freeze_until).slice(0,10)) throw new ApiError(409,'package_frozen','Пакет заморожен на выбранную дату.');
     if (customerPackage.available_cleanings <= 0) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
     await validatePackagePeriod(deps.db,customerPackage.id,String(req.body.date),String(req.body.startTime));
@@ -1642,11 +1709,11 @@ export function buildV1Router(deps: {
     const area = Number(serviceAddress?.area??50);
     const hasAddons = addons.length>0 || prepaid.length>0;
     let teamPlan:CleaningTeamPlan|null=null;
-    if(!manualDispatch && minimumTeamSize(area,hasAddons)>1){
+    if(!manualDispatch && (holdForPayment || minimumTeamSize(area,hasAddons)>1)){
       const plan=await planCleaningTeam(deps.db,{date:String(req.body.date),startTime:String(req.body.startTime),
         area,laborMinutes:duration,hasAddons});
       if(!plan)throw new ApiError(409,'slot_unavailable','На выбранное время нет свободной команды. Выберите другую дату или время.');
-      if(plan.requiredCleaners>1)teamPlan=plan;
+      if(holdForPayment || plan.requiredCleaners>1)teamPlan=plan;
       duration=plan.durationMinutes;
     }
     if (!manualDispatch) validateBookingHours(String(req.body.startTime), duration);
@@ -1660,14 +1727,14 @@ export function buildV1Router(deps: {
       await checkBotBookingCapacity(deps.db,req.user!.id,String(req.body.date),String(req.body.startTime),duration,free.length);
       if(addonAmount>0)throw new ApiError(409,'addons_payment_required','Оплатите допуслуги в составе пакета до бронирования ботом.');
     }
-    const initialStatus = addonAmount > 0 ? 'pending_payment' : 'pending_assignment';
+    const initialStatus = holdForPayment || addonAmount > 0 ? 'pending_payment' : 'pending_assignment';
     const row = await deps.db.transaction(async (tx) => {
       const reserved = first((await tx.query(
         `UPDATE customer_packages
          SET available_cleanings=available_cleanings-1, updated_at=NOW()
-         WHERE id=$1 AND customer_id=$2 AND status='active' AND available_cleanings > 0
+         WHERE id=$1 AND customer_id=$2 AND status=$3 AND available_cleanings > 0
          RETURNING id,available_cleanings,total_cleanings`,
-        [customerPackage.id, req.user!.id],
+        [customerPackage.id, req.user!.id,holdForPayment?'pending_payment':'active'],
       )).rows);
       if (!reserved) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
       const created = first<{ id: string }>((await tx.query(
@@ -1685,11 +1752,12 @@ export function buildV1Router(deps: {
       }
       for (const addon of prepaid) {
         await tx.query(`INSERT INTO order_addons (order_id,addon_id,price,duration_minutes,quantity,payment_status,paid_separately,requires_customer_approval)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)`, [created!.id,addon.id,Number(addon.price),addon.separate?0:addon.durationMinutes ?? 0,addon.quantity,addon.separate?'draft':'paid',addon.separate===true]);
+          VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)`, [created!.id,addon.id,Number(addon.price),addon.separate?0:addon.durationMinutes ?? 0,addon.quantity,addon.separate?'draft':holdForPayment?'pending':'paid',addon.separate===true]);
       }
       await refreshPackageUsage(deps.db,customerPackage.id);
       return teamPlan ? (await tx.query<{id:string}>('SELECT * FROM service_orders WHERE id=$1',[created!.id])).rows[0] : created;
     });
+    if(holdForPayment)return {order:row,offer:null};
     await deps.notifications.createAdminEvent({
       event: 'new_order',
       titleRu: manualDispatch ? 'Заявка на специальную уборку' : 'Новый заказ',
@@ -1891,7 +1959,9 @@ export function buildV1Router(deps: {
   }));
 
   router.get('/orders', auth(), asyncHandler(async (req, res) => {
-    const where = req.user!.role === 'cleaner' ? 'domly_order_has_cleaner(o.id,$1)' : 'o.customer_id=$1';
+    const where = req.user!.role === 'cleaner' ? 'domly_order_has_cleaner(o.id,$1)' :
+      `o.customer_id=$1 AND NOT EXISTS(SELECT 1 FROM customer_packages cp WHERE cp.id=o.customer_package_id
+        AND cp.status IN ('pending_payment','cancelled') AND cp.purchase_config->>'checkoutOrderId'=o.id::text)`;
     const orders = (await deps.db.query(
       `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
         'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
@@ -1925,7 +1995,8 @@ export function buildV1Router(deps: {
         FROM customer_packages cp JOIN catalog_packages pkg ON pkg.id=cp.package_id
         JOIN LATERAL(SELECT * FROM payments WHERE customer_package_id=cp.id ORDER BY created_at DESC LIMIT 1) pay ON TRUE
         LEFT JOIN customer_addresses ca ON ca.id=cp.address_id
-        WHERE cp.customer_id=$1 AND NOT EXISTS(SELECT 1 FROM service_orders WHERE customer_package_id=cp.id AND status<>'cancelled')
+        WHERE cp.customer_id=$1 AND NOT EXISTS(SELECT 1 FROM service_orders WHERE customer_package_id=cp.id
+          AND status<>'cancelled' AND (cp.status<>'pending_payment' OR cp.purchase_config->>'checkoutOrderId' IS DISTINCT FROM id::text))
         AND cp.status <> 'cancelled' AND pay.status <> 'refunded'
         AND (pay.status <> 'cancelled' OR cp.status='pending_payment') ORDER BY pay.created_at DESC`,[req.user!.id])).rows;
       orders.push(...purchases);
@@ -1974,6 +2045,7 @@ export function buildV1Router(deps: {
     // Match payment creation: customer balance before order/payment locks.
     await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE', [(previous as any).customer_id]);
     if((previous as any).customer_package_id)await refreshPackageUsage(deps.db,(previous as any).customer_package_id);
+    await ensureCheckoutCanBeEdited(tx,previous);
     const order = first<{ id: string; customer_id: string; cleaner_id: string | null; customer_package_id: string | null; bonus_spent: string }>((await tx.query(
       `UPDATE service_orders SET status='cancelled', cancelled_by=$2, cancellation_reason=$3, updated_at=NOW()
        WHERE id=$1 AND status NOT IN ('completed','cancelled') RETURNING *`,
@@ -2204,6 +2276,7 @@ export function buildV1Router(deps: {
       if (order.cleaner_id) await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[order.cleaner_id]);
       const current = first<any>((await tx.query('SELECT * FROM service_orders WHERE id=$1 FOR UPDATE',[order.id])).rows);
       if (!current || current.cleaner_id !== order.cleaner_id) throw new ApiError(409,'order_changed','Назначение изменилось. Обновите страницу.');
+      await ensureCheckoutCanBeEdited(tx,current);
       if (!(current.manual_dispatch && current.status === 'confirmed') && !['pending_assignment', 'waiting_cleaner', 'assigned', 'pending_payment'].includes(current.status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ уже нельзя перенести.');
       const date = req.body.date ?? req.body.scheduledDate ?? (current.scheduled_date instanceof Date ? current.scheduled_date.toISOString().slice(0,10) : String(current.scheduled_date).slice(0,10));
       const startTime = req.body.time ?? req.body.startTime ?? current.start_time;
@@ -5578,6 +5651,14 @@ async function ensurePackageQualityCheck(db: Database, notifications: Notificati
     dedupeKey: `admin-quality-check-package-${customerPackageId}`,
   });
   return qualityCheck;
+}
+
+async function ensureCheckoutCanBeEdited(db:Pick<Database,'query'>,order:any){
+  if(!order.customer_package_id || order.status!=='pending_payment')return;
+  const held=(await db.query(`SELECT 1 FROM customer_packages
+    WHERE id=$1 AND status='pending_payment' AND purchase_config->>'checkoutOrderId'=$2`,
+    [order.customer_package_id,order.id])).rows.length;
+  if(held)throw new ApiError(409,'checkout_slot_held','Для смены даты отмените неоплаченную покупку и выберите новое время.');
 }
 
 async function purchaseTariff(db: Pick<Database,'query'>, purchaseId?: string | null) {

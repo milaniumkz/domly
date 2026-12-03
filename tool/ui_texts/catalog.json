@@ -1979,6 +1979,13 @@
     ]
   },
   {
+    "key": "t_b07c931d7b2881cd",
+    "source": "Выберите время уборки",
+    "locations": [
+      "lib/ui/special_cleaning_booking_picker.dart"
+    ]
+  },
+  {
     "key": "t_59d08cb8f4e85de7",
     "source": "Выберите время, которое еще не прошло.",
     "locations": [
@@ -1997,6 +2004,13 @@
     "source": "Выберите дату и время проверки.",
     "locations": [
       "lib/services/firestore_data_service.dart"
+    ]
+  },
+  {
+    "key": "t_64e07d804eb9f2c7",
+    "source": "Выберите дату уборки",
+    "locations": [
+      "lib/ui/special_cleaning_booking_picker.dart"
     ]
   },
   {
@@ -2271,6 +2285,13 @@
     "source": "Выбрать допы для клиента",
     "locations": [
       "lib/screens/cleaner/cleaner_checklist_screen.dart"
+    ]
+  },
+  {
+    "key": "t_027ba9b81a2a148d",
+    "source": "Выбрать другую дату",
+    "locations": [
+      "lib/ui/special_cleaning_booking_picker.dart"
     ]
   },
   {
@@ -6134,6 +6155,13 @@
     "source": "На этот номер будет выставлен счёт на оплату.",
     "locations": [
       "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_8eadc92d64bd501c",
+    "source": "На эту дату нет свободного времени",
+    "locations": [
+      "lib/ui/special_cleaning_booking_picker.dart"
     ]
   },
   {
