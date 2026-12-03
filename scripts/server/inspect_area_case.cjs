@@ -13,7 +13,7 @@ const {Client}=require('pg');
        WHERE r.cleaner_id=u.id AND n.target_type='work_schedule' AND n.role IN ('admin','superadmin') AND n.read_at IS NULL) AS has_pending_admin_notification
     FROM app_users u
     WHERE encode(sha256(convert_to(u.id::text,'UTF8')),'hex')=ANY($1::text[])
-    ORDER BY u.role`,[[process.env.CASE_DIGEST,'9019a380205e54ca7c0d37a737dfe80826404382b1eef8dc5fe7fd2c6fb70']])).rows;
+    ORDER BY u.role`,[[process.env.CASE_DIGEST,'9019a380205e54ca7c0d37a737dfe80826404382b1eef8dc5fe2fe7fd2c6fb70']])).rows;
   console.log(JSON.stringify({store_review_isolation:rows}));
   if(rows.length!==2||rows.some(row=>row.status!=='approved'||!row.store_review_only||row.has_offers||row.has_orders||row.has_team_assignments||row.has_payments||row.has_pending_admin_notification))process.exitCode=1;
   await db.query('ROLLBACK');
