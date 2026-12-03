@@ -305,7 +305,7 @@ CREATE TABLE IF NOT EXISTS app_users (
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS store_review_only BOOLEAN NOT NULL DEFAULT FALSE;
 UPDATE app_users SET store_review_only=TRUE WHERE NOT store_review_only AND (
   (role='cleaner' AND encode(sha256(convert_to(id::text,'UTF8')),'hex')='20cc8fd8e99b530a1a7ac97f108cbfdad9f21ff3f83cf75cf463cbcefab5b218')
-  OR (role='customer' AND encode(sha256(convert_to(id::text,'UTF8')),'hex')='9019a380205e54ca7c0d37a737dfe80826404382b1eef8dc5fe7fd2c6fb70')
+  OR (role='customer' AND encode(sha256(convert_to(id::text,'UTF8')),'hex')='9019a380205e54ca7c0d37a737dfe80826404382b1eef8dc5fe2fe7fd2c6fb70')
 );
 
 -- A phone identifies a person; customer and cleaner profiles remain separate.
