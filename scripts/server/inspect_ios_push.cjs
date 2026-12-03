@@ -19,7 +19,12 @@ async function inspect() {
       MAX(t.updated_at) FILTER (WHERE t.platform='ios' AND t.enabled) AS ios_last_registration,
       (SELECT COUNT(*)::int FROM notifications n
         WHERE (n.user_id=u.id OR (n.user_id IS NULL AND n.role=u.role))
-        AND n.created_at>NOW()-INTERVAL '7 days') AS inbox_last_7d
+        AND n.created_at>NOW()-INTERVAL '7 days') AS inbox_last_7d,
+      (SELECT MAX(n.created_at) FROM notifications n
+        WHERE n.user_id=u.id OR (n.user_id IS NULL AND n.role=u.role)) AS latest_inbox,
+      (SELECT MAX(d.delivered_at) FROM notifications n JOIN notification_deliveries d ON d.notification_id=n.id
+        WHERE n.user_id=u.id OR (n.user_id IS NULL AND n.role=u.role)) AS last_processed_delivery,
+      MIN(t.created_at) FILTER (WHERE t.platform='ios') AS first_ios_registration
     FROM app_users u LEFT JOIN device_tokens t ON t.user_id=u.id
     WHERE ${accountMatch} GROUP BY u.id ORDER BY u.role`,[digest]);
   console.log(JSON.stringify({affectedAccount:accounts.rows}));
