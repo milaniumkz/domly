@@ -571,7 +571,8 @@ export class SchedulingService {
     return this.db.transaction(async client => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
       const order = first<any>((await client.query(
-        `SELECT o.*,${orderAreaSql('o')} AS capacity_area FROM service_orders o WHERE o.id=$1 FOR UPDATE`,
+        `SELECT o.*,${orderAreaSql('o')} AS capacity_area FROM service_orders o WHERE o.id=$1
+         AND NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id=o.customer_id AND u.store_review_only) FOR UPDATE`,
         [orderId],
       )).rows);
       if(!order || order.manual_dispatch || Number(order.payable_amount??0)>0 || !['pending_assignment','waiting_cleaner'].includes(order.status))return null;

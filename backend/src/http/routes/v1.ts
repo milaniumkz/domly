@@ -5101,6 +5101,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
       LEFT JOIN customer_addresses ca ON ca.id=o.address_id`, 'c.created_at DESC');
   }
   if (section === 'orders') {
+    filters.push('cu.store_review_only IS NOT TRUE');
     addCommon('o', ['o.numeric_id::text', 'cu.full_name', 'cu.phone', 'cl.full_name', 'cl.phone', 'ca.street', 'ca.house']);
     return done(
       `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
@@ -5124,6 +5125,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
     );
   }
   if (section === 'packagePurchases') {
+    filters.push('cu.store_review_only IS NOT TRUE');
     addCommon('cp',['cu.full_name','cu.phone','pkg.name_ru']);
     return done(`SELECT cp.*, cp.id AS customer_package_id, 'package_purchase' AS view_kind,
       cu.full_name AS customer_name,cu.phone AS customer_phone,pkg.name_ru AS package_name_ru,
@@ -5138,6 +5140,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
       'cp.created_at DESC,cp.id DESC');
   }
   if (section === 'payments') {
+    filters.push('u.store_review_only IS NOT TRUE');
     addCommon('p', ['p.numeric_id::text', 'u.full_name', 'u.phone', 'o.numeric_id::text', 'pkg.name_ru']);
     return done(
       `SELECT p.*, approver.full_name AS approved_by_name, u.full_name AS customer_name, u.phone AS customer_phone,
@@ -5154,6 +5157,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
     );
   }
   if (section === 'preorders') {
+    filters.push('u.store_review_only IS NOT TRUE');
     addCommon('pr', ['u.full_name', 'u.phone', 'pkg.name_ru', 'ca.street', 'ca.house']);
     return done(
       `SELECT pr.*, u.full_name AS customer_name, u.phone AS customer_phone,
