@@ -488,6 +488,19 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(wallets.length,2);assert.equal(wallets.reduce((sum:number,row:any)=>sum+Number(row.available_cleanings),0),24);
         assert.ok(wallets.every((row:any)=>row.street==='Тестовая'&&Number(row.address_area)===67));
         assert.equal(Number(wallets.find((row:any)=>row.id===old).available_cleanings),20);
+        await db.query('UPDATE catalog_packages SET months=3 WHERE id=$1',[pkg]);
+        await db.query('UPDATE customer_packages SET months=3,total_cleanings=12,available_cleanings=8 WHERE id=$1',[fresh]);
+        const authHeader='Bearer '+signAccessToken({id:customer,role:'customer',phone:'fixture'});
+        for(const [suffix,viewMonths] of [['',1],['?balance=full',3]] as const){
+          const legacy=await fetch(base+'/packages/my'+suffix,{headers:{Authorization:authHeader,'User-Agent':'Dart/3.12 (dart:io)'}});
+          assert.equal(legacy.status,200);
+          const row=((await legacy.json()) as any).data.find((item:any)=>item.id===fresh);
+          assert.equal(row.months,viewMonths);
+          assert.equal(row.billing_months,3);
+          assert.equal(row.total_cleanings,12);
+          assert.equal(row.available_cleanings,8);
+        }
+        assert.equal((await db.query('SELECT months FROM customer_packages WHERE id=$1',[fresh])).rows[0].months,3);
       }finally{
         await db.query('DELETE FROM customer_packages WHERE id=ANY($1::uuid[])',[[old,fresh]]);
         await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
