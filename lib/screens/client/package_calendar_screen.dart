@@ -102,6 +102,11 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
     if (subscription == null || !_isPaidSubscription(subscription)) {
       return 0;
     }
+    if (PackageCatalogUtils.isQuarterlyPackage(subscription)) {
+      final total = (subscription['includedVisits'] as num?)?.toInt() ??
+          (subscription['totalCleanings'] as num?)?.toInt();
+      if (total != null && total > 0) return total;
+    }
     final currentPeriodIncluded =
         (subscription['currentPeriodIncludedVisits'] as num?)?.toInt();
     if (currentPeriodIncluded != null && currentPeriodIncluded > 0) {
@@ -206,6 +211,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
           _dateValue(slot['scheduledDateKey']) ??
           DateTime(2100),
     );
+    if (PackageCatalogUtils.isQuarterlyPackage(subscription)) return true;
     final period = _currentPeriod(subscription);
     return !date.isBefore(period.start) && date.isBefore(period.end);
   }
@@ -365,9 +371,8 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
   }
 
   int _aggregateAvailableSelections(List<Map<String, dynamic>> subscriptions) {
-    return (_aggregateIncludedVisits(subscriptions) -
-            _aggregateUsedVisits(subscriptions) -
-            _aggregateScheduledVisits(subscriptions))
+    return _activePaidPackageSubscriptions(subscriptions)
+        .fold<int>(0, (total, item) => total + _availableSelectionsForSubscription(item))
         .clamp(0, 99)
         .toInt();
   }
@@ -573,10 +578,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
         final serverPendingSelections = _aggregateAvailableSelections(
           activePackageSubscriptions,
         );
-        final requiredSelections = _pendingSelectionsOverride ??
-            (includedVisits - usedForAvailability - scheduledVisits)
-                .clamp(0, 99)
-                .toInt();
+        final requiredSelections = _pendingSelectionsOverride ?? serverPendingSelections;
         final effectiveRequiredSelections = requiredSelections == 0 &&
                 _data.isDebugCustomer &&
                 _availableDateKeys.isNotEmpty

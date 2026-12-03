@@ -605,7 +605,8 @@ class FirestoreDataService {
       'includedVisits': total,
       'totalCleanings': total,
       'usedCleanings': used,
-      'scheduledVisits': used,
+      'scheduledVisits': item['scheduled_visits'] == null ? used : _num(item['scheduled_visits']).toInt(),
+      'completedVisits': _num(item['completed_visits']).toInt(),
       'months': _num(item['months']).toInt(),
       'billingPeriodMonths': _num(item['months']).toInt(),
       'validFrom':

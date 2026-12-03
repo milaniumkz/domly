@@ -881,10 +881,16 @@ export function buildV1Router(deps: {
     const paused=new Set<string>();
     for(const pkg of active)if((await refreshPackageUsage(deps.db,pkg.id)).expiryPaused)paused.add(pkg.id);
     ok(res, (await deps.db.query(
-      `SELECT cp.*, p.name_ru, p.name_kk, p.description_ru, p.description_kk, p.cleaning_count, p.months, p.features->>'systemKey' AS system_key, a.city, a.street, a.house, a.apartment, COALESCE(a.verified_area,a.area) AS address_area
+      `SELECT cp.*, p.name_ru, p.name_kk, p.description_ru, p.description_kk, p.cleaning_count, p.months, p.features->>'systemKey' AS system_key, COALESCE(visits.completed,0) AS completed_visits, COALESCE(visits.scheduled,0) AS scheduled_visits,
+              a.city, a.street, a.house, a.apartment, COALESCE(a.verified_area,a.area) AS address_area
        FROM customer_packages cp
        JOIN catalog_packages p ON p.id=cp.package_id
        LEFT JOIN customer_addresses a ON a.id=cp.address_id
+       LEFT JOIN LATERAL (
+         SELECT count(*) FILTER (WHERE o.status='completed')::int AS completed,
+                count(*) FILTER (WHERE o.status NOT IN ('completed','cancelled','canceled','draft'))::int AS scheduled
+         FROM service_orders o WHERE o.customer_package_id=cp.id
+       ) visits ON TRUE
        WHERE cp.customer_id=$1
        ORDER BY cp.created_at DESC`,
       [req.user!.id],
