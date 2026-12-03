@@ -24,14 +24,23 @@ async function inspect() {
   }, agent), httpAgent: agent});
   const messaging = admin.messaging();
   messaging.enableLegacyHttpTransport();
-  for (const platform of ['ios', 'android']) {
+  for (const platform of ['ios']) {
     const { rows } = await db.query(`SELECT token FROM device_tokens
-      WHERE platform=$1 AND enabled ORDER BY updated_at DESC LIMIT 5`, [platform]);
+      WHERE platform=$1 AND enabled ORDER BY updated_at DESC LIMIT 500`, [platform]);
     if (!rows.length) continue;
     const message = buildFcmMessage(rows.map(row => row.token), 'DomLY', 'Push validation', {});
     try {
       const result = await messaging.sendEachForMulticast(message, true);
-      console.log(JSON.stringify({ platform, validation: result.responses.map(row => row.error?.code ?? 'accepted') }));
+      const statuses = {};
+      for (const response of result.responses) {
+        const code = response.error?.code ?? 'accepted';
+        statuses[code] = (statuses[code] ?? 0) + 1;
+      }
+      const badge = await messaging.sendEachForMulticast({
+        tokens: rows.map(row => row.token),
+        apns: {headers: {'apns-push-type': 'alert', 'apns-priority': '10'}, payload: {aps: {badge: 0}}},
+      }, true);
+      console.log(JSON.stringify({ platform, validation: statuses, badgeAccepted: badge.successCount }));
     } catch (error) {
       console.log(JSON.stringify({ platform, validationError: error.code ?? 'unknown' }));
     }
