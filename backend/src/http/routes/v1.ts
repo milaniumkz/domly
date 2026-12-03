@@ -3,7 +3,7 @@ import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
 import {adminPushCampaignRouter} from '../../modules/adminPushCampaigns';
 import {cleanerWorkloadRouter} from './cleanerWorkload';
 import {adminCalendarRouter} from './adminCalendar';
-import {planCleaningTeam,reserveCleaningTeam,CleaningTeamPlan,teamDurationAfterAddonChange,assertTeamInterval} from '../../modules/cleaningTeam';
+import {planCleaningTeam,reserveCleaningTeam,CleaningTeamPlan,teamDurationAfterAddonChange,assertTeamInterval,minimumTeamSize,expandTeamForAddons} from '../../modules/cleaningTeam';
 import {assertCleanerCapacity} from '../../modules/cleanerCapacity';
 import {saveCleanerVerificationDraft,cleanerVerificationFields} from '../../modules/cleanerVerificationDrafts';
 import {customerCrmRouter} from './customerCrm';
@@ -1637,13 +1637,17 @@ export function buildV1Router(deps: {
       return {...addon,quantity,price:addon.paid_separately?unit:discountedServicePrice(unit,tierPercent)};
     }).filter(addon=>!prepaidIds.has(addon.id));
     const addonAmount = addons.reduce((sum: number, row) => sum + (row.paid_separately ? 0 : Number(row.price)*row.quantity), 0);
-    let duration = await estimateCleaningDurationMinutes(deps.db, customerPackage.address_id, addons, tariff) + prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes ?? 0)),0);
+    const prepaidMinutes = prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes ?? 0)),0);
+    let duration = await estimateCleaningDurationMinutes(deps.db, customerPackage.address_id, addons, tariff) + prepaidMinutes;
+    const area = Number(serviceAddress?.area??50);
+    const hasAddons = addons.length>0 || prepaid.length>0;
     let teamPlan:CleaningTeamPlan|null=null;
-    if(!manualDispatch && Number(serviceAddress?.area??50)>250){
-      teamPlan=await planCleaningTeam(deps.db,{date:String(req.body.date),startTime:String(req.body.startTime),
-        area:Number(serviceAddress?.area??50),laborMinutes:duration});
-      if(!teamPlan)throw new ApiError(409,'slot_unavailable','На выбранное время нет свободной команды. Выберите другую дату или время.');
-      duration=teamPlan.durationMinutes;
+    if(!manualDispatch && minimumTeamSize(area,hasAddons)>1){
+      const plan=await planCleaningTeam(deps.db,{date:String(req.body.date),startTime:String(req.body.startTime),
+        area,laborMinutes:duration,hasAddons});
+      if(!plan)throw new ApiError(409,'slot_unavailable','На выбранное время нет свободной команды. Выберите другую дату или время.');
+      if(plan.requiredCleaners>1)teamPlan=plan;
+      duration=plan.durationMinutes;
     }
     if (!manualDispatch) validateBookingHours(String(req.body.startTime), duration);
     const end = addMinutes(String(req.body.startTime), duration);
@@ -2255,6 +2259,9 @@ export function buildV1Router(deps: {
         dedupeKey: `order-rescheduled-${req.params.id}-${Date.now()}`,
       });
     }
+    if(req.body.addonsDetailed!==undefined && Number((row as any)?.order?.required_cleaners)>1 && Number((row as any)?.payableAmount)===0){
+      await offerNextCleanerAndNotify(order.id);
+    }
     ok(res, row);
   }));
 
@@ -2337,16 +2344,21 @@ export function buildV1Router(deps: {
       [order.id],
     )).rows);
     const amount = Number(addonTotal?.amount ?? 0);
-    const accepted=(await deps.db.query("SELECT COALESCE(SUM(duration_minutes),0) AS minutes,COALESCE(SUM(price*quantity),0) AS amount FROM order_addons WHERE order_id=$1 AND requires_customer_approval=TRUE AND payment_status='pending' AND paid_separately=FALSE",[order.id])).rows[0];
+    const accepted=(await deps.db.query(`SELECT COUNT(*) AS addon_count,
+      COALESCE(SUM(duration_minutes) FILTER (WHERE payment_status='pending' AND NOT paid_separately),0) AS minutes,
+      COALESCE(SUM(price*quantity) FILTER (WHERE payment_status='pending' AND NOT paid_separately),0) AS amount
+      FROM order_addons WHERE order_id=$1 AND requires_customer_approval=TRUE AND payment_status IN ('pending','draft')`,[order.id])).rows[0];
     const minutes=Number(accepted.minutes);
     const team=(await deps.db.query<any>('SELECT * FROM order_team_members WHERE order_id=$1',[order.id])).rows;
     const timing=team.length?teamDurationAfterAddonChange(order,0,minutes,team.filter(m=>m.status!=='completed').length):null;
-    const duration=timing?.duration??durationAfterAddonChange(order,0,minutes);
-    if(timing && minutes>0){
+    const labor=timing?.labor??durationAfterAddonChange(order,0,minutes);
+    const expanded=Number(accepted.addon_count)>0 ? await expandTeamForAddons(deps.db,order,labor,team) : null;
+    const duration=expanded?.durationMinutes??timing?.duration??labor;
+    if(timing && minutes>0 && !expanded){
       await assertTeamInterval(deps.db,order,duration);
       await deps.db.query('UPDATE service_orders SET labor_duration_minutes=$2 WHERE id=$1',[order.id,timing.labor]);
     }
-    if(!team.length&&minutes>0&&order.cleaner_id&&order.scheduled_date&&order.start_time){
+    if(!team.length&&!expanded&&minutes>0&&order.cleaner_id&&order.scheduled_date&&order.start_time){
       const conflict=(await deps.db.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed')
         AND scheduled_date+start_time<$3::date+$4::time+$5::int*INTERVAL '1 minute'
         AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$3::date+$4::time LIMIT 1`,[order.cleaner_id,order.id,order.scheduled_date,order.start_time,duration])).rows;
@@ -2359,6 +2371,7 @@ export function buildV1Router(deps: {
       if(free.length){
         if(minutes>0&&order.start_time)await deps.db.query(`UPDATE service_orders SET estimated_duration_minutes=$2,end_time=start_time+$2::int*INTERVAL '1 minute',updated_at=NOW() WHERE id=$1`,[order.id,duration]);
         await deps.db.query(`UPDATE checklist_reports SET requirements_initialized=FALSE WHERE order_id=$1 AND NOT EXISTS(SELECT 1 FROM order_team_members tm WHERE tm.order_id=$1 AND tm.cleaner_id=checklist_reports.cleaner_id AND tm.status='completed')`,[order.id]);
+        if(expanded)await offerNextCleanerAndNotify(order.id);
         return {requestId:order.id,payableAmount:0,paymentId:null,approved:true};
       }
       const active=(await deps.db.query("SELECT * FROM payments WHERE order_id=$1 AND status IN ('pending','invoice_requested') AND payload->>'kind'='addon_request_payment' ORDER BY created_at DESC LIMIT 1",[order.id])).rows[0];
@@ -2386,8 +2399,9 @@ export function buildV1Router(deps: {
     });
     await deps.db.query(`UPDATE order_addons SET requires_customer_approval=FALSE WHERE order_id=$1 AND requires_customer_approval=TRUE AND payment_status IN ('pending','draft')`,[order.id]);
     if(Number(accepted.amount)>0||minutes>0)await deps.db.query(`UPDATE service_orders SET addon_amount=addon_amount+$3,total_amount=total_amount+$3,
+      payable_amount=CASE WHEN $5::boolean THEN $6 ELSE payable_amount END,
       estimated_duration_minutes=CASE WHEN $4::int>0 THEN $2 ELSE estimated_duration_minutes END,
-      end_time=CASE WHEN $4::int>0 THEN start_time+$2::int*INTERVAL '1 minute' ELSE end_time END,updated_at=NOW() WHERE id=$1`,[order.id,duration,Number(accepted.amount),minutes]);
+      end_time=CASE WHEN $4::int>0 THEN start_time+$2::int*INTERVAL '1 minute' ELSE end_time END,updated_at=NOW() WHERE id=$1`,[order.id,duration,Number(accepted.amount),minutes,Boolean(expanded),payment.payableAmount]);
     if (payment.payableAmount === 0) {
       await applyPaidPayment(payment.payment);
     } else {
@@ -2470,6 +2484,7 @@ export function buildV1Router(deps: {
       if(!addon||!Number.isInteger(quantity)||quantity<1||quantity>50||seen.has(addon.id))throw new ApiError(400,'invalid_addons','Проверьте выбранные доп. услуги и количество.');
       seen.add(addon.id);return {...addon,quantity};
     });
+    let hasAddons = addons.length>0;
     let duration = Number(req.query.durationMinutes ?? 0) > 0
       ? Number(req.query.durationMinutes)
       : await estimateCleaningDurationMinutes(deps.db, req.query.addressId ? String(req.query.addressId) : undefined, addons);
@@ -2510,7 +2525,9 @@ export function buildV1Router(deps: {
       const prepaid=await prepaidBookingAddons(deps.db,purchase);
       const prepaidIds=new Set((detailed===null?(purchase.purchase_config?.addons??[]):prepaid).map((item:any)=>item.id));
       const extra=addons.filter(item=>!prepaidIds.has(item.id));
-      duration=await estimateCleaningDurationMinutes(deps.db,purchase.address_id,extra,tariff)+prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes??0)),0);
+      const prepaidMinutes=prepaid.reduce((sum,item)=>sum+(item.separate?0:Number(item.durationMinutes??0)),0);
+      hasAddons=extra.length>0 || prepaid.length>0;
+      duration=await estimateCleaningDurationMinutes(deps.db,purchase.address_id,extra,tariff)+prepaidMinutes;
     }
     const manualDispatch = editedOrder?.manual_dispatch || isManuallyDispatchedCleaning(tariff);
     if (manualDispatch && date < earliestSpecialCleaningDate(now)) return [];
@@ -2523,13 +2540,14 @@ export function buildV1Router(deps: {
     }).map((start: string) => ({startTime: start, endTime: addMinutes(start, duration), durationMinutes: duration}));
     if (manualDispatch) return intervals.map(slot => ({...slot, manualDispatch: true}));
     const slotArea=editedOrder?.labor_duration_minutes?Number(editedOrder.area):slotAddressId?Number((await deps.db.query('SELECT COALESCE(verified_area,area) area FROM customer_addresses WHERE id=$1',[slotAddressId])).rows[0]?.area??50):50;
-    if(slotArea>250 || Number(editedOrder?.required_cleaners)>1){
-      const required=editedOrder?(await deps.db.query<{cleaner_id:string}>("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND cleaner_id IS NOT NULL",[editedOrder.id])).rows.map(r=>r.cleaner_id):[];
+    if(minimumTeamSize(slotArea,hasAddons)>1 || Number(editedOrder?.required_cleaners)>1){
+      const assigned=editedOrder?(await deps.db.query<{cleaner_id:string}>("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND cleaner_id IS NOT NULL",[editedOrder.id])).rows.map(r=>r.cleaner_id):[];
+      const required=assigned.length?assigned:editedOrder?.cleaner_id?[editedOrder.cleaner_id]:[];
       const planned=await Promise.all(intervals.map(async interval=>{
         const plan=await planCleaningTeam(deps.db,{date,startTime:interval.startTime,area:slotArea,laborMinutes:duration,
-          excludeOrderId:editedOrder?.id,requiredCleanerIds:required,
+          excludeOrderId:editedOrder?.id,requiredCleanerIds:required,hasAddons,
           zoneId:req.query.zoneId?String(req.query.zoneId):undefined});
-        return plan && (!required.length || plan.requiredCleaners===required.length)?{startTime:interval.startTime,endTime:plan.endTime,durationMinutes:plan.durationMinutes,
+        return plan?{startTime:interval.startTime,endTime:plan.endTime,durationMinutes:plan.durationMinutes,
           laborDurationMinutes:plan.laborMinutes,requiredCleaners:plan.requiredCleaners,cleanersCount:plan.requiredCleaners}:null;
       }));
       return planned.filter(Boolean);
@@ -5576,6 +5594,10 @@ async function estimateOrderDuration(db:Pick<Database,'query'>,order:any,tariff:
   return estimateCleaningDurationMinutes(db,order.address_id,addons,tariff);
 }
 
+function addonLaborMinutes(addons: Array<{duration_minutes?:number; quantity?:number; paid_separately?:boolean}>): number {
+  return addons.reduce((sum,addon)=>sum+(addon.paid_separately?0:Number(addon.duration_minutes??0)*Number(addon.quantity??1)),0);
+}
+
 async function estimateCleaningDurationMinutes(
   db: Pick<Database, 'query'>,
   addressId?: string,
@@ -5592,7 +5614,7 @@ async function estimateCleaningDurationMinutes(
     )).rows[0]
     : null;
   const area = Number(address?.verified_area ?? address?.area ?? 50);
-  const addonMinutes = addons.reduce((sum, addon) => sum + (addon.paid_separately ? 0 : Number(addon.duration_minutes ?? 0) * Number(addon.quantity ?? 1)), 0);
+  const addonMinutes = addonLaborMinutes(addons);
   return cleaningDurationMinutes(area, addonMinutes, isPostRenovation(tariff) ? 0 : baseMinutes, isPostRenovation(tariff) ? 25 : minutesPerM2);
 }
 

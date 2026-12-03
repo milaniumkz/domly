@@ -55,7 +55,7 @@ export async function dispatchOrder(db:Database,notifications:NotificationServic
    const name=u.full_name??'Уборщица';
    if(!check.shift)warnings.push(`${name}: заказ выходит за график или смена не утверждена.`);
    if(!check.gap)warnings.push(`${name}: между заказами меньше 90 минут на дорогу.`);
-   if(Number(check.area)>250)warnings.push(`${name}: площадь за день ${check.area} м² превышает 250 м².`);
+   if(Number(check.area)>230)warnings.push(`${name}: площадь за день ${check.area} м² превышает 230 м².`);
   }
   if(time<'10:00')warnings.push('Начало раньше 10:00.');
   if(o.customer_package_id){

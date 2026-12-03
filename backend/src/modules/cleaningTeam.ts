@@ -2,7 +2,7 @@ import {durationAfterAddonChange} from './cleaningDuration';
 import { ApiError } from '../common/api';
 import { Queryable } from '../domain/repositories/UnitOfWork';
 
-export const maxCleanerDailyArea = 250;
+import {cleanerDailyAreaMaximum} from './cleanerCapacity';
 export interface CleaningTeamPlan {
   cleanerIds: string[];
   requiredCleaners: number;
@@ -20,9 +20,10 @@ export function equalShares(total: number, members: number): number[] {
   return Array.from({length: members}, (_, i) => (Math.floor(units / members) + (i < units % members ? 1 : 0)) / 100);
 }
 
-export function minimumTeamSize(area: number): number {
+export function minimumTeamSize(area: number, hasAddons=false): number {
   if (!Number.isFinite(area) || area <= 0) throw new ApiError(400, 'invalid_area', 'Укажите площадь недвижимости.');
-  return Math.max(1, Math.ceil(area / maxCleanerDailyArea));
+  const size = Math.ceil(area / cleanerDailyAreaMaximum);
+  return hasAddons && area === size * cleanerDailyAreaMaximum ? size + 1 : size;
 }
 
 export function teamEndTime(start: string, minutes: number): string {
@@ -33,19 +34,20 @@ export function teamEndTime(start: string, minutes: number): string {
 }
 
 // Every candidate works the whole parallel interval. The largest rounded area
-// share is checked for everyone; no participant can exceed the daily 250 m² cap.
+// share is checked for everyone; the same daily area rules apply to every participant.
 export async function planCleaningTeam(db: Queryable, input: {
   date: string; startTime: string; area: number; laborMinutes: number;
   expandForTime?: boolean; excludeOrderId?: string; zoneId?: string;
   requiredCleanerIds?: string[];
+  hasAddons?: boolean;
 }): Promise<CleaningTeamPlan | null> {
-  const minimum = minimumTeamSize(input.area);
+  const minimum = Math.max(minimumTeamSize(input.area,input.hasAddons), input.requiredCleanerIds?.length ?? 0);
   if (!Number.isSafeInteger(input.laborMinutes) || input.laborMinutes < 1) throw new ApiError(400, 'invalid_duration', 'Проверьте длительность уборки.');
   const rows = (await db.query<{size: number; ids: string[]}>(`
     WITH eligible AS MATERIALIZED (
       SELECT u.id, u.created_at FROM app_users u
       JOIN cleaner_profiles cp ON cp.user_id=u.id
-      WHERE u.role='cleaner' AND u.status='approved' AND cp.verification_status='approved'
+      WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND cp.verification_status='approved'
         AND ($8::uuid IS NULL OR EXISTS(SELECT 1 FROM cleaner_zones cz WHERE cz.cleaner_id=u.id AND cz.zone_id=$8))
     ), sizes AS (
       SELECT generate_series($6::int, CASE WHEN $7::boolean THEN (SELECT COUNT(*)::int FROM eligible) ELSE $6::int END) AS size
@@ -90,6 +92,42 @@ export async function reserveCleaningTeam(db: Queryable, orderId: string, plan: 
   await db.query(`UPDATE service_orders SET required_cleaners=$2,labor_duration_minutes=$3,estimated_duration_minutes=$4,end_time=$5 WHERE id=$1`,[orderId,plan.requiredCleaners,plan.laborMinutes,plan.durationMinutes,plan.endTime]);
 }
 
+export async function expandTeamForAddons(db: Queryable, order: any, laborMinutes: number, members: any[]): Promise<CleaningTeamPlan | null> {
+  const area = Number(order.area);
+  if(order.manual_dispatch || !Number.isFinite(area) || area<=0 || minimumTeamSize(area,true)<=Math.max(1,members.length))return null;
+  if(!['assigned','waiting_cleaner','pending_assignment','pending_payment'].includes(order.status)){
+    throw new ApiError(409,'team_unavailable','Для допуслуг нужна более большая команда. Согласуйте изменение заказа с администратором.');
+  }
+  const date = (await db.query<{day:string}>(
+    'SELECT scheduled_date::text AS day FROM service_orders WHERE id=$1',[order.id],
+  )).rows[0]?.day;
+  if(!date || !order.start_time)throw new ApiError(409,'invalid_order_time','Сначала выберите дату и время уборки.');
+  const assigned = members.length ? members.map(member=>member.cleaner_id).filter(Boolean) : order.cleaner_id?[order.cleaner_id]:[];
+  const plan = await planCleaningTeam(db,{date,startTime:String(order.start_time),area,laborMinutes,
+    hasAddons:true,excludeOrderId:order.id,requiredCleanerIds:assigned});
+  if(!plan)throw new ApiError(409,'team_unavailable','На это время нет всей команды. Выберите другое время для уборки с допуслугами.');
+  const available = plan.cleanerIds.filter(id=>!assigned.includes(id));
+  for(const [index,areaShare] of plan.areaShares.entries()){
+    const member=members[index];
+    if(member){
+      await db.query(`UPDATE order_team_members SET cleaner_id=$2,allocated_area=$3,
+        status=CASE WHEN status='offered' THEN 'reserved' ELSE status END,updated_at=NOW() WHERE id=$1`,
+      [member.id,member.cleaner_id??available.shift(),areaShare]);
+    }else{
+      const original=!members.length && index===0 ? order.cleaner_id : null;
+      await db.query(`INSERT INTO order_team_members(order_id,cleaner_id,slot_number,allocated_area,status,accepted_at)
+        VALUES($1,$2,$3,$4,CASE WHEN $5::boolean THEN 'accepted' ELSE 'reserved' END,
+          CASE WHEN $5::boolean THEN NOW() END)`,[order.id,original??available.shift(),index,areaShare,Boolean(original)]);
+    }
+  }
+  await db.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND status='offered'",[order.id]);
+  await db.query(`UPDATE service_orders SET cleaner_id=NULL,required_cleaners=$2,labor_duration_minutes=$3,
+    estimated_duration_minutes=$4,end_time=$5,
+    status=CASE WHEN status='assigned' THEN 'waiting_cleaner' ELSE status END WHERE id=$1`,
+    [order.id,plan.requiredCleaners,plan.laborMinutes,plan.durationMinutes,plan.endTime]);
+  return plan;
+}
+
 export async function teamOffers(db: Queryable, order: any, exclude: string[], ttl: number) {
   const members = (await db.query<any>('SELECT * FROM order_team_members WHERE order_id=$1 ORDER BY slot_number FOR UPDATE',[order.id])).rows;
   if (!members.length) return undefined;
@@ -104,7 +142,7 @@ export async function teamOffers(db: Queryable, order: any, exclude: string[], t
     }
     if (!member.cleaner_id) {
       const candidate=(await db.query<any>(`SELECT u.id FROM app_users u JOIN cleaner_profiles cp ON cp.user_id=u.id
-        WHERE u.role='cleaner' AND u.status='approved' AND cp.verification_status='approved'
+        WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND cp.verification_status='approved'
           AND NOT(u.id=ANY($7::uuid[])) AND NOT EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=$1 AND m.cleaner_id=u.id)
           AND domly_cleaner_slot_allowed(u.id,$2::date,$3::time,$4::time,$5::int,$6::numeric,$1::uuid)
           AND NOT EXISTS(SELECT 1 FROM cleaner_order_workloads w WHERE w.cleaner_id=u.id AND w.id<>$1 AND w.status NOT IN ('cancelled','completed','draft')
