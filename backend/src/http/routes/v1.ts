@@ -880,6 +880,7 @@ export function buildV1Router(deps: {
     const active=(await deps.db.query("SELECT id FROM customer_packages WHERE customer_id=$1 AND status='active'",[req.user!.id])).rows;
     const paused=new Set<string>();
     for(const pkg of active)if((await refreshPackageUsage(deps.db,pkg.id)).expiryPaused)paused.add(pkg.id);
+    const legacyMobileCalendar = /^Dart\//i.test(req.get('user-agent') ?? '') && req.query.balance !== 'full';
     ok(res, (await deps.db.query(
       `SELECT cp.*, p.name_ru, p.name_kk, p.description_ru, p.description_kk, p.cleaning_count, p.months, p.features->>'systemKey' AS system_key, COALESCE(visits.completed,0) AS completed_visits, COALESCE(visits.scheduled,0) AS scheduled_visits,
               a.city, a.street, a.house, a.apartment, COALESCE(a.verified_area,a.area) AS address_area
@@ -894,7 +895,15 @@ export function buildV1Router(deps: {
        WHERE cp.customer_id=$1
        ORDER BY cp.created_at DESC`,
       [req.user!.id],
-    )).rows.map(row=>paused.has(row.id)?{...row,period_end:null,expiry_paused:true}:row));
+    )).rows.map(row => {
+      const expiry = paused.has(row.id) ? {period_end:null,expiry_paused:true} : {};
+      // The old native calendar divides its display quota by this field.
+      // Keep the actual contract and its dates intact in storage.
+      if (legacyMobileCalendar && Number(row.months) === 3 && row.status === 'active') {
+        return {...row,...expiry,billing_months:row.months,months:1};
+      }
+      return {...row,...expiry,billing_months:row.months};
+    }));
   }));
 
   router.patch('/packages/my/:id', auth(['customer']), asyncHandler(async (req,res) => {

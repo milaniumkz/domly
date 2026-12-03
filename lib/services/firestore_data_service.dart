@@ -607,8 +607,8 @@ class FirestoreDataService {
       'usedCleanings': used,
       'scheduledVisits': item['scheduled_visits'] == null ? used : _num(item['scheduled_visits']).toInt(),
       'completedVisits': _num(item['completed_visits']).toInt(),
-      'months': _num(item['months']).toInt(),
-      'billingPeriodMonths': _num(item['months']).toInt(),
+      'months': _num(item['billing_months'] ?? item['months']).toInt(),
+      'billingPeriodMonths': _num(item['billing_months'] ?? item['months']).toInt(),
       'validFrom':
           item['period_start'] ?? item['started_at'] ?? item['created_at'],
       'validUntil': item['period_end'] ?? item['expires_at'],
@@ -2272,6 +2272,7 @@ class FirestoreDataService {
     return _backendPollingStream(() async {
       final items = (await BackendApiService.instance.getList(
         '/packages/my',
+        query: const {'balance': 'full'},
       ))
           .map(_mapBackendCustomerPackage)
           .toList();
@@ -9239,7 +9240,7 @@ class FirestoreDataService {
   Future<Map<String, dynamic>> freezeSubscription(
       {required int days, String? subscriptionId}) async {
     if (days <= 0) throw FlutterError('Укажите срок заморозки.');
-    final packages = await BackendApiService.instance.getList('/packages/my');
+    final packages = await BackendApiService.instance.getList('/packages/my', query: const {'balance': 'full'});
     final active = packages
         .where((item) =>
             item['status'] == 'active' &&
@@ -10469,7 +10470,7 @@ class FirestoreDataService {
   Future<Map<String, dynamic>> _loadOwnedSubscription(
     String subscriptionId,
   ) async {
-    final rows = await BackendApiService.instance.getList('/packages/my');
+    final rows = await BackendApiService.instance.getList('/packages/my', query: const {'balance': 'full'});
     final item = rows.cast<Map<String, dynamic>?>().firstWhere(
           (row) => (row?['id'] ?? '').toString() == subscriptionId,
           orElse: () => null,
