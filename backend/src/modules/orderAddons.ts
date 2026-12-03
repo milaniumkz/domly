@@ -1,5 +1,5 @@
 import {editableAddonCheckout,persistAddonCheckout} from './addonCheckoutRecovery';
-import {teamDurationAfterAddonChange,assertTeamInterval} from './cleaningTeam';
+import {teamDurationAfterAddonChange,assertTeamInterval,expandTeamForAddons} from './cleaningTeam';
 import {assertCleanerCapacity} from './cleanerCapacity';
 import {bookingLock} from './botBookingCapacity';
 import {customerTierDiscount,discountedServicePrice} from './customerProgress';
@@ -48,18 +48,21 @@ export async function updateOrderAddons(db: Database, orderId: string, customerI
       const price=addon.paid_separately?unit:discountedServicePrice(unit,tierPercent);
       await tx.query("INSERT INTO order_addons (order_id,addon_id,quantity,price,duration_minutes,payment_status,paid_separately,requires_customer_approval) VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)",[orderId,id,quantity,price,addon.paid_separately?0:Number(addon.duration_minutes)*quantity,addon.paid_separately?'draft':'pending',addon.paid_separately]);
     }
-    const totals = first<any>((await tx.query(`SELECT COALESCE(SUM(price*quantity) FILTER (WHERE paid_separately=FALSE AND requires_customer_approval IS DISTINCT FROM TRUE),0) AS total,
+    const totals = first<any>((await tx.query(`SELECT COUNT(*) FILTER (WHERE requires_customer_approval IS DISTINCT FROM TRUE) AS addon_count,
+      COALESCE(SUM(price*quantity) FILTER (WHERE paid_separately=FALSE AND requires_customer_approval IS DISTINCT FROM TRUE),0) AS total,
       COALESCE(SUM(price*quantity) FILTER (WHERE payment_status<>'paid' AND paid_separately=FALSE AND requires_customer_approval IS DISTINCT FROM TRUE),0) AS pending,
       COALESCE(SUM(duration_minutes) FILTER (WHERE requires_customer_approval IS DISTINCT FROM TRUE),0) AS duration FROM order_addons WHERE order_id=$1`,[orderId])).rows);
     const oldDuration = existing.filter(row=>row.requires_customer_approval!==true).reduce((sum,row)=>sum+Number(row.duration_minutes),0);
     const team=(await tx.query<any>('SELECT * FROM order_team_members WHERE order_id=$1 ORDER BY slot_number',[orderId])).rows;
     const timing=team.length?teamDurationAfterAddonChange(order,oldDuration,Number(totals.duration),team.filter(m=>m.status!=='completed').length):null;
-    const duration=timing?.duration??durationAfterAddonChange(order,oldDuration,Number(totals.duration));
-    if(timing){
+    const labor=timing?.labor??durationAfterAddonChange(order,oldDuration,Number(totals.duration));
+    const expanded=Number(totals.addon_count)>0 ? await expandTeamForAddons(tx,order,labor,team) : null;
+    const duration=expanded?.durationMinutes??timing?.duration??labor;
+    if(timing && !expanded){
       await assertTeamInterval(tx,order,duration);
       await tx.query('UPDATE service_orders SET labor_duration_minutes=$2 WHERE id=$1',[orderId,timing.labor]);
     }
-    if (order.cleaner_id && !team.length) {
+    if (order.cleaner_id && !team.length && !expanded) {
       await assertCleanerCapacity(tx,order.cleaner_id,order.scheduled_date,order.start_time,order.end_time,duration,orderId);
       const overlap=first((await tx.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1
         AND id<>$3 AND status NOT IN ('cancelled','completed') AND scheduled_date+start_time<($2::date+$4::time+$5::int*INTERVAL '1 minute')

@@ -288,7 +288,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(denied.status,409);
         assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[0]])).rows[0].cleaner_id,workers[1]);
         // A third appointment makes the final swap exceed daily capacity; neither side may move.
-        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$2,$3,$4,'15:00','16:00',60,170,'assigned')",[orders[2],customer,workers[1],day]);
+        await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,area,status) VALUES($1,$2,$3,$4,'15:00','16:00',60,150,'assigned')",[orders[2],customer,workers[1],day]);
         await db.query('UPDATE service_orders SET area=80 WHERE id=$1',[orders[0]]);
         const failed=await request('/admin/calendar/swap','POST',{moves:[{orderId:orders[0],fromCleanerId:workers[1],toCleanerId:workers[2]},{orderId:orders[1],fromCleanerId:workers[2],toCleanerId:workers[1]}]});
         assert.equal(failed.status,409);
@@ -2066,7 +2066,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const response=await request(url);assert.equal(response.status,200,JSON.stringify(response.json));
         const data=response.json.data,own=data.orders.filter((o:any)=>jobs.includes(o.id));
         assert.equal(own.length,5);assert.ok(own.every((o:any)=>o.customer_name&&o.service_date));
-        assert.equal(data.areaNorm,220);assert.equal(data.areaMaximum,250);
+        assert.equal(data.areaNorm,220);assert.equal(data.areaMaximum,230);
         assert.equal(data.assignments.filter((m:any)=>m.order_id===jobs[0]).length,2);
         assert.equal(data.assignments.filter((m:any)=>m.order_id===jobs[0]).reduce((n:number,m:any)=>n+Number(m.allocated_area),0),400);
         assert.ok(data.cleaners.some((u:any)=>u.id===b));
@@ -2132,6 +2132,73 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       }finally{
         if(visit){await db.query('DELETE FROM notifications WHERE target_id=$1',[visit]);await db.query('DELETE FROM service_orders WHERE id=$1',[visit]);}
         await db.query('DELETE FROM customer_packages WHERE id=$1',[purchase]);await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+        await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
+      }
+    });
+    await t.test('230 m² with any add-on reserves two workers and spends one visit',async()=>{
+      const address=randomUUID(),pkg=randomUUID(),purchase=randomUUID(),addon=randomUUID();
+      const workers=[randomUUID(),randomUUID()],visits:string[]=[];
+      const day='2043-06-10',soloDay='2043-06-11';
+      try{
+        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Team addons','1',230)",[address,customer]);
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'Team addons fixture',4,100)",[pkg]);
+        await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,4,4,'active')",[purchase,customer,pkg,address]);
+        await db.query("INSERT INTO catalog_addons(id,title_ru,price,duration_minutes) VALUES($1,'Short team addon',150,20)",[addon]);
+        for(const worker of workers){
+          await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'cleaner','approved')",[worker,'team-addons-'+worker]);
+          await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
+          await approvedFixtureShift(worker,day,'10:00','18:00');
+        }
+        await approvedFixtureShift(workers[0],soloDay,'10:00','18:00');
+        const slotsPath='/scheduling/available-slots?customerPackageId='+purchase+'&date=';
+        const options='&addonsDetailed='+encodeURIComponent(JSON.stringify([{id:addon,quantity:1}]));
+        const solo=await request(slotsPath+soloDay,'GET',undefined,true);
+        assert.ok(solo.json.data.some((slot:any)=>slot.startTime==='10:00'));
+        const insufficient=await request(slotsPath+soloDay+options,'GET',undefined,true);
+        assert.deepEqual(insufficient.json.data,[]);
+        const team=await request(slotsPath+day+options,'GET',undefined,true);
+        const slot=team.json.data.find((s:any)=>s.startTime==='10:00');
+        assert.equal(slot.requiredCleaners,2);
+        assert.equal(slot.durationMinutes,194);
+        const body={customerPackageId:purchase,startTime:'10:00',addonsDetailed:[{id:addon,quantity:1}]};
+        const unavailable=await request('/orders','POST',{...body,date:soloDay},true);
+        assert.equal(unavailable.status,409);
+        const created=await request('/orders','POST',{...body,date:day},true);
+        assert.equal(created.status,201,JSON.stringify(created.json));
+        const order=created.json.data.order;
+        visits.push(order.id);
+        assert.equal(order.required_cleaners,2);
+        assert.equal(order.labor_duration_minutes,388);
+        assert.equal(order.estimated_duration_minutes,194);
+        assert.equal(Number(order.addon_amount),150);
+        assert.deepEqual((await db.query('SELECT allocated_area FROM order_team_members WHERE order_id=$1 ORDER BY slot_number',[order.id])).rows.map(r=>Number(r.allocated_area)),[115,115]);
+        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[purchase])).rows[0].available_cleanings,3);
+        const plain=await request('/orders','POST',{customerPackageId:purchase,date:soloDay,startTime:'10:00'},true);
+        assert.equal(plain.status,201,JSON.stringify(plain.json));
+        visits.push(plain.json.data.order.id);
+        assert.equal(plain.json.data.order.required_cleaners,1);
+        assert.equal(plain.json.data.order.estimated_duration_minutes,368);
+        await approvedFixtureShift(workers[1],soloDay,'10:00','18:00');
+        const assigned=await request('/admin/orders/'+plain.json.data.order.id+'/assign-cleaner','POST',{cleanerId:workers[0]});
+        assert.equal(assigned.status,200,JSON.stringify(assigned.json));
+        const edited=await request('/orders/'+plain.json.data.order.id+'/reschedule','POST',{date:soloDay,startTime:'10:00',addonsDetailed:body.addonsDetailed},true);
+        assert.equal(edited.status,200,JSON.stringify(edited.json));
+        assert.equal(edited.json.data.order.id,plain.json.data.order.id);
+        assert.equal(edited.json.data.order.required_cleaners,2);
+        assert.equal(edited.json.data.order.estimated_duration_minutes,194);
+        assert.deepEqual((await db.query('SELECT cleaner_id,status FROM order_team_members WHERE order_id=$1 ORDER BY slot_number',[plain.json.data.order.id])).rows,[
+          {cleaner_id:workers[0],status:'accepted'},{cleaner_id:workers[1],status:'reserved'},
+        ]);
+        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[purchase])).rows[0].available_cleanings,2);
+
+      } finally {
+        await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[visits]);
+        await db.query('DELETE FROM payments WHERE order_id=ANY($1::uuid[])',[visits]);
+        await db.query('DELETE FROM service_orders WHERE customer_package_id=$1',[purchase]);
+        await db.query('DELETE FROM customer_packages WHERE id=$1',[purchase]);
+        await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+        await db.query('DELETE FROM catalog_addons WHERE id=$1',[addon]);
         await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
       }
     });

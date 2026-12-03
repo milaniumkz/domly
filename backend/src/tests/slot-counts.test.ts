@@ -45,14 +45,14 @@ test('batched calendar preserves overlap boundaries, zones and approved verifica
  }
 });
 
-test('approved shift permits two hours overtime, daily cap counts completed work and concurrent accepts cannot exceed 250 m²',{skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL},async()=>{
+test('approved shift permits two hours overtime, daily cap counts completed work and concurrent accepts cannot exceed 230 m²',{skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL},async()=>{
  const db=new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!),service=new SchedulingService(db);
  const customer=randomUUID(),a=randomUUID(),b=randomUUID(),address=randomUUID(),completed=randomUUID(),assigned=randomUUID(),full=randomUUID(),cancelled=randomUUID(),tooLong=randomUUID(),tooLarge=randomUUID(),first=randomUUID(),second=randomUUID();
  const orderIds=[completed,assigned,full,cancelled,tooLong,tooLarge,first,second],day='2039-07-06';
  try {
   for(const [id,role] of [[customer,'customer'],[a,'cleaner'],[b,'cleaner']])await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,$3,'approved')",[id,'capacity-'+id,role]);
   await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved'),($2,'approved')",[a,b]);
-  await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area,verified_area) VALUES($1,$2,'Астана','Fixture','1',110,100)",[address,customer]);
+  await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area,verified_area) VALUES($1,$2,'Астана','Fixture','1',110,80)",[address,customer]);
   for(const id of [a,b]){
    const schedule=(await db.query("INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,status) VALUES($1,'2039-07-04','[]','approved') RETURNING id",[id])).rows[0];
    await db.query("INSERT INTO cleaner_working_days(cleaner_id,work_date,start_time,end_time,request_id) VALUES($1,$2,'08:00','18:00',$3)",[id,day,schedule.id]);
@@ -92,7 +92,8 @@ test('approved shift permits two hours overtime, daily cap counts completed work
 
 test('team planning splits money exactly without multiplying the customer price',async()=>{
  const {equalShares,minimumTeamSize,teamEndTime,teamDurationAfterAddonChange}=await import('../modules/cleaningTeam');
- assert.deepEqual([250,250.01,500,500.01,800].map(minimumTeamSize),[1,2,2,3,4]);
+ assert.deepEqual([230,230.01,250,250.01,460,460.01,800].map(area=>minimumTeamSize(area)),[1,2,2,2,2,3,4]);
+ assert.deepEqual([229,230,250,459,460,461,690].map(area=>minimumTeamSize(area,true)),[1,2,2,2,3,3,4]);
  assert.deepEqual(equalShares(100,3),[33.34,33.33,33.33]);
  assert.equal(equalShares(8455,3).reduce((n,x)=>n+Math.round(x*100),0),845500);
  assert.equal(teamEndTime('18:00',360),'00:00');

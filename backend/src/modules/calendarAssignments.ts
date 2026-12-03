@@ -58,7 +58,7 @@ export async function moveCalendarAssignments(db:Database,notifications:Notifica
      AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$3::date+$4::time LIMIT 1`,[m.toCleanerId,o.id,o.service_date,o.start_time,o.end_time,o.estimated_duration_minutes])).rows[0];
     if(overlap)throw new ApiError(409,'dispatch_overlap','Обмен создаёт пересечение заказов. Выберите другой заказ.');
     if(options.override!==true||typeof options.reason!=='string'||options.reason.trim().length<5||options.reason.length>2000)
-     throw new ApiError(409,'cleaner_unavailable','Передача нарушает график, перерыв на дорогу или лимит 250 м². Для исключения подтвердите предупреждение и укажите причину.');
+     throw new ApiError(409,'cleaner_unavailable','Передача нарушает график, перерыв на дорогу или лимит 230 м². Для исключения подтвердите предупреждение и укажите причину.');
    }
    if(item.member){
     await db.query("UPDATE order_team_members SET cleaner_id=$2,accepted_at=NOW(),updated_at=NOW() WHERE id=$1",[item.member.id,m.toCleanerId]);

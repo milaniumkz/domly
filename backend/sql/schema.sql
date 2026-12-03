@@ -1745,7 +1745,7 @@ $$;
 -- Completed visits still consume the day's area. Exclude the edited visit once.
 CREATE OR REPLACE FUNCTION domly_cleaner_slot_allowed(cleaner UUID,service_day DATE,start_clock TIME,end_clock TIME,duration_minutes INTEGER,incoming_area NUMERIC,exclude_order UUID DEFAULT NULL)
 RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
- SELECT incoming_area>=0 AND incoming_area<=250
+ SELECT incoming_area>=0 AND incoming_area<=230
  AND domly_cleaner_gap_allowed(cleaner,service_day,start_clock,end_clock,duration_minutes,exclude_order)
  AND EXISTS(SELECT 1 FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests wr ON wr.id=wd.request_id
    WHERE wr.status='approved' AND wd.cleaner_id=cleaner AND wd.work_date=service_day
@@ -1754,7 +1754,7 @@ RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
  AND incoming_area+COALESCE((SELECT SUM(o.area)
    FROM cleaner_order_workloads o
    WHERE o.cleaner_id=cleaner AND o.scheduled_date=service_day
-   AND o.status NOT IN ('cancelled','draft') AND (exclude_order IS NULL OR o.id<>exclude_order)),0)<=250
+   AND o.status NOT IN ('cancelled','draft') AND (exclude_order IS NULL OR o.id<>exclude_order)),0)<=230
 $$;
 
 -- Correct future estimates to the services actually attached to each visit.
