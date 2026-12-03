@@ -71,7 +71,9 @@ async function inspect() {
     JOIN device_tokens t ON t.user_id=u.id AND t.enabled AND t.platform='ios'
     WHERE ${accountMatch}`,[digest]);
   if (target.rows.length) {
-    const msg = buildFcmMessage(target.rows.map(row => row.token), 'DomLY', 'Push validation', {});
+    const msg = buildFcmMessage(target.rows.map(row => row.token), 'DomLY', 'Push validation', {}, 3);
+    console.log(JSON.stringify({modernApnsPayload: msg.apns?.headers?.['apns-push-type'] === 'alert',
+      includesBadge: msg.apns?.payload?.aps?.badge === 3}));
     const response = await messaging.sendEachForMulticast(msg, true);
     console.log(JSON.stringify({affectedIosValidation:response.responses.map(row=>row.error?.code??'accepted')}));
   }
