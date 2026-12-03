@@ -29,7 +29,7 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
      p.name_ru AS package_name_ru,p.features->>'systemKey' AS package_system_key,cl.full_name AS cleaner_name,cl.phone AS cleaner_phone,
      COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',m.cleaner_id,'name',u.full_name,'phone',u.phone,
        'status',m.status,'area',m.allocated_area,'slot',m.slot_number) ORDER BY m.slot_number)
-       FROM order_team_members m LEFT JOIN app_users u ON u.id=m.cleaner_id WHERE m.order_id=o.id AND NOT u.store_review_only),'[]'::jsonb) AS team_members,
+       FROM order_team_members m LEFT JOIN app_users u ON u.id=m.cleaner_id WHERE m.order_id=o.id AND u.store_review_only IS NOT TRUE),'[]'::jsonb) AS team_members,
      COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',f.cleaner_id,'name',u.full_name,'expires_at',f.expires_at))
        FROM order_offers f JOIN app_users u ON u.id=f.cleaner_id WHERE f.order_id=o.id AND NOT u.store_review_only AND f.status='offered' AND f.expires_at>NOW()),'[]'::jsonb) AS offers
      FROM service_orders o JOIN app_users cu ON cu.id=o.customer_id
