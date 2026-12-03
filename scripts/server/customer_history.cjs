@@ -55,7 +55,8 @@ async function customerHistory(tx) {
     SELECT status,resolution,amount,received_at FROM moon_ai_payment_callbacks
     WHERE encode(sha256(convert_to(regexp_replace(phone,'[^0-9]','','g'),'UTF8')),'hex')=$1
       AND received_at >= $2 AND received_at < $3 ORDER BY received_at`, [process.env.CUSTOMER_NAME_HASH,start,end]);
-  return { matchCount: 1, checkoutAttempts, yesterdayOutbox, payerRecords, yesterdayCallbacks };
+  const periods = (await tx.query('SELECT pp.* FROM customer_package_periods pp JOIN customer_packages cp ON cp.id=pp.customer_package_id WHERE cp.customer_id=$1',[id])).rows;
+  return { matchCount: 1, packages, orders, periods, checkoutAttempts };
 }
 
 function encrypt(report) {
