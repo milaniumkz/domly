@@ -44,16 +44,19 @@ export class WapiOtpService {
   }
 }
 
-export function buildFcmMessage(tokens: string[], title: string, body: string, data: Record<string,string>): admin.messaging.MulticastMessage {
+export function buildFcmMessage(tokens: string[], title: string, body: string, data: Record<string,string>, badge?: number): admin.messaging.MulticastMessage {
   const offer = ['order_offer','new_order_offer','scheduled_order_offer'].includes(data.targetType || data.type);
   return {
     tokens, notification: {title, body}, data,
+    apns: {
+      headers: {'apns-push-type': 'alert', 'apns-priority': '10'},
+      payload: {aps: {sound: 'default', badge}},
+    },
     ...(offer ? {
       android: {priority: 'high' as const, notification: {
         channelId: 'domly_order_offer_alarm_v2', sound: 'domly_order_alarm',
         priority: 'max' as const, defaultVibrateTimings: true,
       }},
-      apns: {headers: {'apns-priority': '10'}, payload: {aps: {sound: 'default'}}},
       webpush: {
         headers: {Urgency: 'high'},
         notification: {requireInteraction: true},
@@ -89,11 +92,29 @@ export class FcmService {
     this.initialized = true;
   }
 
-  async send(tokens: string[], title: string, body: string, data: Record<string, string> = {}) {
+  async send(tokens: string[], title: string, body: string, data: Record<string, string> = {}, badge?: number) {
+    return this.sendMessage(buildFcmMessage(tokens, title, body, data, badge));
+  }
+
+  async sendIosBadge(tokens: string[], badge: number) {
+    return this.sendMessage({tokens, apns: {
+      headers: {'apns-push-type': 'alert', 'apns-priority': '10'},
+      payload: {aps: {badge}},
+    }});
+  }
+
+  private async sendMessage(message: admin.messaging.MulticastMessage) {
+    const {tokens} = message;
     this.init();
     if (!this.initialized || tokens.length === 0) return { sent: 0, failed: 0, skipped: true };
     try {
-      const result = await this.messaging!.sendEachForMulticast(buildFcmMessage(tokens, title, body, data));
+      const result = await this.messaging!.sendEachForMulticast(message);
+      const errorCounts = new Map<string, number>();
+      for (const response of result.responses) {
+        const code = response.error?.code;
+        if (code) errorCounts.set(code, (errorCounts.get(code) ?? 0) + 1);
+      }
+      if (errorCounts.size) console.warn('[fcm] delivery response', Object.fromEntries(errorCounts));
       const invalidTokens = result.responses.flatMap((response,index) =>
         ['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(response.error?.code ?? '') ? [tokens[index]] : []);
       return { sent: result.successCount, failed: result.failureCount, skipped: false, invalidTokens,

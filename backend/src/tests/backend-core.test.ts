@@ -1028,9 +1028,9 @@ test('Kazakh system translations retain dynamic values and parameter names', asy
 
 test('push messages use each recipient language without mixing device groups',async()=>{
  const {sendLocalizedPush}=await import('../localization');const calls:any[]=[];
- const db={query:async(sql:string,args:any[])=>{assert.ok(sql.includes('u.id=$1'));assert.deepEqual(args,['user-kk']);return {rows:[{token:'kk-device',language:'kk'},{token:'ru-device',language:'ru'}]};}} as any;
+ const db={query:async(sql:string,args:any[])=>{assert.ok(sql.includes('u.id=$1'));assert.deepEqual(args,['user-kk',true]);return {rows:[{token:'ru-device',language:'ru'},{token:'kk-device',language:'kk',badge:3}]};}} as any;
  await sendLocalizedPush(db,{send:async(...args:any[])=>calls.push(args)},{userId:'user-kk',titleRu:'Площадь подтверждена',bodyRu:'Подтверждённая площадь квартиры: 110 м².'},{notificationId:'fixture'});
- assert.equal(calls.length,2);assert.deepEqual(calls[0][0],['ru-device']);assert.equal(calls[0][1],'Площадь подтверждена');assert.deepEqual(calls[1][0],['kk-device']);assert.equal(calls[1][1],'Аудан расталды');assert.ok(calls[1][2].includes('110'));assert.ok(!calls[1][2].includes('площадь'));assert.deepEqual(calls[1][3],{notificationId:'fixture'});
+ assert.equal(calls.length,2);assert.deepEqual(calls[0][0],['ru-device']);assert.equal(calls[0][1],'Площадь подтверждена');assert.deepEqual(calls[1][0],['kk-device']);assert.equal(calls[1][1],'Аудан расталды');assert.ok(calls[1][2].includes('110'));assert.ok(!calls[1][2].includes('площадь'));assert.deepEqual(calls[1][3],{notificationId:'fixture'});assert.equal(calls[1][4],3);assert.equal(calls[0].length,4);
 });
 
 test('booking date validation rejects malformed, rolled-over and past local times',async()=>{
@@ -1142,6 +1142,10 @@ test('cleaner offer pushes request background priority, audible channels and ret
     assert.deepEqual(message.notification,{title:'Заказ',body:'Подтвердите заказ'});
   }
   assert.equal(buildFcmMessage(['device'],'Сообщение','Текст',{targetType:'chat'}).android,undefined);
+  const ordinary=buildFcmMessage(['ios-device'],'Сообщение','Текст',{targetType:'chat'},4);
+  assert.deepEqual(ordinary.apns?.headers,{'apns-push-type':'alert','apns-priority':'10'});
+  assert.deepEqual(ordinary.apns?.payload?.aps,{sound:'default',badge:4});
+
 });
 
 
