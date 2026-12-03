@@ -488,23 +488,66 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(wallets.length,2);assert.equal(wallets.reduce((sum:number,row:any)=>sum+Number(row.available_cleanings),0),24);
         assert.ok(wallets.every((row:any)=>row.street==='Тестовая'&&Number(row.address_area)===67));
         assert.equal(Number(wallets.find((row:any)=>row.id===old).available_cleanings),20);
-        await db.query('UPDATE catalog_packages SET months=3 WHERE id=$1',[pkg]);
-        await db.query('UPDATE customer_packages SET months=3,total_cleanings=12,available_cleanings=8 WHERE id=$1',[fresh]);
-        const authHeader='Bearer '+signAccessToken({id:customer,role:'customer',phone:'fixture'});
-        for(const [suffix,viewMonths] of [['',1],['?balance=full',3]] as const){
-          const legacy=await fetch(base+'/packages/my'+suffix,{headers:{Authorization:authHeader,'User-Agent':'Dart/3.12 (dart:io)'}});
-          assert.equal(legacy.status,200);
-          const row=((await legacy.json()) as any).data.find((item:any)=>item.id===fresh);
-          assert.equal(row.months,viewMonths);
-          assert.equal(row.billing_months,3);
-          assert.equal(row.total_cleanings,12);
-          assert.equal(row.available_cleanings,8);
-        }
-        assert.equal((await db.query('SELECT months FROM customer_packages WHERE id=$1',[fresh])).rows[0].months,3);
       }finally{
         await db.query('DELETE FROM customer_packages WHERE id=ANY($1::uuid[])',[[old,fresh]]);
         await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
         await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
+      }
+    });
+    await t.test('quarterly calendar still allows booking after four completed visits in the first month',async()=>{
+      const pkg=randomUUID(),purchase=randomUUID();
+      const visits:string[]=[];
+      const requestKeys=Array.from({length:9},()=>randomUUID());
+      try{
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price) VALUES($1,'Quarterly calendar fixture',4,3,100)",[pkg]);
+        await db.query(`INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months,status,period_start,period_end)
+          VALUES($1,$2,$3,12,12,3,'active',NOW()-INTERVAL '14 days',NOW()-INTERVAL '14 days'+INTERVAL '3 months')`,[purchase,customer,pkg]);
+        await db.query("INSERT INTO payments(customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,'manual','paid',1200,NOW()-INTERVAL '14 days')",[customer,purchase]);
+        const usage=await refreshPackageUsage(db,purchase);
+        await db.query(`INSERT INTO service_orders(customer_id,customer_package_id,usage_period_id,scheduled_date,start_time,end_time,estimated_duration_minutes,status)
+          SELECT $1,$2,$3,(NOW() AT TIME ZONE 'Asia/Almaty')::date-offset_days,'10:00','12:00',120,'completed'
+          FROM generate_series(1,4) AS offset_days`,[customer,purchase,usage.periods[0].id]);
+        await db.query('UPDATE customer_packages SET available_cleanings=8 WHERE id=$1',[purchase]);
+        const authHeader='Bearer '+signAccessToken({id:customer,role:'customer',phone:'fixture'});
+        for(const [suffix,viewMonths] of [['',1],['?balance=full',3]] as const){
+          const legacy=await fetch(base+'/packages/my'+suffix,{headers:{Authorization:authHeader,'User-Agent':'Dart/3.12 (dart:io)'}});
+          assert.equal(legacy.status,200);
+          const row=((await legacy.json()) as any).data.find((item:any)=>item.id===purchase);
+          assert.equal(row.months,viewMonths);
+          assert.equal(row.billing_months,3);
+          assert.equal(row.total_cleanings,12);
+          assert.equal(row.available_cleanings,8);
+          assert.equal(row.completed_visits,4);
+          assert.equal(row.scheduled_visits,0);
+          if(!suffix){
+            // The installed legacy calendar divides the total by months and
+            // subtracts total minus available as its selected-visit count.
+            const legacyRemaining=Math.ceil(row.total_cleanings/row.months)-(row.total_cleanings-row.available_cleanings);
+            assert.equal(legacyRemaining,8);
+          }
+        }
+        for(const [index,key] of requestKeys.entries()){
+          const date=new Date(Date.now()+((index+2)*24+5)*3600000).toISOString().slice(0,10);
+          const booked=await request('/orders','POST',{customerPackageId:purchase,date,startTime:'10:00',idempotencyKey:key},true);
+          if(booked.status===201)visits.push(booked.json.data.order.id);
+          if(index<8)assert.equal(booked.status,201,JSON.stringify(booked.json));
+          else{
+            assert.equal(booked.status,400,JSON.stringify(booked.json));
+            assert.ok(['package_cleanings_used','no_cleanings_left'].includes(booked.json.code));
+          }
+        }
+        const stored=(await db.query('SELECT months,available_cleanings FROM customer_packages WHERE id=$1',[purchase])).rows[0];
+        assert.equal(stored.months,3);
+        assert.equal(stored.available_cleanings,0);
+      }finally{
+        await db.query('DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE target_id=ANY($1::text[]))',[visits]);
+        await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[visits]);
+        await db.query('DELETE FROM order_offers WHERE order_id=ANY($1::uuid[])',[visits]);
+        await db.query('DELETE FROM service_orders WHERE customer_package_id=$1',[purchase]);
+        await db.query('DELETE FROM api_idempotency WHERE user_id=$1 AND key=ANY($2::text[])',[customer,requestKeys]);
+        await db.query('DELETE FROM payments WHERE customer_package_id=$1',[purchase]);
+        await db.query('DELETE FROM customer_packages WHERE id=$1',[purchase]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
       }
     });
     await t.test('customer info receives the configured tier descriptions and thresholds',async()=>{
