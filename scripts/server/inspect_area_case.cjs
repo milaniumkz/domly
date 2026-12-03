@@ -5,21 +5,20 @@ const {Client}=require('pg');
  try{
   await db.query('BEGIN READ ONLY');
   const rows=(await db.query(`
-    SELECT encode(sha256(convert_to(q.id::text,'UTF8')),'hex') AS case_key,q.status,q.requested_area,q.created_at,
-      q.updated_at,a.area_invalidated_at,f.created_at AS attached_at,a.service_status,
-      f.owner_id=q.customer_id AS attached_owned,
-      f.created_at<a.area_invalidated_at AS stale_attachment,
-      (SELECT count(*)::int FROM customer_addresses x WHERE x.user_id=q.customer_id) AS addresses,
-      (SELECT count(*)::int FROM files n WHERE n.owner_id=q.customer_id AND n.created_at>=a.area_invalidated_at AND n.size_bytes>0) AS newer_uploads,
-      (SELECT count(*)::int FROM files n LEFT JOIN tech_files tf ON tf.file_id=n.id WHERE n.owner_id=q.customer_id
-        AND n.created_at>=a.area_invalidated_at AND n.size_bytes>0
-        AND (tf.document_type='technical_plan' OR n.object_key LIKE 'area_confirmations/%' OR n.object_key LIKE 'quality_checks/%')
-        AND NOT EXISTS(SELECT 1 FROM quality_check_requests x WHERE x.document_file_id=n.id)) AS ready_plans
-    FROM quality_check_requests q LEFT JOIN customer_addresses a ON a.id=q.address_id
-    LEFT JOIN files f ON f.id=q.document_file_id
-    WHERE q.status IN ('pending','scheduled')
-    ORDER BY q.created_at DESC,q.id DESC LIMIT 4
+    SELECT right(regexp_replace(u.phone,'[^0-9]','','g'),4) AS phone_tail,
+      (COALESCE(u.full_name,'') ~* '(test|тест|review|play|demo|демо)') AS appears_test,
+      r.status AS schedule_status,r.created_at,r.week_start,u.status AS account_status,
+      u.deleted_at IS NOT NULL AS deleted,p.verification_status,
+      (SELECT jsonb_agg(x.key) FROM jsonb_object_keys(u.settings) x(key)) AS setting_keys,
+      (SELECT count(*)::int FROM order_offers o WHERE o.cleaner_id=u.id) AS offers,
+      (SELECT count(*)::int FROM service_orders o WHERE o.cleaner_id=u.id AND o.status NOT IN ('completed','cancelled','canceled')) AS active_orders,
+      (SELECT count(*)::int FROM order_team_members m JOIN service_orders o ON o.id=m.order_id
+        WHERE m.cleaner_id=u.id AND o.status NOT IN ('completed','cancelled','canceled')) AS team_orders
+    FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id
+    LEFT JOIN cleaner_profiles p ON p.user_id=u.id
+    ORDER BY r.created_at DESC,r.id DESC LIMIT 8
   `)).rows;
-  console.log(JSON.stringify(rows));await db.query('ROLLBACK');
+  console.log(JSON.stringify(rows));
+  await db.query('ROLLBACK');
  }finally{await db.end();}
 })().catch(error=>{console.error(error.code??'audit_failed');process.exitCode=1;});
