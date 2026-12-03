@@ -2036,6 +2036,12 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                       cleanerPhotoUrl: target['cleanerPhotoUrl']
                                           ?.toString())),
                                   const SizedBox(height: 12),
+                                  DomlyPrimaryButton(
+                                    label: 'Связаться с техподдержкой'.tr(),
+                                    icon: Icons.chat_outlined,
+                                    onPressed: () => _openSupportWhatsApp(context),
+                                  ),
+                                  const SizedBox(height: 12),
                                   CustomerPackageBalances(packages: subscriptions,
                                     onOpen: (package) => _runProtectedAction(() => Navigator.pushNamed(context, '/client/package-calendar',arguments:{'subscriptionId':package['id']})),
                                     onBuy: () => _runProtectedAction(() => Navigator.pushNamed(context,'/client/calculator'))),
@@ -2048,6 +2054,21 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                   const SizedBox(height: 12),
                                   const _CompanyPromotionsSection(),
                                 ])))))));
+  }
+
+  Future<void> _openSupportWhatsApp(BuildContext context) async {
+    final uri = Uri.https('wa.me', '/77011120695');
+    var opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Не удалось открыть ссылку. Попробуйте позже.'.tr()),
+      ));
+    }
   }
 
   Widget _cleaningStartPrompt(Map<String, dynamic> order) {

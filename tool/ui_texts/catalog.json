@@ -10935,6 +10935,13 @@
     ]
   },
   {
+    "key": "t_a4626163fd9ef3cb",
+    "source": "Связаться с техподдержкой",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
     "key": "t_ec89fe2f92ef10fa",
     "source": "Сделайте селфи. После проверки оно будет вашим фото профиля и будет видно заказчику назначенной уборки.",
     "locations": [
