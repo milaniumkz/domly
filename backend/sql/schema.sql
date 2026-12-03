@@ -1765,6 +1765,26 @@ $$;
 DROP TRIGGER IF EXISTS isolate_store_review ON service_orders;
 CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id,cleaner_id ON service_orders
   FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+CREATE OR REPLACE FUNCTION domly_reject_store_review_order_dispatch()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF (to_jsonb(NEW)->>'cleaner_id') IS NOT NULL AND EXISTS (
+    SELECT 1 FROM service_orders o JOIN app_users u ON u.id=o.customer_id
+    WHERE o.id=NEW.order_id AND u.store_review_only
+  ) THEN
+    RAISE EXCEPTION USING ERRCODE='PZ007',MESSAGE='Store review orders cannot be dispatched';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS isolate_store_review_order ON order_offers;
+CREATE TRIGGER isolate_store_review_order BEFORE INSERT OR UPDATE OF order_id,cleaner_id ON order_offers
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_order_dispatch();
+DROP TRIGGER IF EXISTS isolate_store_review_order ON order_team_members;
+CREATE TRIGGER isolate_store_review_order BEFORE INSERT OR UPDATE OF order_id,cleaner_id ON order_team_members
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_order_dispatch();
+
 DROP TRIGGER IF EXISTS isolate_store_review ON order_offers;
 CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF cleaner_id ON order_offers
   FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
@@ -2183,3 +2203,7 @@ CREATE TABLE IF NOT EXISTS admin_notice_reviews (
 );
 
 ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS manual_dispatch BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Release any capacity tentatively held before an account was marked for review.
+UPDATE service_orders o SET manual_dispatch=TRUE
+FROM app_users u WHERE u.id=o.customer_id AND u.store_review_only AND NOT o.manual_dispatch;

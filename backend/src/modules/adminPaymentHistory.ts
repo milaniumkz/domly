@@ -11,7 +11,7 @@ export async function adminPaymentHistory(db: Database, query: Record<string, un
     throw new ApiError(400, 'invalid_request', 'Проверьте параметры списка платежей.');
   }
   const values: unknown[] = [tab, limit];
-  const filters: string[] = [];
+  const filters = ['u.store_review_only IS NOT TRUE'];
   for (const [key, comparison] of [['dateFrom','>='],['dateTo','<=']]) {
     if (!query[key]) continue;
     const date = new Date(String(query[key]));

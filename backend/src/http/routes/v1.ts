@@ -359,7 +359,8 @@ export function buildV1Router(deps: {
     if (!payment) return null;
     if (payment.status && payment.status !== 'paid') return payment;
     // Serialize with bonus debit/cancellation without acquiring a second pool connection.
-    await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE', [payment.customer_id]);
+    const owner=first((await deps.db.query('SELECT id,store_review_only FROM app_users WHERE id=$1 FOR UPDATE',[payment.customer_id])).rows);
+    if(owner?.store_review_only)return payment;
     if(payment.customer_package_id && (await deps.db.query(
       "SELECT 1 FROM customer_packages WHERE id=$1 AND purchase_config ? 'checkoutOrderId'",[payment.customer_package_id],
     )).rows.length)await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
@@ -2866,7 +2867,8 @@ export function buildV1Router(deps: {
 
   router.post('/payments/:id/kaspi-invoice', auth(['customer', 'admin', 'superadmin']), asyncHandler(async (req, res) => {
     const payment = first((await deps.db.query(
-      `SELECT * FROM payments WHERE id=$1 AND (customer_id=$2 OR $3::boolean)`,
+      `SELECT * FROM payments WHERE id=$1 AND (customer_id=$2 OR $3::boolean)
+       AND NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id=payments.customer_id AND u.store_review_only)`,
       [req.params.id, req.user!.id, ['admin','superadmin'].includes(req.user!.role)],
     )).rows);
     if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
@@ -2902,7 +2904,8 @@ export function buildV1Router(deps: {
   router.post('/payments/:id/bcc-session', auth(['customer']), asyncHandler(async (req, res) => {
     if (!bccReady()) throw new ApiError(503, 'online_payment_unavailable', 'Онлайн-оплата пока недоступна. Выберите Kaspi.kz.');
     const payment = first((await deps.db.query(
-      `SELECT * FROM payments WHERE id=$1 AND customer_id=$2`,
+      `SELECT * FROM payments WHERE id=$1 AND customer_id=$2
+       AND NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id=payments.customer_id AND u.store_review_only)`,
       [req.params.id, req.user!.id],
     )).rows);
     if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
@@ -3159,6 +3162,7 @@ export function buildV1Router(deps: {
        LEFT JOIN app_users u ON u.id=p.customer_id
        LEFT JOIN service_orders o ON o.id=p.order_id
        LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id
+       WHERE u.store_review_only IS NOT TRUE
        ORDER BY p.created_at DESC LIMIT $1 OFFSET $2`,
       [limit, offset],
     )).rows);
@@ -5101,6 +5105,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
       LEFT JOIN customer_addresses ca ON ca.id=o.address_id`, 'c.created_at DESC');
   }
   if (section === 'orders') {
+    filters.push('cu.store_review_only IS NOT TRUE');
     addCommon('o', ['o.numeric_id::text', 'cu.full_name', 'cu.phone', 'cl.full_name', 'cl.phone', 'ca.street', 'ca.house']);
     return done(
       `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
@@ -5124,6 +5129,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
     );
   }
   if (section === 'packagePurchases') {
+    filters.push('cu.store_review_only IS NOT TRUE');
     addCommon('cp',['cu.full_name','cu.phone','pkg.name_ru']);
     return done(`SELECT cp.*, cp.id AS customer_package_id, 'package_purchase' AS view_kind,
       cu.full_name AS customer_name,cu.phone AS customer_phone,pkg.name_ru AS package_name_ru,
@@ -5138,6 +5144,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
       'cp.created_at DESC,cp.id DESC');
   }
   if (section === 'payments') {
+    filters.push('u.store_review_only IS NOT TRUE');
     addCommon('p', ['p.numeric_id::text', 'u.full_name', 'u.phone', 'o.numeric_id::text', 'pkg.name_ru']);
     return done(
       `SELECT p.*, approver.full_name AS approved_by_name, u.full_name AS customer_name, u.phone AS customer_phone,
@@ -5154,6 +5161,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
     );
   }
   if (section === 'preorders') {
+    filters.push('u.store_review_only IS NOT TRUE');
     addCommon('pr', ['u.full_name', 'u.phone', 'pkg.name_ru', 'ca.street', 'ca.house']);
     return done(
       `SELECT pr.*, u.full_name AS customer_name, u.phone AS customer_phone,
