@@ -1703,6 +1703,14 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           context, pkg!['id'].toString(),
         );
         if (!mounted || selectedBooking == null) return;
+      } else if (pkg?['bookBeforePayment'] == true) {
+        selectedBooking = await showSingleCleaningBookingPicker(
+          context,
+          packageId: pkg!['id'].toString(),
+          addressId: profile['addressId']?.toString(),
+          addons: _selectedAddonsDetailed(),
+        );
+        if (!mounted || selectedBooking == null) return;
       }
       final paymentSelection = await showPaymentMethodOptionsDialog(
         context,

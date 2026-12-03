@@ -18,12 +18,16 @@ export function isManuallyDispatchedCleaning(pkg: any): boolean {
   return isPostRenovation(pkg) || pkg?.features?.systemKey === 'general_cleaning';
 }
 
+export function isSingleCleaning(pkg: any): boolean {
+  return Number(pkg?.cleaning_count)===1 && Number(pkg?.months)===1 && !isManuallyDispatchedCleaning(pkg);
+}
+
 export function packageAllowsAddons(pkg: any): boolean {
   return !isManuallyDispatchedCleaning(pkg) && pkg.features?.allowAddons !== false;
 }
 
 export function publicCatalogPackage(pkg: any) {
-  return {...pkg, features: {...pkg.features, allowAddons: packageAllowsAddons(pkg), ...(Number(pkg.months)===3?{allowEarlyUsage:true,monthlyUnusedCleaningsExpire:true}:{}), ...(isPostRenovation(pkg) ? {minutesPerM2:25, minimumBookingLeadHours:24} : {}), ...(isManuallyDispatchedCleaning(pkg) ? {minimumBookingLeadDays:2} : {})}, consentVersion: packageConsentVersion(pkg)};
+  return {...pkg, features: {...pkg.features, ...(isSingleCleaning(pkg) ? {bookBeforePayment:true} : {}), allowAddons: packageAllowsAddons(pkg), ...(Number(pkg.months)===3?{allowEarlyUsage:true,monthlyUnusedCleaningsExpire:true}:{}), ...(isPostRenovation(pkg) ? {minutesPerM2:25, minimumBookingLeadHours:24} : {}), ...(isManuallyDispatchedCleaning(pkg) ? {minimumBookingLeadDays:2} : {})}, consentVersion: packageConsentVersion(pkg)};
 }
 
 export function acceptPackageTerms(pkg: any, version: unknown) {

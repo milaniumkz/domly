@@ -1067,6 +1067,14 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
           context, package['id'].toString(),
         );
         if (!mounted || selectedBooking == null) return;
+      } else if (package['bookBeforePayment'] == true) {
+        selectedBooking = await showSingleCleaningBookingPicker(
+          context,
+          packageId: package['id'].toString(),
+          addressId: (apartment?['addressId'] ?? _latestProfile['addressId'])?.toString(),
+          addons: const [],
+        );
+        if (!mounted || selectedBooking == null) return;
       }
       final paymentSelection = isDebugAutoSubmit
           ? const DomlyPaymentSelection(

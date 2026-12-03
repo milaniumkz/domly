@@ -2202,6 +2202,54 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[workers]);
       }
     });
+    await t.test('single cleaning previews real slots, holds one before payment and confirms the same visit',async()=>{
+      const address=randomUUID(),pkg=randomUUID(),worker=randomUUID();
+      const day=new Date(Date.now()+77*3600000).toISOString().slice(0,10);
+      try{
+        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area,verified_area) VALUES($1,$2,'Астана','Single booking','1',50,50)",[address,customer]);
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price) VALUES($1,'Single checkout fixture',1,1,1200)",[pkg]);
+        await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'cleaner','approved')",[worker,'single-checkout-'+worker]);
+        await db.query("INSERT INTO cleaner_profiles(user_id,verification_status) VALUES($1,'approved')",[worker]);
+        await approvedFixtureShift(worker,day,'10:00','18:00');
+        const options='/packages/'+pkg+'/booking-options?date='+day+'&addressId='+address;
+        const slots=await request(options,'GET',undefined,true);
+        assert.equal(slots.status,200,JSON.stringify(slots.json));
+        assert.ok(slots.json.data.slots.some((slot:any)=>slot.startTime==='10:00'));
+        const body={packageId:pkg,addressId:address,provider:'manual',selectedBooking:{date:day,startTime:'10:00'}};
+        const first=await request('/packages/purchase','POST',body,true);
+        assert.equal(first.status,200,JSON.stringify(first.json));
+        const payment=first.json.data.payment;
+        const visit=(await db.query('SELECT * FROM service_orders WHERE customer_package_id=$1',[payment.customer_package_id])).rows[0];
+        assert.equal(visit.status,'pending_payment');
+        assert.equal((await db.query('SELECT cleaner_id FROM order_team_members WHERE order_id=$1',[visit.id])).rows[0].cleaner_id,worker);
+        assert.equal((await db.query('SELECT COUNT(*)::int n FROM order_offers WHERE order_id=$1',[visit.id])).rows[0].n,0);
+        const orders=await request('/orders','GET',undefined,true);
+        assert.ok(orders.json.data.some((order:any)=>order.id===payment.id && order.view_kind==='package_purchase'));
+        assert.ok(!orders.json.data.some((order:any)=>order.id===visit.id));
+        const blocked=await request('/packages/purchase','POST',body,true);
+        assert.equal(blocked.status,409,JSON.stringify(blocked.json));
+        assert.equal((await db.query('SELECT COUNT(*)::int n FROM customer_packages WHERE package_id=$1',[pkg])).rows[0].n,1);
+        const confirmed=await request('/payments/'+payment.id+'/confirm','POST',{});
+        assert.equal(confirmed.status,200,JSON.stringify(confirmed.json));
+        const paid=(await db.query('SELECT id,status FROM service_orders WHERE customer_package_id=$1',[payment.customer_package_id])).rows;
+        assert.deepEqual(paid,[{id:visit.id,status:'pending_assignment'}]);
+        assert.equal((await db.query("SELECT COUNT(*)::int n FROM order_offers WHERE order_id=$1 AND status='offered'",[visit.id])).rows[0].n,1);
+        const cancellation=await request('/packages/purchase','POST',{...body,selectedBooking:{date:day,startTime:'16:00'}},true);
+        assert.equal(cancellation.status,200,JSON.stringify(cancellation.json));
+        const secondPayment=cancellation.json.data.payment;
+        assert.equal((await request('/payments/'+secondPayment.id+'/cancel-purchase','POST',{},true)).status,200);
+        assert.equal((await db.query('SELECT status FROM service_orders WHERE customer_package_id=$1',[secondPayment.customer_package_id])).rows[0].status,'cancelled');
+      }finally{
+        await db.query("DELETE FROM notifications WHERE target_id IN (SELECT id::text FROM service_orders WHERE package_id=$1 UNION SELECT p.id::text FROM payments p JOIN customer_packages cp ON cp.id=p.customer_package_id WHERE cp.package_id=$1)",[pkg]);
+        await db.query('DELETE FROM payment_events WHERE payment_id IN (SELECT p.id FROM payments p JOIN customer_packages cp ON cp.id=p.customer_package_id WHERE cp.package_id=$1)',[pkg]);
+        await db.query('DELETE FROM payments WHERE customer_package_id IN (SELECT id FROM customer_packages WHERE package_id=$1)',[pkg]);
+        await db.query('DELETE FROM service_orders WHERE package_id=$1',[pkg]);
+        await db.query('DELETE FROM customer_packages WHERE package_id=$1',[pkg]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+        await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
+        await db.query('DELETE FROM app_users WHERE id=$1',[worker]);
+      }
+    });
     for(const systemKey of ['post_renovation','general_cleaning']) await t.test(`${systemKey} uses four starts from the day after tomorrow with manual dispatch`,async()=>{
       const pkg=randomUUID(),address=randomUUID(),purchase=randomUUID();let visit='';
       try{

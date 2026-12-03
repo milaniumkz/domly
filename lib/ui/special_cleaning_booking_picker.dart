@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../localization/translation_controller.dart';
@@ -42,4 +44,61 @@ Future<({String date, String startTime})?> showSpecialCleaningBookingPicker(
   );
   if (time == null) return null;
   return (date: day.toIso8601String().split('T').first, startTime: time);
+}
+
+Future<({String date, String startTime})?> showSingleCleaningBookingPicker(
+  BuildContext context, {
+  required String packageId,
+  String? addressId,
+  List<Map<String, dynamic>> addons = const [],
+}) async {
+  final api = BackendApiService.instance;
+  final path = '/packages/${Uri.encodeComponent(packageId)}/booking-options';
+  final options = await api.getMap(path);
+  if (!context.mounted) return null;
+  final first = DateTime.parse(options['firstDate'] as String);
+  final last = DateTime.parse(options['lastDate'] as String);
+  var selectedDay = first;
+  while (context.mounted) {
+    final day = await showDatePicker(
+      context: context,
+      helpText: 'Выберите дату уборки'.tr(),
+      initialDate: selectedDay,
+      firstDate: first,
+      lastDate: last,
+    );
+    if (!context.mounted || day == null) return null;
+    selectedDay = day;
+    final date = day.toIso8601String().split('T').first;
+    final result = await api.getMap(path, query: {
+      'date': date,
+      if (addressId != null && addressId.isNotEmpty) 'addressId': addressId,
+      if (addons.isNotEmpty) 'addonsDetailed': jsonEncode(addons),
+    });
+    if (!context.mounted) return null;
+    final slots = (result['slots'] as List? ?? const []).whereType<Map>();
+    final time = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text((slots.isEmpty
+                ? 'На эту дату нет свободного времени'
+                : 'Выберите время уборки')
+            .tr()),
+        children: [
+          for (final slot in slots)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, slot['startTime']),
+              child: Text("${slot['startTime']} – ${slot['endTime']}"),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, ''),
+            child: Text('Выбрать другую дату'.tr()),
+          ),
+        ],
+      ),
+    );
+    if (time == null) return null;
+    if (time.isNotEmpty) return (date: date, startTime: time);
+  }
+  return null;
 }
