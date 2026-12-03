@@ -3921,6 +3921,7 @@ export function buildV1Router(deps: {
         `UPDATE notifications SET read_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING *`,
         [req.params.id, req.user!.id],
       );
+      void deps.notifications.syncIosBadge(req.user!.id);
       ok(res, first(updatedRows.rows));
       return;
     }
@@ -3932,6 +3933,7 @@ export function buildV1Router(deps: {
       [req.params.id, req.user!.id],
     );
     const read = first(readRows.rows);
+    void deps.notifications.syncIosBadge(req.user!.id);
     ok(res, { ...notification, read_at: (read as any)?.read_at ?? new Date().toISOString() });
   }));
 
@@ -3952,6 +3954,7 @@ export function buildV1Router(deps: {
        RETURNING notification_id`,
       [req.user!.id, req.user!.role],
     )).rows;
+    void deps.notifications.syncIosBadge(req.user!.id);
     ok(res, { updated: userRows.length + roleRows.length });
   }));
 

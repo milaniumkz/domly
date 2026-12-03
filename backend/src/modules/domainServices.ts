@@ -1,7 +1,7 @@
 import {readExpiryPromotion} from './packageExpiryPromotion';
 import {teamOffers,assignTeamMember} from './cleaningTeam';
 import {cleanerSlotAllowedSql,orderAreaSql,assertCleanerCapacity} from './cleanerCapacity';
-import {translateKazakh,sendLocalizedPush} from '../localization';
+import {translateKazakh,sendLocalizedPush,unreadCountForUserSql} from '../localization';
 import {scheduleSignupFollowup, scheduleCheckoutFollowup} from './moonAi';
 import { Queryable } from '../domain/repositories/UnitOfWork';
 import { referralDiscount } from './referrals';
@@ -160,6 +160,22 @@ export interface NotificationInput {
 
 export class NotificationService {
   constructor(private readonly db: Database, private readonly fcm: FcmService, private readonly queues?: { cleanerAlarms?: { add: Function } }) {}
+
+  async syncIosBadge(userId: string) {
+    try {
+      const result = first((await this.db.query<{tokens:string[];badge:number}>(`
+        SELECT ARRAY(SELECT token FROM device_tokens WHERE user_id=u.id AND enabled AND platform='ios') AS tokens,
+          (${unreadCountForUserSql}) AS badge
+        FROM app_users u WHERE u.id=$1 AND u.deleted_at IS NULL AND u.status<>'blocked'`,[userId])).rows);
+      if (!result?.tokens.length) return;
+      const sent = await this.fcm.sendIosBadge(result.tokens,result.badge);
+      if (sent.invalidTokens?.length) {
+        await this.db.query('UPDATE device_tokens SET enabled=FALSE,updated_at=NOW() WHERE token=ANY($1::text[])',[sent.invalidTokens]);
+      }
+    } catch (_) {
+      console.warn('[notifications] iOS badge sync failed');
+    }
+  }
 
   private async cleanerAlarmDelayMs(): Promise<number> {
     const rows = (await this.db.query<{ key: string; value: any }>(
