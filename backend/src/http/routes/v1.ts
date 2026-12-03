@@ -3572,18 +3572,18 @@ export function buildV1Router(deps: {
          AND status IN ('pending','scheduled') ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
         [req.user!.id, req.body.addressId ?? null],
       )).rows);
-      if (existing?.document_file_id) return {row: existing, notify: false};
-      let fileId: string | null = null;
-      if (req.body.fileId || req.body.fileUrl) {
-        const file = first((await tx.query(
-          req.body.fileId
-            ? "SELECT id FROM files WHERE id=$1 AND owner_id=$2 AND (mime_type LIKE 'image/%' OR mime_type='application/pdf') AND size_bytes>0"
-            : "SELECT id FROM files WHERE public_url=$1 AND owner_id=$2 AND (mime_type LIKE 'image/%' OR mime_type='application/pdf') AND size_bytes>0",
-          [req.body.fileId ?? req.body.fileUrl, req.user!.id],
-        )).rows) as { id: string } | undefined;
-        if (!file) throw new ApiError(404, 'file_not_found', 'Загрузите фото повторно.');
-        fileId = file.id;
-      }
+      const file = first((await tx.query<{id:string;current_document:boolean}>(
+        `SELECT f.id,(a.area_invalidated_at IS NULL OR f.created_at>=a.area_invalidated_at) AS current_document
+         FROM files f LEFT JOIN customer_addresses a ON a.id=$3::uuid
+         WHERE ${req.body.fileId ? 'f.id=$1' : 'f.public_url=$1'} AND f.owner_id=$2
+           AND (f.mime_type LIKE 'image/%' OR f.mime_type='application/pdf') AND f.size_bytes>0`,
+        [req.body.fileId ?? req.body.fileUrl, req.user!.id, req.body.addressId ?? null],
+      )).rows);
+      if (!file) throw new ApiError(404, 'file_not_found', 'Загрузите фото повторно.');
+      if (!file.current_document) throw new ApiError(409,'address_area_reverification_required',
+        'Загрузите технический план для текущего адреса.');
+      const fileId = file.id;
+      if (existing?.document_file_id===fileId) return {row: existing, notify: false};
       const rejected=(await tx.query(`SELECT 1 FROM quality_check_requests WHERE customer_id=$1
         AND address_id IS NOT DISTINCT FROM $2::uuid AND status='rejected' AND document_file_id=$3 LIMIT 1`,
         [req.user!.id,req.body.addressId??null,fileId])).rows.length;

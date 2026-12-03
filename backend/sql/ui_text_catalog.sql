@@ -1528,6 +1528,7 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_8080010c5e7d7edf','Светлая','Жарық','Светлая','["lib/screens/client/settings_screen.dart"]'::jsonb),
 ('t_222b21fa7f73980e','Сводка выплат','Төлем туралы қорытынды','Сводка выплат','["lib/screens/cleaner/cleaner_earnings_screen.dart"]'::jsonb),
 ('t_f5bb042556150f74','Сводка по выполненным уборкам за период.','Кезеңдегі аяқталған тазалау жұмыстарының қорытындысы.','Сводка по выполненным уборкам за период.','["lib/screens/cleaner/cleaner_order_history_screen.dart"]'::jsonb),
+('t_a4626163fd9ef3cb','Связаться с техподдержкой','Техникалық қолдауға хабарласу','Связаться с техподдержкой','["lib/screens/client/client_home_screen.dart"]'::jsonb),
 ('t_ec89fe2f92ef10fa','Сделайте селфи. После проверки оно будет вашим фото профиля и будет видно заказчику назначенной уборки.','Селфи түсіріңіз. Тексеруден кейін ол профиль суретіңіз болады және тағайындалған тазалаудың тапсырыс берушісіне көрінеді.','Сделайте селфи. После проверки оно будет вашим фото профиля и будет видно заказчику назначенной уборки.','["lib/screens/cleaner/cleaner_verification_screen.dart"]'::jsonb),
 ('t_fc39fe978f72bcfa','Сделать снимок','Фотоға түсіру','Сделать снимок','["lib/screens/client/area_confirmation_screen.dart"]'::jsonb),
 ('t_5d5d2ea20a2583d5','Сегодня','Бүгін','Сегодня','["lib/screens/cleaner/cleaner_dashboard_screen.dart","lib/screens/cleaner/cleaner_earnings_screen.dart"]'::jsonb),

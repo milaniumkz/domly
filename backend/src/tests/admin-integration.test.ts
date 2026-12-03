@@ -2296,7 +2296,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       }
     });
     await t.test('area submissions require an owned plan, become visible and notify once without approving implicitly',async()=>{
-      const address=randomUUID(),document=randomUUID();let check='';
+      const address=randomUUID(),document=randomUUID(),replacement=randomUUID();let check='';
       try {
         await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Queue Test','1',90)",[address,customer]);
         const missing=await request('/quality-checks/from-file','POST',{addressId:address,actualArea:90},true);
@@ -2318,9 +2318,21 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const rows=(await db.query("SELECT * FROM notifications WHERE target_type='quality_check' AND target_id=$1 AND role='superadmin'",[check])).rows;
         assert.equal(rows.length,1);assert.equal(rows[0].body_ru,'Клиент отправил документы на проверку площади.');
         assert.equal((await db.query('SELECT verified_area FROM customer_addresses WHERE id=$1',[address])).rows[0].verified_area,null);
+        await db.query("UPDATE customer_addresses SET area_invalidated_at=NOW()+INTERVAL '1 second' WHERE id=$1",[address]);
+        const old=await request('/quality-checks/from-file','POST',{addressId:address,actualArea:90,fileId:document},true);
+        assert.equal(old.status,409);
+        assert.equal(old.json.code,'address_area_reverification_required');
+        await db.query("INSERT INTO files(id,owner_id,bucket,object_key,mime_type,size_bytes,created_at) VALUES($1,$2,'test',$3,'image/jpeg',10,NOW()+INTERVAL '2 seconds')",[replacement,customer,'queue-test-'+replacement]);
+        const updated=await request('/quality-checks/from-file','POST',{addressId:address,actualArea:91,fileId:replacement},true);
+        assert.equal(updated.status,201,JSON.stringify(updated.json));
+        assert.equal(updated.json.data.request.id,check);
+        assert.equal(updated.json.data.request.document_file_id,replacement);
+        const approved=await request('/admin/quality-checks/'+check+'/approve','POST',{approvedArea:91});
+        assert.equal(approved.status,200,JSON.stringify(approved.json));
+        assert.equal((await db.query('SELECT verified_area FROM customer_addresses WHERE id=$1',[address])).rows[0].verified_area,'91.00');
       } finally {
         if(check) {await db.query('DELETE FROM notifications WHERE target_id=$1',[check]);await db.query('DELETE FROM quality_check_requests WHERE id=$1',[check]);}
-        await db.query('DELETE FROM files WHERE id=$1',[document]);await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
+        await db.query('DELETE FROM files WHERE id=ANY($1::uuid[])',[[document,replacement]]);await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
       }
     });
     await t.test('approved bot plans remain readable in list and details and never mix customer or request evidence',async()=>{
