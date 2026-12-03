@@ -1754,7 +1754,8 @@ CREATE OR REPLACE FUNCTION domly_reject_store_review_participant()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM app_users WHERE store_review_only
-    AND id IN ((to_jsonb(NEW)->>'customer_id')::uuid,(to_jsonb(NEW)->>'cleaner_id')::uuid)) THEN
+    AND id IN ((to_jsonb(NEW)->>'customer_id')::uuid,(to_jsonb(NEW)->>'cleaner_id')::uuid,
+               (to_jsonb(NEW)->>'user_id')::uuid)) THEN
     RAISE EXCEPTION USING ERRCODE='PZ007',MESSAGE='Store review accounts cannot participate in live orders';
   END IF;
   RETURN NEW;
@@ -1782,6 +1783,16 @@ CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id ON cu
 
 DROP TRIGGER IF EXISTS isolate_store_review ON quality_check_requests;
 CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id ON quality_check_requests
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+
+DROP TRIGGER IF EXISTS isolate_store_review ON service_address_requests;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id ON service_address_requests
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON house_waitlist;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF user_id ON house_waitlist
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON payouts;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF cleaner_id ON payouts
   FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
 
 UPDATE notifications n SET read_at=NOW()
