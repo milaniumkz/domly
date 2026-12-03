@@ -1,3 +1,4 @@
+import {adminFinanceRouter} from './adminFinance';
 import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
 import {adminPushCampaignRouter} from '../../modules/adminPushCampaigns';
 import {cleanerWorkloadRouter} from './cleanerWorkload';
@@ -407,7 +408,7 @@ export function buildV1Router(deps: {
     if (payment.order_id) {
       await deps.db.query(`UPDATE service_orders SET status=CASE WHEN status='pending_payment' THEN CASE WHEN cleaner_id IS NULL THEN 'pending_assignment' ELSE 'assigned' END ELSE status END, payable_amount=0, updated_at=NOW() WHERE id=$1 AND status<>'cancelled'`, [payment.order_id]);
       await deps.db.query(`UPDATE checklist_reports SET requirements_initialized=FALSE WHERE order_id=$1 AND NOT EXISTS(SELECT 1 FROM order_team_members tm WHERE tm.order_id=$1 AND tm.cleaner_id=checklist_reports.cleaner_id AND tm.status='completed')`,[payment.order_id]);
-      await deps.db.query(`UPDATE order_addons SET payment_status='paid' WHERE order_id=$1 AND payment_status='pending' AND paid_separately=FALSE AND requires_customer_approval IS DISTINCT FROM TRUE`, [payment.order_id]);
+      await deps.db.query(`UPDATE order_addons SET payment_status='paid',settled_payment_id=$2 WHERE order_id=$1 AND payment_status='pending' AND paid_separately=FALSE AND requires_customer_approval IS DISTINCT FROM TRUE`, [payment.order_id,payment.id]);
       const assigned = first<any>((await deps.db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[payment.order_id])).rows);
       if (!assigned?.cleaner_id) await offerNextCleanerAndNotify(payment.order_id);
     }
@@ -2542,6 +2543,7 @@ export function buildV1Router(deps: {
   router.use(adminPushCampaignRouter(deps.db));
   router.use(cleanerWorkloadRouter(deps.db));
   router.use(customerCrmRouter(deps.db));
+  router.use(adminFinanceRouter(deps.db));
   router.use(botOrderingRouter(deps.db,{purchasePackage,createOrder,availableSlots,verifyPayment:async(payment:any)=>{
     if(payment.provider==='bcc'){
       const result=await reconcileBccPayment(deps.db,deps.paymentGateway,payment);
@@ -2898,7 +2900,7 @@ export function buildV1Router(deps: {
     }
     const updated = first((await deps.db.query(
       `UPDATE payments SET status='refunded', payload=payload || $2::jsonb, updated_at=NOW() WHERE id=$1 RETURNING *`,
-      [payment.id, { refund: provider, refundReason: req.body.reason ?? null, refundedBy: req.user?.id }],
+      [payment.id, { refund: provider, refundAmount: amount, refundReason: req.body.reason ?? null, refundedBy: req.user?.id }],
     )).rows);
     await recordPaymentEvent(deps.db, {
       paymentId: payment.id,

@@ -836,6 +836,9 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS applied_at TIMESTAMPTZ;
+ALTER TABLE order_addons ADD COLUMN IF NOT EXISTS settled_payment_id UUID REFERENCES payments(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_order_addons_order_id ON order_addons(order_id);
+CREATE INDEX IF NOT EXISTS idx_payments_order_id ON payments(order_id) WHERE order_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS payment_events (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -849,6 +852,8 @@ CREATE TABLE IF NOT EXISTS payment_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (provider, idempotency_key)
 );
+
+CREATE INDEX IF NOT EXISTS idx_payment_events_refunds ON payment_events(payment_id,created_at DESC) WHERE event_type='refund_requested' AND status='refunded';
 
 ALTER TABLE preorders ADD COLUMN IF NOT EXISTS payment_id UUID REFERENCES payments(id);
 
