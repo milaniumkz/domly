@@ -12,7 +12,11 @@ async function customerHistory(tx) {
       SELECT 1 FROM regexp_split_to_table(lower(trim(u.full_name)), '[[:space:]]+') AS word1
       CROSS JOIN regexp_split_to_table(lower(trim(u.full_name)), '[[:space:]]+') AS word2
       WHERE encode(sha256(convert_to(word1 || ' ' || word2,'UTF8')),'hex') = $1
-    ))`, [process.env.CUSTOMER_NAME_HASH]);
+    ) OR (EXISTS (
+      SELECT 1 FROM regexp_split_to_table(lower(trim(u.full_name)), '[[:space:]]+') AS word
+      WHERE encode(sha256(convert_to(word,'UTF8')),'hex')=$1
+    ) AND EXISTS (SELECT 1 FROM customer_addresses a WHERE a.user_id=u.id AND (a.area=93 OR a.verified_area=93))))
+    `, [process.env.CUSTOMER_NAME_HASH]);
   if (customers.length !== 1) return { matchCount: customers.length };
 
   const { id, ...customer } = customers[0];
@@ -56,7 +60,7 @@ async function customerHistory(tx) {
     WHERE encode(sha256(convert_to(regexp_replace(phone,'[^0-9]','','g'),'UTF8')),'hex')=$1
       AND received_at >= $2 AND received_at < $3 ORDER BY received_at`, [process.env.CUSTOMER_NAME_HASH,start,end]);
   const periods = (await tx.query('SELECT pp.* FROM customer_package_periods pp JOIN customer_packages cp ON cp.id=pp.customer_package_id WHERE cp.customer_id=$1',[id])).rows;
-  return { matchCount: 1, packages, orders, periods, checkoutAttempts };
+  return { matchCount: 1, customer, packages, orders, periods, checkoutAttempts };
 }
 
 function encrypt(report) {
