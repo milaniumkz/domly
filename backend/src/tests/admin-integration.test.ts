@@ -85,6 +85,35 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       }
     });
 
+    await t.test('prior reviewer bookings and payments are excluded from live reports',async()=>{
+      const reviewer=randomUUID(),order=randomUUID(),payment=randomUUID(),day='2048-05-08';
+      try{
+        await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'customer','approved')",[reviewer,'store-history-'+reviewer]);
+        await db.query("INSERT INTO service_orders(id,customer_id,scheduled_date,start_time,end_time,status) VALUES($1,$2,$3,'10:00','11:00','pending_payment')",[order,reviewer,day]);
+        await db.query("INSERT INTO payments(id,order_id,customer_id,provider,status,amount,paid_at) VALUES($1,$2,$3,'bcc','paid',1200,$4::date)",[payment,order,reviewer,day]);
+        await db.query('UPDATE app_users SET store_review_only=TRUE WHERE id=$1',[reviewer]);
+        await assert.rejects(db.query("INSERT INTO order_offers(order_id,cleaner_id,expires_at) VALUES($1,$2,NOW()+INTERVAL '1 hour')",[order,cleaner]),{code:'PZ007'});
+        const calendar=await request('/admin/calendar?from='+day+'&to='+day);
+        assert.equal(calendar.status,200);
+        assert.ok(!calendar.json.data.orders.some((row:any)=>row.id===order));
+        for(const path of ['/admin/orders','/admin/payments','/payments']){
+          const list=await request(path);
+          assert.equal(list.status,200);
+          assert.ok(!list.json.data.some((row:any)=>[order,payment].includes(row.id)));
+        }
+        const history=await request('/admin/payment-history?search='+payment);
+        assert.equal(history.status,200);
+        assert.deepEqual(history.json.data.items,[]);
+        const finance=await request('/admin/finance?metric=gross&from='+day+'&to='+day);
+        assert.equal(finance.status,200);
+        assert.deepEqual(finance.json.data.items,[]);
+      }finally{
+        await db.query('DELETE FROM payments WHERE id=$1',[payment]);
+        await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+        await db.query('DELETE FROM app_users WHERE id=$1',[reviewer]);
+      }
+    });
+
     await t.test('dispatch preview, exceptions, conflicts, notifications and weekly shifts preserve data',async()=>{
       const workers=[randomUUID(),randomUUID()],orders=[randomUUID(),randomUUID(),randomUUID()];
       try{

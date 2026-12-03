@@ -4,7 +4,7 @@ import {ApiError} from '../common/api';
 export async function adminCancelledSales(db:Database,query:Record<string,unknown>){
  const limit=Number(query.limit??30),offset=Number(query.offset??0),kind=String(query.kind??'all');
  if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0||!['all','payment','order'].includes(kind))throw new ApiError(400,'invalid_request','Проверьте параметры списка отмен.');
- const values:unknown[]=[kind,limit,offset],filters=["($1='all' OR e.kind=$1)"];
+ const values:unknown[]=[kind,limit,offset],filters=["($1='all' OR e.kind=$1)",'u.store_review_only IS NOT TRUE'];
  const search=String(query.search??'').trim();if(search){values.push('%'+search+'%');filters.push(`concat_ws(' ',u.full_name,u.phone,p.invoice_phone,p.numeric_id::text,o.numeric_id::text,pkg.name_ru,cp.purchase_config::text,ca.city,ca.street,ca.house,ca.apartment) ILIKE $${values.length}`);}
  for(const [key,op] of [['dateFrom','>='],['dateTo','<=']])if(query[key]){const d=new Date(String(query[key]));if(!Number.isFinite(d.getTime()))throw new ApiError(400,'invalid_request','Проверьте период.');values.push(d.toISOString());filters.push(`e.cancelled_at ${op} $${values.length}::timestamptz`);}
  const sort=query.sort==='asc'?'ASC':'DESC';

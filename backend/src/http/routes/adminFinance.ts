@@ -134,8 +134,8 @@ WITH bounds AS (
     FROM app_users u CROSS JOIN (VALUES ('customers'),('new_customers')) AS types(metric)
     WHERE u.role='customer' AND u.deleted_at IS NULL AND NOT u.store_review_only
 ), period_events AS (
-  SELECT e.* FROM events e JOIN app_users owner ON owner.id=e.customer_id CROSS JOIN bounds b
-  WHERE NOT owner.store_review_only AND e.occurred_at IS NOT NULL AND (b.until IS NULL OR e.occurred_at<b.until)
+  SELECT e.* FROM events e LEFT JOIN app_users owner ON owner.id=e.customer_id CROSS JOIN bounds b
+  WHERE owner.store_review_only IS NOT TRUE AND e.occurred_at IS NOT NULL AND (b.until IS NULL OR e.occurred_at<b.until)
     AND (e.metric='customers' OR b.since IS NULL OR e.occurred_at>=b.since)
 )`;
 
