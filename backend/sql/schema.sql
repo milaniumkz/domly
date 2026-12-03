@@ -301,6 +301,13 @@ CREATE TABLE IF NOT EXISTS app_users (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Store reviewers retain access to their apps without entering live operations.
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS store_review_only BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE app_users SET store_review_only=TRUE WHERE NOT store_review_only AND (
+  (role='cleaner' AND encode(sha256(convert_to(id::text,'UTF8')),'hex')='20cc8fd8e99b530a1a7ac97f108cbfdad9f21ff3f83cf75cf463cbcefab5b218')
+  OR (role='customer' AND encode(sha256(convert_to(id::text,'UTF8')),'hex')='9019a380205e54ca7c0d37a737dfe80826404382b1eef8dc5fe7fd2c6fb70')
+);
+
 -- A phone identifies a person; customer and cleaner profiles remain separate.
 ALTER TABLE app_users DROP CONSTRAINT IF EXISTS app_users_phone_key;
 CREATE UNIQUE INDEX IF NOT EXISTS app_users_phone_role_key ON app_users(phone,role);
@@ -1743,9 +1750,60 @@ $$;
 
 -- One policy for customer slot previews, offers and atomic assignment checks.
 -- Completed visits still consume the day's area. Exclude the edited visit once.
+CREATE OR REPLACE FUNCTION domly_reject_store_review_participant()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app_users WHERE store_review_only
+    AND id IN ((to_jsonb(NEW)->>'customer_id')::uuid,(to_jsonb(NEW)->>'cleaner_id')::uuid,
+               (to_jsonb(NEW)->>'user_id')::uuid)) THEN
+    RAISE EXCEPTION USING ERRCODE='PZ007',MESSAGE='Store review accounts cannot participate in live orders';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS isolate_store_review ON service_orders;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id,cleaner_id ON service_orders
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON order_offers;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF cleaner_id ON order_offers
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON order_team_members;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF cleaner_id ON order_team_members
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON preorders;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id ON preorders
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON payments;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id ON payments
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON customer_packages;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id ON customer_packages
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+
+DROP TRIGGER IF EXISTS isolate_store_review ON quality_check_requests;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id ON quality_check_requests
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+
+DROP TRIGGER IF EXISTS isolate_store_review ON service_address_requests;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF customer_id ON service_address_requests
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON house_waitlist;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF user_id ON house_waitlist
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+DROP TRIGGER IF EXISTS isolate_store_review ON payouts;
+CREATE TRIGGER isolate_store_review BEFORE INSERT OR UPDATE OF cleaner_id ON payouts
+  FOR EACH ROW EXECUTE FUNCTION domly_reject_store_review_participant();
+
+UPDATE notifications n SET read_at=NOW()
+FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id
+WHERE n.target_type='work_schedule' AND n.target_id=r.id::text AND u.store_review_only
+  AND n.role IN ('admin','superadmin') AND n.read_at IS NULL;
+
 CREATE OR REPLACE FUNCTION domly_cleaner_slot_allowed(cleaner UUID,service_day DATE,start_clock TIME,end_clock TIME,duration_minutes INTEGER,incoming_area NUMERIC,exclude_order UUID DEFAULT NULL)
 RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
  SELECT incoming_area>=0 AND incoming_area<=230
+ AND NOT EXISTS(SELECT 1 FROM app_users u WHERE u.id=cleaner AND u.store_review_only)
  AND domly_cleaner_gap_allowed(cleaner,service_day,start_clock,end_clock,duration_minutes,exclude_order)
  AND EXISTS(SELECT 1 FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests wr ON wr.id=wd.request_id
    WHERE wr.status='approved' AND wd.cleaner_id=cleaner AND wd.work_date=service_day

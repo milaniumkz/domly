@@ -42,7 +42,7 @@ export async function moveCalendarAssignments(db:Database,notifications:Notifica
  return db.atomic(async()=>{
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
   const ids=[...new Set(moves.flatMap(m=>[m.fromCleanerId,m.toCleanerId]))].sort();
-  const users=(await db.query("SELECT u.id,u.status,u.deleted_at,p.verification_status FROM app_users u LEFT JOIN cleaner_profiles p ON p.user_id=u.id WHERE u.id=ANY($1::uuid[]) AND u.role='cleaner' ORDER BY u.id FOR UPDATE OF u",[ids])).rows;
+  const users=(await db.query("SELECT u.id,u.status,u.deleted_at,p.verification_status FROM app_users u LEFT JOIN cleaner_profiles p ON p.user_id=u.id WHERE u.id=ANY($1::uuid[]) AND u.role='cleaner' AND NOT u.store_review_only ORDER BY u.id FOR UPDATE OF u",[ids])).rows;
   for(const move of moves)if(!users.some(u=>u.id===move.toCleanerId&&u.status==='approved'&&!u.deleted_at&&u.verification_status==='approved'))throw new ApiError(409,'cleaner_inactive','Выбранная уборщица не активна или не прошла проверку.');
   const items=[];for(const move of [...moves].sort((a,b)=>a.orderId.localeCompare(b.orderId)))items.push(await source(db,move));
   for(const item of items){

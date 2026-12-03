@@ -959,6 +959,8 @@ export function buildV1Router(deps: {
   router.post('/cleaner/work-schedule',auth(['cleaner']),asyncHandler(async(req,res)=>{
     const saved=await deps.db.atomic(async()=>{
       const request=await submitWorkingSchedule(deps.db,req.user!.id,req.body);
+      const reviewer=first((await deps.db.query('SELECT store_review_only FROM app_users WHERE id=$1',[req.user!.id])).rows);
+      if(reviewer?.store_review_only)return request;
       for(const role of ['admin','superadmin'] as const)await deps.notifications.create({role,
         titleRu:'График уборщицы ожидает одобрения',bodyRu:'Проверьте режим работы на неделю и одобрите или отклоните заявку.',
         targetType:'work_schedule',targetId:request.id,dedupeKey:'work-schedule-'+request.id+'-'+role});
@@ -973,7 +975,7 @@ export function buildV1Router(deps: {
       reviewer.full_name AS reviewer_name,
       (SELECT prior.days FROM cleaner_work_schedule_requests prior WHERE prior.cleaner_id=r.cleaner_id AND prior.week_start=r.week_start AND prior.created_at<r.created_at ORDER BY prior.created_at DESC,prior.id DESC LIMIT 1) AS previous_days
       FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id
-      LEFT JOIN app_users reviewer ON reviewer.id=r.reviewed_by WHERE u.deleted_at IS NULL AND ($1::text IS NULL OR r.status=$1)
+      LEFT JOIN app_users reviewer ON reviewer.id=r.reviewed_by WHERE u.deleted_at IS NULL AND NOT u.store_review_only AND ($1::text IS NULL OR r.status=$1)
       ORDER BY (r.status='pending') DESC,r.created_at DESC,r.id LIMIT $2 OFFSET $3`,[filter,limit,offset])).rows);
   }));
   router.post('/admin/work-schedules/:id/review',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
@@ -5238,7 +5240,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
   }
   if (section === 'users') {
     addCommon('u', ['u.numeric_id::text', 'u.full_name', 'u.phone', 'u.email']);
-    filters.push(`u.role='customer'`);
+    filters.push(`u.role='customer' AND NOT u.store_review_only`);
     values.push(limit, offset);
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
     return {
@@ -5267,7 +5269,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
   }
   if (section === 'cleaners') {
     addCommon('u', ['u.numeric_id::text', 'u.full_name', 'u.phone', 'u.email']);
-    filters.push(`u.role='cleaner' AND u.deleted_at IS NULL`);
+    filters.push(`u.role='cleaner' AND u.deleted_at IS NULL AND NOT u.store_review_only`);
     values.push(limit, offset);
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
     return {

@@ -55,7 +55,7 @@ export async function readWorkingSchedule(db:Database,cleanerId:string) {
 export async function submitWorkingSchedule(db:Database,cleanerId:string,input:any) {
   const {week,days,key}=normalizeWorkSchedule(input);
   return db.atomic(async()=>{
-    await db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[cleanerId]);
+    const user=(await db.query('SELECT id,store_review_only FROM app_users WHERE id=$1 FOR UPDATE',[cleanerId])).rows[0];
     if(key){const previous=(await db.query('SELECT * FROM cleaner_work_schedule_requests WHERE cleaner_id=$1 AND client_request_id=$2',[cleanerId,key])).rows[0];if(previous)return previous;}
     // Different request keys and concurrent devices must not duplicate an unchanged week.
     const unchanged=(await db.query(`SELECT * FROM cleaner_work_schedule_requests
@@ -66,6 +66,7 @@ export async function submitWorkingSchedule(db:Database,cleanerId:string,input:a
     await db.query("UPDATE cleaner_work_schedule_requests SET status='superseded' WHERE cleaner_id=$1 AND week_start=$2 AND status IN ('pending','approved')",[cleanerId,week]);
     const saved=(await db.query(`INSERT INTO cleaner_work_schedule_requests(cleaner_id,week_start,days,client_request_id)
       VALUES($1,$2,$3::jsonb,$4) RETURNING *`,[cleanerId,week,JSON.stringify(days),key])).rows[0];
+    if(user?.store_review_only)return saved;
     await db.query(`UPDATE order_offers f SET expires_at=NOW() FROM service_orders o WHERE o.id=f.order_id AND f.cleaner_id=$1
       AND f.status='offered' AND o.scheduled_date>=$2::date AND o.scheduled_date<$2::date+7`,[cleanerId,week]);
     await db.query(`INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload)
@@ -77,7 +78,7 @@ export async function reviewWorkingSchedule(db:Database,id:string,actorId:string
   if(!['approved','rejected'].includes(decision))throw new ApiError(400,'invalid_review','Выберите одобрить или отклонить.');
   if(comment.length>2000)throw new ApiError(400,'invalid_review','Сократите комментарий.');
   return db.atomic(async()=>{
-    const owner=(await db.query('SELECT cleaner_id FROM cleaner_work_schedule_requests WHERE id=$1',[id])).rows[0];
+    const owner=(await db.query('SELECT r.cleaner_id FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id WHERE r.id=$1 AND NOT u.store_review_only',[id])).rows[0];
     if(!owner)throw new ApiError(404,'not_found','График не найден.');
     await db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.cleaner_id]);
     const request=(await db.query('SELECT * FROM cleaner_work_schedule_requests WHERE id=$1 FOR UPDATE',[id])).rows[0];

@@ -4,14 +4,14 @@ import {ApiError} from '../common/api';
 export const crmStages=['new','working','purchased','refused','processed'];
 export async function crmCustomer(db:Database,id:string){
  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))throw new ApiError(400,'invalid_id','Укажите ID клиента.');
- const user=(await db.query("SELECT id,full_name,phone FROM app_users WHERE id=$1 AND role='customer'",[id])).rows[0];
+ const user=(await db.query("SELECT id,full_name,phone FROM app_users WHERE id=$1 AND role='customer' AND NOT store_review_only",[id])).rows[0];
  if(!user)throw new ApiError(404,'customer_not_found','Клиент не найден.');return user;
 }
 export async function customerCrmList(db:Database,q:Record<string,unknown>){
  const limit=Number(q.limit??30),offset=Number(q.offset??0),stage=String(q.stage??'all'),account=String(q.account??'all'),purchase=String(q.purchase??'all'),area=String(q.area??'all'),notes=String(q.notes??'all'),profile=String(q.profile??'all'),sort=String(q.sort??'newest');
  const order:Record<string,string>={newest:'created_at DESC,id DESC',oldest:'created_at,id',name:'full_name NULLS LAST,id',spent:'paid_total DESC,id',activity:'crm_updated_at DESC NULLS LAST,id'};
  if(!Number.isInteger(limit)||limit<1||limit>200||!Number.isInteger(offset)||offset<0||!['all',...crmStages].includes(stage)||!['all','active','blocked','deleted','deleted_paid'].includes(account)||!['all','paid','pending','cancelled','never_paid','none'].includes(purchase)||!['all','verified','unverified','missing'].includes(area)||!['all','with','without'].includes(notes)||!['all','filled','new'].includes(profile)||!order[sort])throw new ApiError(400,'invalid_request','Проверьте фильтры клиентов.');
- const values:unknown[]=[limit,offset],filters=["u.role='customer'"];const bind=(v:unknown)=>{values.push(v);return '$'+values.length;};
+ const values:unknown[]=[limit,offset],filters=["u.role='customer' AND NOT u.store_review_only"];const bind=(v:unknown)=>{values.push(v);return '$'+values.length;};
  for(const [key,op] of [['dateFrom','>='],['dateTo','<=']])if(q[key]){const d=new Date(String(q[key]));if(!Number.isFinite(d.getTime()))throw new ApiError(400,'invalid_request','Проверьте даты регистрации.');filters.push(`u.created_at ${op} ${bind(d.toISOString())}::timestamptz`);}
  const search=String(q.search??'').trim();if(search){const needle=bind('%'+search+'%');filters.push(`(concat_ws(' ',u.full_name,u.phone,u.email,u.numeric_id::text,a.city,a.street,a.house,a.apartment) ILIKE ${needle} OR EXISTS(SELECT 1 FROM admin_customer_notes search_note WHERE search_note.customer_id=u.id AND search_note.body ILIKE ${needle}))`);}
  const addressFilters=['loc.user_id=u.id'];

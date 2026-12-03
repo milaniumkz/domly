@@ -47,7 +47,7 @@ export async function planCleaningTeam(db: Queryable, input: {
     WITH eligible AS MATERIALIZED (
       SELECT u.id, u.created_at FROM app_users u
       JOIN cleaner_profiles cp ON cp.user_id=u.id
-      WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND cp.verification_status='approved'
+      WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND NOT u.store_review_only AND cp.verification_status='approved'
         AND ($8::uuid IS NULL OR EXISTS(SELECT 1 FROM cleaner_zones cz WHERE cz.cleaner_id=u.id AND cz.zone_id=$8))
     ), sizes AS (
       SELECT generate_series($6::int, CASE WHEN $7::boolean THEN (SELECT COUNT(*)::int FROM eligible) ELSE $6::int END) AS size
@@ -142,7 +142,7 @@ export async function teamOffers(db: Queryable, order: any, exclude: string[], t
     }
     if (!member.cleaner_id) {
       const candidate=(await db.query<any>(`SELECT u.id FROM app_users u JOIN cleaner_profiles cp ON cp.user_id=u.id
-        WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND cp.verification_status='approved'
+        WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND NOT u.store_review_only AND cp.verification_status='approved'
           AND NOT(u.id=ANY($7::uuid[])) AND NOT EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=$1 AND m.cleaner_id=u.id)
           AND domly_cleaner_slot_allowed(u.id,$2::date,$3::time,$4::time,$5::int,$6::numeric,$1::uuid)
           AND NOT EXISTS(SELECT 1 FROM cleaner_order_workloads w WHERE w.cleaner_id=u.id AND w.id<>$1 AND w.status NOT IN ('cancelled','completed','draft')
