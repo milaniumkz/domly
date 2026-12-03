@@ -42,7 +42,7 @@ void main() {
       'bot_document_url': 'https://example.com/bot.jpg'
     }, onView: (urls) => viewed = urls)))));
     await tester.pump();
-    expect(find.text('Техплан квартиры'), findsOneWidget);
+    expect(find.text('Документ для проверки площади'), findsOneWidget);
     expect(find.text('Техплан, проверенный ботом'), findsOneWidget);
     expect(find.text('Открыть оригинал'), findsOneWidget);
     await tester.tap(find.text('Увеличить'));
