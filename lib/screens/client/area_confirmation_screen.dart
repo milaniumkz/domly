@@ -151,7 +151,7 @@ class _AreaConfirmationScreenState extends State<AreaConfirmationScreen> {
     if (image != null && mounted) {
       setState(() {
         _selectedImage = image;
-        if (_error == 'Прикрепите фото технического плана') {
+        if (_error == 'Прикрепите фото документа с адресом') {
           _error = null;
         }
       });
@@ -204,7 +204,7 @@ class _AreaConfirmationScreenState extends State<AreaConfirmationScreen> {
     }
 
     if (uploadEnabled && techPlanRequired && _selectedImage == null) {
-      setState(() => _error = 'Прикрепите фото технического плана');
+      setState(() => _error = 'Прикрепите фото документа с адресом');
       return;
     }
 
@@ -231,11 +231,11 @@ class _AreaConfirmationScreenState extends State<AreaConfirmationScreen> {
             final upload = await BackendApiService.instance.uploadFile(
               path: '/files',
               bytes: bytes,
-              filename: 'technical_plan_$stamp.jpg',
+              filename: 'address_document_$stamp.jpg',
               contentType: 'image/jpeg',
               fields: {
                 'folder': 'area_confirmations/$uid',
-                'documentType': 'technical_plan',
+                'documentType': 'address_proof',
                 'platform': kIsWeb ? 'web' : 'native',
               },
             );
@@ -754,7 +754,7 @@ class _TechPlanCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Фото технического плана'.tr(),
+            'Документ для проверки площади'.tr(),
             style: TextStyle(
               color: DomlyPalette.foreground(Color(0xFF2B4338)),
               fontSize: 16,
@@ -764,7 +764,7 @@ class _TechPlanCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Прикрепите фото технического плана квартиры, чтобы подтвердить площадь и получить бонус'
+            'Прикрепите фото техпаспорта квартиры, домовой книги или квитанции за коммунальные услуги. На фото должен быть виден текущий адрес. Если площадь указана в документе, она тоже должна быть читаемой.'
                 .tr(),
             style: TextStyle(
               color: DomlyPalette.foreground(Color(0xFF658170)),

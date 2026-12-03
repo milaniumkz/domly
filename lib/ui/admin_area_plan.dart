@@ -17,7 +17,7 @@ class AdminAreaPlan extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Техплан квартиры'.tr(),
+        Text('Документ для проверки площади'.tr(),
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
         const SizedBox(height: 10),
         if (report['bot_document_url'] != null)

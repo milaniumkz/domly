@@ -1655,8 +1655,8 @@ export function buildV1Router(deps: {
     if (!address.verified_area) {
       await deps.notifications.create({
         userId: req.user!.id, titleRu: 'Проверка площади', titleKk: 'Ауданды тексеру',
-        bodyRu: 'Пакет можно оплатить сейчас. Подтвердите площадь в приложении, загрузив технический план. Если площадь не подтверждена, после оплаты будет назначена проверка отделом контроля качества.',
-        bodyKk: 'Пакетті қазір төлеуге болады. Техникалық жоспарды жүктеп, қосымшада ауданын растаңыз. Аудан расталмаса, төлемнен кейін сапаны бақылау бөлімі тексеру тағайындайды.',
+        bodyRu: 'Пакет можно оплатить сейчас. Для проверки площади загрузите в приложении техпаспорт квартиры, домовую книгу или квитанцию за коммунальные услуги с текущим адресом. Если площадь не подтверждена, после оплаты будет назначена проверка отделом контроля качества.',
+        bodyKk: 'Пакетті қазір төлеуге болады. Ауданды тексеру үшін қолданбада мекенжайы көрсетілген пәтердің техникалық паспортын, үй кітабын немесе коммуналдық төлем түбіртегін жүктеңіз. Аудан расталмаса, төлемнен кейін сапаны бақылау бөлімі тексеру тағайындайды.',
         targetType: 'area_verification', targetId: address.id, dedupeKey: `area-reminder-${address.id}`,
       });
     }
@@ -3672,7 +3672,7 @@ export function buildV1Router(deps: {
       )).rows);
       if (!file) throw new ApiError(404, 'file_not_found', 'Загрузите фото повторно.');
       if (!file.current_document) throw new ApiError(409,'address_area_reverification_required',
-        'Загрузите технический план для текущего адреса.');
+        'Загрузите документ для текущего адреса.');
       const fileId = file.id;
       if (existing?.document_file_id===fileId) return {row: existing, notify: false};
       const rejected=(await tx.query(`SELECT 1 FROM quality_check_requests WHERE customer_id=$1

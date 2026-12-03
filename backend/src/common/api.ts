@@ -21,6 +21,7 @@ export function asyncHandler(fn: (req: Request, res: Response, next: NextFunctio
 }
 
 const ruMessages: Record<string, string> = {
+  address_area_reverification_required: 'Загрузите фото документа с текущим адресом: техпаспорт квартиры, домовую книгу или квитанцию за коммунальные услуги.',
   invalid_apartment: 'Укажите номер квартиры целиком, без запятых и других адресов.',
   rejection_reason_required: 'Укажите причину отклонения документа (до 1000 символов).',
   new_document_required: 'Этот документ уже отклонён. Загрузите новое фото плана квартиры.',
@@ -45,6 +46,7 @@ const ruMessages: Record<string, string> = {
 };
 
 const kkMessages: Record<string, string> = {
+  address_area_reverification_required: 'Мекенжайы көрсетілген құжаттың фотосын жүктеңіз: пәтердің техникалық паспорты, үй кітабы немесе коммуналдық төлем түбіртегі.',
   invalid_apartment: 'Пәтер нөмірін үтірсіз және басқа мекенжайларсыз толық көрсетіңіз.',
   rejection_reason_required: 'Құжатты қабылдамау себебін көрсетіңіз (1000 таңбаға дейін).',
   new_document_required: 'Бұл құжат қабылданбады. Пәтер жоспарының жаңа фотосын жүктеңіз.',
@@ -138,7 +140,7 @@ export function friendlyError(code: string, fallback: string): ApiError {
 
 function knownError(error: any): { status: number; code: string; message: string } {
   if(error?.code==='PZ001')return {status:409,code:'outside_service_zone',message:'Адрес вне активных зон обслуживания. Можно отправить только заявку на подключение адреса.'};
-  if(error?.code==='PZ002')return {status:409,code:'address_area_reverification_required',message:'Для нового адреса загрузите новый технический план и подтвердите площадь.'};
+  if(error?.code==='PZ002')return {status:409,code:'address_area_reverification_required',message:ruMessages.address_area_reverification_required};
   if (error?.type === 'entity.parse.failed' || error instanceof SyntaxError) {
     return { status: 400, code: 'invalid_json', message: ruMessages.invalid_json };
   }

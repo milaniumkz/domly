@@ -3133,6 +3133,13 @@
     ]
   },
   {
+    "key": "t_bd1908f3d2e7500b",
+    "source": "Документ для проверки площади",
+    "locations": [
+      "lib/screens/client/area_confirmation_screen.dart"
+    ]
+  },
+  {
     "key": "t_6328837a0ebc9813",
     "source": "Документ отправлен администратору. Бонус будет начислен только после проверки.",
     "locations": [
@@ -10298,15 +10305,15 @@
     ]
   },
   {
-    "key": "t_eb3cb611b92d3700",
-    "source": "Прикрепите фото технического плана",
+    "key": "t_648b257b67a52c08",
+    "source": "Прикрепите фото документа с адресом",
     "locations": [
       "lib/screens/client/area_confirmation_screen.dart"
     ]
   },
   {
-    "key": "t_71f18b2f553be4a0",
-    "source": "Прикрепите фото технического плана квартиры, чтобы подтвердить площадь и получить бонус",
+    "key": "t_9b19b2c119677a68",
+    "source": "Прикрепите фото техпаспорта квартиры, домовой книги или квитанции за коммунальные услуги. На фото должен быть виден текущий адрес. Если площадь указана в документе, она тоже должна быть читаемой.",
     "locations": [
       "lib/screens/client/area_confirmation_screen.dart"
     ]
@@ -12784,13 +12791,6 @@
     "source": "Фото прикреплены к жалобе и будут отправлены вместе с текстом.",
     "locations": [
       "lib/screens/common/complaint_screen.dart"
-    ]
-  },
-  {
-    "key": "t_d1f7ffb5c346f02e",
-    "source": "Фото технического плана",
-    "locations": [
-      "lib/screens/client/area_confirmation_screen.dart"
     ]
   },
   {
