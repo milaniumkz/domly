@@ -62,6 +62,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
   late final _clientVideos = _data.clientVideosStream();
   late final _userVideoViews = _data.userVideoViewsStream();
   late final _userUnreadActivityCount = _data.userUnreadActivityCountStream();
+  late final _userUnreadNotificationCount =
+      _data.userUnreadNotificationCountStream();
 
   static const List<Map<String, dynamic>> _fallbackHomePackages = [
     {
@@ -1972,9 +1974,15 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         _runProtectedAction(() => _homeReferenceAction(action, target,
           const {HomeAction.schedule,HomeAction.package,HomeAction.usage,HomeAction.freeze}.contains(action) ? balancePackage : pkg));
     return DomlyShell(
-        bottomNavigationBar: HomeReferenceNavigation(
+        bottomNavigationBar: StreamBuilder<int>(
+          stream: _userUnreadNotificationCount,
+          initialData: 0,
+          builder: (context, snapshot) => HomeReferenceNavigation(
+            unreadCount: snapshot.data ?? 0,
             onNavigate: (route) =>
-                Navigator.pushReplacementNamed(context, route)),
+                Navigator.pushReplacementNamed(context, route),
+          ),
+        ),
         child: ColoredBox(
             color: DomlyPalette.surface(const Color(0xFFF0FAF5)),
             child: SafeArea(
@@ -5571,7 +5579,7 @@ class CustomerHomeBottomNav extends StatefulWidget {
 
 class _CustomerHomeBottomNavState extends State<CustomerHomeBottomNav> {
   late final _unread =
-      FirestoreDataService.instance.userUnreadActivityCountStream();
+      FirestoreDataService.instance.userUnreadNotificationCountStream();
   int get currentIndex => widget.currentIndex;
   static const _routes = CustomerHomeBottomNav._routes;
 

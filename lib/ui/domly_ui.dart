@@ -393,13 +393,21 @@ class _DomlyShellBackButton extends StatelessWidget {
   }
 }
 
-class DomlyClientBottomNav extends StatelessWidget {
+class DomlyClientBottomNav extends StatefulWidget {
   const DomlyClientBottomNav({
     super.key,
     required this.currentIndex,
   });
 
   final int currentIndex;
+
+  @override
+  State<DomlyClientBottomNav> createState() => _DomlyClientBottomNavState();
+}
+
+class _DomlyClientBottomNavState extends State<DomlyClientBottomNav> {
+  late final _unread =
+      FirestoreDataService.instance.userUnreadNotificationCountStream();
 
   static const _routes = <String>[
     '/client/home',
@@ -415,12 +423,12 @@ class DomlyClientBottomNav extends StatelessWidget {
 
     final targetKeys = DomlyTutorialTargets.navigationKeys(context);
     return StreamBuilder<int>(
-      stream: FirestoreDataService.instance.userUnreadActivityCountStream(),
+      stream: _unread,
       initialData: 0,
       builder: (context, snapshot) {
         TranslationScope.watch(context);
         return _DomlyBottomNavBar(
-          currentIndex: currentIndex,
+          currentIndex: widget.currentIndex,
           items: [
             _DomlyNavItem(
               label: 'Главная',
@@ -455,7 +463,7 @@ class DomlyClientBottomNav extends StatelessWidget {
             ),
           ],
           onSelected: (index) {
-            if (index == currentIndex) {
+            if (index == widget.currentIndex) {
               return;
             }
             Navigator.pushReplacementNamed(context, _routes[index]);
