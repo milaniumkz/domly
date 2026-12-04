@@ -564,8 +564,13 @@ class HomeReferenceShortcuts extends StatelessWidget {
 }
 
 class HomeReferenceNavigation extends StatelessWidget {
-  const HomeReferenceNavigation({super.key, required this.onNavigate});
+  const HomeReferenceNavigation({
+    super.key,
+    required this.onNavigate,
+    this.unreadCount = 0,
+  });
   final void Function(String) onNavigate;
+  final int unreadCount;
   @override
   Widget build(BuildContext context) {
     const labels = ['Главная', 'Заказы', 'Профиль', 'Уведомления', 'Настройки'];
@@ -612,12 +617,19 @@ class HomeReferenceNavigation extends StatelessWidget {
                                 child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(icons[i],
+                                      Badge.count(
+                                        count: unreadCount,
+                                        maxCount: 99,
+                                        isLabelVisible: i == 3 && unreadCount > 0,
+                                        backgroundColor: const Color(0xFFD32F2F),
+                                        textColor: Colors.white,
+                                        child: Icon(icons[i],
                                           size: 25,
                                           color: i == 0
                                               ? const Color(0xFFE9602E)
                                               : DomlyPalette.foreground(
                                                   const Color(0xFF667180))),
+                                      ),
                                       const SizedBox(height: 4),
                                       Text(labels[i].tr(),
                                           textAlign: TextAlign.center,
