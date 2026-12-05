@@ -1,0 +1,34 @@
+name: Verify iOS push build
+on:
+  push:
+    branches: [ops/verify-ios-home-badge]
+permissions:
+  contents: read
+jobs:
+  ios-build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.1'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Build customer flavor without signing
+        run: |
+          cat > "$RUNNER_TEMP/flutter-no-sign" <<'SCRIPT'
+          #!/usr/bin/env bash
+          exec flutter "$@" --no-codesign
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/flutter-no-sign"
+          FLUTTER_BIN="$RUNNER_TEMP/flutter-no-sign" ./scripts/build_ios_domly.sh
+      - name: Verify APNs build settings
+        run: |
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release -destination "generic/platform=iOS" -showBuildSettings > /tmp/domly-ios-settings.txt
+          grep -E "CODE_SIGN_ENTITLEMENTS =|APS_ENVIRONMENT =|PRODUCT_BUNDLE_IDENTIFIER =" /tmp/domly-ios-settings.txt
+          grep -Eq 'CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements' /tmp/domly-ios-settings.txt
+          grep -Eq 'APS_ENVIRONMENT = production' /tmp/domly-ios-settings.txt
+          grep -Eq 'PRODUCT_BUNDLE_IDENTIFIER = com.domly.customer' /tmp/domly-ios-settings.txt
