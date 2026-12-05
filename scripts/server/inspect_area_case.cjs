@@ -17,7 +17,7 @@ const date='2026-12-06',time='14:30';
   if(!order)throw Error('order_not_found');
   const {rows:cleaners}=await db.query(`SELECT u.id FROM app_users u JOIN cleaner_profiles p ON p.user_id=u.id
     WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND NOT u.store_review_only
-    AND p.verification_status='approved' AND lower(COALESCE(u.full_name,'')) ~ '(^|[[:space:]])(жанна|жану|жана)([[:space:]]|$)' FOR UPDATE OF u`);
+    AND p.verification_status='approved' AND lower(COALESCE(u.full_name,'')) ~ '(^|[[:space:]])жаннур([[:space:]]|$)' FOR UPDATE OF u`);
   if(cleaners.length!==1){
    const {rows}=await db.query(`SELECT COALESCE(substring(lower(u.full_name) FROM '(жан[а-яёәіңғүұқөһ]+)'), 'other') AS match, u.status,
      COALESCE(p.verification_status::text,'none') AS verification, u.deleted_at IS NOT NULL AS deleted, COUNT(*)::int AS count
