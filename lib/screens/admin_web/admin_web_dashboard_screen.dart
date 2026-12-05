@@ -2936,10 +2936,10 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     if (!context.mounted) {
       return;
     }
-    _openEntityDetails(
+    await _openEntityDetails(
       context,
       title: 'Заказ $displayId',
-      attachment: showInOrders ? Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: () { Navigator.of(context).pop(); _dashboardNavigate('orders'); setState(() => _calendarFocusedOrderId = '${data['id']}'); }, icon: const Icon(Icons.open_in_new), label: const Text('Открыть в заказах — все действия'))) : null,
+      attachment: showInOrders ? Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: () { Navigator.of(context, rootNavigator: true).pop(); _dashboardNavigate('orders'); setState(() => _calendarFocusedOrderId = '${data['id']}'); }, icon: const Icon(Icons.open_in_new), label: const Text('Открыть в заказах — все действия'))) : null,
       sections: [
         _detailSection('Основное', {
           'Статус': _adminOrderLabel(data),
@@ -10998,7 +10998,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                             ),
                           ),
                           IconButton(
-                            onPressed: () => Navigator.pop(context),
+                            tooltip: 'Закрыть'.tr(),
+                            onPressed: () => Navigator.of(context).pop(),
                             icon: const Icon(Icons.close),
                           ),
                         ],
