@@ -1,22 +1,20 @@
-const {Client}=require('pg');
+const {Database}=require('./dist/infrastructure/db/Database');
+const db=new Database(process.env.DATABASE_URL);
+const reason='Корректировка бонусов по поручению администратора, заказ №86';
 (async()=>{
- const db=new Client({connectionString:process.env.DATABASE_URL});
- await db.connect();
- try {
-  await db.query('BEGIN READ ONLY');
-  const {rows:[result]}=await db.query(`SELECT o.numeric_id, o.status,
-   o.scheduled_date::text AS day,o.start_time::text AS start_time,o.end_time::text AS end_time,
-   EXISTS(SELECT 1 FROM audit_logs al WHERE al.entity_id=o.id::text AND al.action='order.dispatch_changed'
-     AND al.payload @> '{"gapException":true,"date":"2026-12-06","time":"14:30","source":"authorized_operator_request"}') AS approved,
-   domly_cleaner_gap_allowed(o.cleaner_id,o.scheduled_date,o.start_time,o.end_time,o.estimated_duration_minutes,o.id) AS gap_allowed,
-   domly_cleaner_slot_allowed(o.cleaner_id,o.scheduled_date,o.start_time,o.end_time,o.estimated_duration_minutes,
-     domly_order_cleaner_area(o.id,o.cleaner_id),o.id) AS slot_allowed,
-   (SELECT jsonb_agg(jsonb_build_array(w.start_time,cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)))
-    FROM cleaner_order_workloads w WHERE w.cleaner_id=o.cleaner_id AND w.id<>o.id AND w.scheduled_date=o.scheduled_date
-    AND w.status NOT IN ('cancelled','canceled','draft')) AS adjacent
-   FROM service_orders o JOIN app_users u ON u.id=o.customer_id WHERE o.numeric_id=86
-   AND encode(sha256(convert_to(regexp_replace(u.phone,'[^0-9]','','g'),'UTF8')),'hex')=$1`,[process.env.CASE_DIGEST]);
-  console.log('TRAVEL_EXCEPTION '+JSON.stringify(result??null));
-  await db.query('ROLLBACK');
- } finally {await db.end();}
-})().catch(error=>{console.error(error.code??'audit_failed');process.exitCode=1;});
+ const result=await db.atomic(async()=>{
+  const {rows:[account]}=await db.query(`SELECT u.id,u.bonus_balance FROM app_users u
+   JOIN service_orders o ON o.customer_id=u.id AND o.numeric_id=86
+   WHERE u.role='customer' AND u.numeric_id=328 AND u.deleted_at IS NULL
+     AND encode(sha256(convert_to(regexp_replace(u.phone,'[^0-9]','','g'),'UTF8')),'hex')=$1 FOR UPDATE OF u`,[process.env.CASE_DIGEST]);
+  if(!account)throw Error('customer_not_found');
+  const {rows:[already]}=await db.query("SELECT balance_after FROM bonus_transactions WHERE user_id=$1 AND type='correction' AND amount=-8000 AND reason_ru=$2",[account.id,reason]);
+  if(already)return {alreadyApplied:true,balance:account.bonus_balance};
+  if(Number(account.bonus_balance)<8000)return {applied:false,balance:account.bonus_balance,reason:'insufficient_balance'};
+  const {rows:[updated]}=await db.query('UPDATE app_users SET bonus_balance=bonus_balance-8000,updated_at=NOW() WHERE id=$1 RETURNING bonus_balance',[account.id]);
+  await db.query("INSERT INTO bonus_transactions(user_id,type,amount,balance_after,reason_ru) VALUES($1,'correction',-8000,$2,$3)",[account.id,updated.bonus_balance,reason]);
+  await db.query("INSERT INTO audit_logs(action,entity_type,entity_id,payload) VALUES('user.bonus_adjusted','user',$1,$2)",[account.id,{amount:-8000,reasonRu:reason,source:'authorized_operator_request'}]);
+  return {applied:true,amount:8000,balance:updated.bonus_balance};
+ });
+ console.log('BONUS_CORRECTION '+JSON.stringify(result));
+})().catch(error=>{console.error(error.code??error.message);process.exitCode=1;}).finally(()=>db.close());
