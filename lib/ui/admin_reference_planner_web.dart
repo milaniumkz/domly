@@ -35,6 +35,7 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
   late final String _id, _view;
   late final html.IFrameElement _frame;
   StreamSubscription<html.MessageEvent>? _messages;
+  bool _orderDetailsOpen = false;
   static const _sections = {
     'logout',
     'orders',
@@ -104,13 +105,19 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
         if (_sections.contains(section)) widget.onNavigate(section);
         break;
       case 'order':
-        if (data['order'] is Map) {
-          _frame.style.visibility = 'hidden';
+        if (data['order'] is Map && !_orderDetailsOpen) {
+          _orderDetailsOpen = true;
+          _frame.style
+            ..visibility = 'hidden'
+            ..pointerEvents = 'none';
           try {
             await widget.onOpenOrder(Map<String, dynamic>.from(data['order']));
           } finally {
+            _orderDetailsOpen = false;
             if (mounted) {
-              _frame.style.visibility = 'visible';
+              _frame.style
+                ..visibility = 'visible'
+                ..pointerEvents = widget.drawerOpen ? 'none' : 'auto';
               _refresh();
             }
           }
@@ -189,7 +196,8 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
   void didUpdateWidget(covariant AdminReferencePlanner oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.drawerOpen != widget.drawerOpen)
-      _frame.style.pointerEvents = widget.drawerOpen ? 'none' : 'auto';
+      _frame.style.pointerEvents =
+          widget.drawerOpen || _orderDetailsOpen ? 'none' : 'auto';
   }
 
   @override
