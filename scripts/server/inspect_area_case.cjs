@@ -1,37 +1,56 @@
-const {Client}=require('pg');
-const {randomBytes,publicEncrypt,createCipheriv,constants}=require('node:crypto');
-const publicKey="-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEArWcT7AhUB46zp2k0ZvgW\nuBUXzULrO9jNGVQkQP4blpCZDGmrUEyDpyxy3vbsgUB//35sEiu66AkK7xOLhG3l\npFFdSD1BF8gGZDLW13W0TzjcOEvV2Dm9EyXx2q6cHQfRTr6Y31nAg57cMlQMal38\nDbG5XAutmVpxS04CUYPQCJHfNZNhK2QRxAfcFvqkhmJ6hMCm33GDIfgIvpN6bsUJ\nNL+/Y8Fa8Uw6snf+eUvk5ONadKAx2N4EKwbdMOQgFnEkQhI5Gi+IE7RYZN3Lwcag\n+FVZRQKw0UwF4buGY60qis1tF1XBFgo0162F24QLPTvZ8juPF5aF/FSegI7cJQTL\nJzvIX98h4QHhawZ3NsaGLt99K3AbPxXcqVLO9ue8BsHTqe+PEAlJ+nboH5vHZUqE\nsVvfppXH9N8VVjBL+RYB6iyzqdx3ElL/ZxayUPOANPWVMXFGmxElvIrg8ZLjtJil\nrxfpQYOl1zRVjjgRQnwnDKvEEY7Iw/RtI4ebDc91x3mFAgMBAAE=\n-----END PUBLIC KEY-----\n";
+const {Database}=require('./dist/infrastructure/db/Database');
+const {FcmService}=require('./dist/modules/integrations');
+const {NotificationService,SchedulingService}=require('./dist/modules/domainServices');
+const {validatePackagePeriod,refreshPackageUsage}=require('./dist/modules/packageUsage');
+const db=new Database(process.env.DATABASE_URL);
+const date='2026-12-06',time='14:30';
 (async()=>{
- const db=new Client({connectionString:process.env.DATABASE_URL});
- await db.connect();
- try {
-  await db.query('BEGIN READ ONLY');
-  const report=(await db.query(`
-    SELECT u.numeric_id,u.bonus_balance,u.status,
-      (SELECT jsonb_agg(x) FROM (
-        SELECT o.numeric_id,o.status,o.scheduled_date,o.completed_at,o.total_amount,o.payable_amount,o.base_amount,o.addon_amount,
-        (SELECT p.numeric_id FROM payments p WHERE p.id=cp.purchase_payment_id) AS package_payment,
-        k.name_ru AS package,
-        (SELECT jsonb_agg(jsonb_build_object('title',a.title_ru,'status',oa.payment_status,'price',oa.price,'qty',oa.quantity)) FROM order_addons oa JOIN catalog_addons a ON a.id=oa.addon_id WHERE oa.order_id=o.id) addons,
-        (SELECT jsonb_agg(jsonb_build_object('status',h.new_status,'at',h.created_at) ORDER BY h.created_at) FROM order_status_history h WHERE h.order_id=o.id) history
-        FROM service_orders o LEFT JOIN customer_packages cp ON cp.id=o.customer_package_id LEFT JOIN catalog_packages k ON k.id=o.package_id
-        WHERE o.customer_id=u.id ORDER BY o.created_at DESC LIMIT 12) x) AS orders,
-      (SELECT jsonb_agg(x) FROM (
-        SELECT p.numeric_id,p.provider,p.status,p.amount,p.bonus_amount,p.created_at,p.paid_at,p.applied_at,p.invoice_requested_at,p.external_id IS NOT NULL AS external_reference,
-        o.numeric_id AS order_number,k.name_ru AS package,p.payload->>'kind' AS kind,
-        (SELECT jsonb_agg(jsonb_build_object('type',e.event_type,'status',e.status,'at',e.created_at) ORDER BY e.created_at) FROM payment_events e WHERE e.payment_id=p.id) AS events
-        FROM payments p LEFT JOIN service_orders o ON o.id=p.order_id LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id LEFT JOIN catalog_packages k ON k.id=cp.package_id
-        WHERE p.customer_id=u.id OR o.customer_id=u.id OR cp.customer_id=u.id ORDER BY p.created_at DESC LIMIT 15) x) AS payments,
-      (SELECT jsonb_agg(x) FROM (
-        SELECT b.type,b.amount,b.balance_after,b.reason_ru,b.created_at,o.numeric_id AS order_number,p.numeric_id AS payment_number
-        FROM bonus_transactions b LEFT JOIN service_orders o ON o.id=b.order_id LEFT JOIN payments p ON p.id=b.payment_id
-        WHERE b.user_id=u.id ORDER BY b.created_at DESC LIMIT 20) x) AS bonuses
-    FROM app_users u WHERE u.role='customer'
-      AND encode(sha256(convert_to(regexp_replace(u.phone,'[^0-9]','','g'),'UTF8')),'hex')=$1`,[process.env.CASE_DIGEST])).rows;
-  const key=randomBytes(32),iv=randomBytes(12), cipher=createCipheriv('aes-256-gcm',key,iv);
-  const body=Buffer.concat([cipher.update(JSON.stringify(report)),cipher.final()]);
-  const wrapped=publicEncrypt({key:publicKey,padding:constants.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha256'},key);
-  console.log('PAYMENT_AUDIT '+[wrapped,iv,cipher.getAuthTag(),body].map(x=>x.toString('base64')).join('.'));
-  await db.query('ROLLBACK');
- } finally {await db.end();}
-})().catch(error=>{console.error(error.code??'audit_failed');process.exitCode=1;});
+ const result=await db.atomic(async()=>{
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
+  const {rows:[order]}=await db.query(`SELECT o.*,o.scheduled_date::text AS day,p.status AS payment_status_live
+    FROM service_orders o JOIN app_users u ON u.id=o.customer_id
+    JOIN customer_packages cp ON cp.id=o.customer_package_id
+    JOIN payments p ON p.id=cp.purchase_payment_id
+    WHERE o.numeric_id=86 AND o.scheduled_date=$2
+    AND encode(sha256(convert_to(regexp_replace(u.phone,'[^0-9]','','g'),'UTF8')),'hex')=$1
+    FOR UPDATE OF o,cp`,[process.env.CASE_DIGEST,date]);
+  if(!order)throw Error('order_not_found');
+  const {rows:cleaners}=await db.query(`SELECT u.id FROM app_users u JOIN cleaner_profiles p ON p.user_id=u.id
+    WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND NOT u.store_review_only
+    AND p.verification_status='approved' AND lower(COALESCE(u.full_name,'')) ~ '(^|[[:space:]])жана([[:space:]]|$)' FOR UPDATE OF u`);
+  if(cleaners.length!==1)throw Error('cleaner_matches_'+cleaners.length);
+  const cleaner=cleaners[0];
+  if(order.status==='assigned'&&order.cleaner_id===cleaner.id&&order.start_time.slice(0,5)===time)return {alreadyAssigned:true,start:time,end:order.end_time.slice(0,5)};
+  if(!['waiting_cleaner','pending_assignment'].includes(order.status)||order.cleaner_id||order.manual_dispatch||order.payment_status_live!=='paid'||Number(order.payable_amount)>0||order.start_time.slice(0,5)!=='11:00')throw Error('order_state_changed');
+  const {rows:members}=await db.query('SELECT * FROM order_team_members WHERE order_id=$1 FOR UPDATE',[order.id]);
+  if(Number(order.required_cleaners)!==1||members.length>1||members.some(m=>['accepted','in_progress','completed'].includes(m.status)))throw Error('team_assignment_requires_review');
+  const {rows:[actor]}=await db.query(`SELECT id FROM app_users WHERE role IN ('admin','superadmin') AND deleted_at IS NULL
+    AND status<>'blocked' AND lower(COALESCE(full_name,'')) LIKE '%алимжан%' ORDER BY (role='superadmin') DESC LIMIT 1`);
+  if(members.length&&!actor)throw Error('requesting_administrator_not_found');
+  const duration=Number(order.estimated_duration_minutes);
+  if(!(duration>0&&duration<570))throw Error('invalid_duration');
+  const end=new Date(Date.parse(date+'T'+time+':00Z')+duration*60000).toISOString().slice(11,16);
+  const {rows:[slot]}=await db.query('SELECT domly_cleaner_slot_allowed($1,$2,$3,$4,$5,$6,$7) AS allowed',[cleaner.id,date,time,end,duration,members[0]?.allocated_area??order.area,order.id]);
+  if(!slot.allowed){
+   const {rows:[check]}=await db.query(`SELECT EXISTS(SELECT 1 FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests r ON r.id=wd.request_id AND r.status='approved'
+    WHERE wd.cleaner_id=$1 AND wd.work_date=$2::date AND wd.start_time<=$3::time AND wd.end_time>=$3::time
+    AND $2::date+$4::time<=$2::date+wd.end_time+INTERVAL '2 hours') AS shift,
+    domly_cleaner_gap_allowed($1,$2,$3,$4,$5,$7) AS gap,
+    $6::numeric+COALESCE((SELECT SUM(area) FROM cleaner_order_workloads WHERE cleaner_id=$1 AND scheduled_date=$2::date AND id<>$7 AND status NOT IN ('cancelled','draft')),0) AS area,
+    (SELECT jsonb_agg(jsonb_build_array(start_time,end_time)) FROM cleaner_order_workloads WHERE cleaner_id=$1 AND scheduled_date=$2::date AND id<>$7 AND status NOT IN ('cancelled','draft')) AS occupied`,
+    [cleaner.id,date,time,end,duration,members[0]?.allocated_area??order.area,order.id]);
+   return {assigned:false, reason:'slot_unavailable',...check};
+  }
+  await validatePackagePeriod(db,order.customer_package_id,date,time,order.id);
+  await db.query("UPDATE service_orders SET start_time=$2,end_time=$3,usage_period_id=NULL,updated_at=NOW() WHERE id=$1",[order.id,time,end]);
+  const assignment=await new SchedulingService(db).assignOrder(order.id,cleaner.id,actor?.id??null,'Перенос на 14:30 и назначение по поручению администратора');
+  if(assignment.order.status!=='assigned'||assignment.order.cleaner_id!==cleaner.id)throw Error('assignment_not_confirmed');
+  await refreshPackageUsage(db,order.customer_package_id);
+  await db.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND status='offered'",[order.id]);
+  await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,'order.dispatch_changed','order',$2,$3)",[actor?.id??null,order.id,{previousTime:order.start_time,date,time,end,source:'authorized_operator_request'}]);
+  const notifications=new NotificationService(db,new FcmService());
+  for(const userId of [order.customer_id,cleaner.id])await notifications.create({userId,titleRu:'Время уборки изменено',bodyRu:'Уборка назначена на 6 декабря, '+time+'–'+end+'.',targetType:'order',targetId:order.id,dedupeKey:'dispatch-86-20261206-1430'});
+  return {assigned:true,start:time,end};
+ });
+ console.log('DISPATCH_RESULT '+JSON.stringify(result));
+})().catch(error=>{console.error('DISPATCH_ERROR '+(error.code??error.message));process.exitCode=1;}).finally(()=>db.close());
