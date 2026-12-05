@@ -1742,6 +1742,22 @@ RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
  WHERE w.cleaner_id=cleaner AND w.status NOT IN ('cancelled','canceled','draft')
  AND (w.status<>'completed' OR GREATEST(domly_cleaner_gap_minutes(service_day),domly_cleaner_gap_minutes(w.scheduled_date))>0)
  AND (exclude_order IS NULL OR w.id<>exclude_order)
+ -- The operator approved the 78-minute gap after this specific preceding visit.
+ -- Later visits, changed start times, and other workers still use the normal rule.
+ AND NOT (
+   service_day=DATE '2026-12-06' AND start_clock=TIME '14:30'
+   AND w.scheduled_date=service_day AND w.start_time=TIME '10:00'
+   AND cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)
+       =service_day+TIME '13:12'
+   AND EXISTS (
+     SELECT 1 FROM service_orders approved
+     JOIN audit_logs al ON al.entity_id=approved.id::text
+     WHERE approved.id=exclude_order AND approved.numeric_id=86 AND approved.cleaner_id=cleaner
+       AND approved.scheduled_date=service_day AND approved.start_time=start_clock
+       AND al.action='order.dispatch_changed' AND al.entity_type='order'
+       AND al.payload @> '{"gapException":true,"date":"2026-12-06","time":"14:30","source":"authorized_operator_request"}'
+   )
+ )
  AND w.scheduled_date+w.start_time < cleaning_end_at(service_day,start_clock,end_clock,duration_minutes)
    + GREATEST(domly_cleaner_gap_minutes(service_day),domly_cleaner_gap_minutes(w.scheduled_date))*INTERVAL '1 minute'
  AND cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)
