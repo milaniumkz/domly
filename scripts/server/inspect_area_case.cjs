@@ -30,9 +30,6 @@ const date='2026-12-06',time='14:30';
   if(!['waiting_cleaner','pending_assignment'].includes(order.status)||order.cleaner_id||order.manual_dispatch||order.payment_status_live!=='paid'||Number(order.payable_amount)>0||order.start_time.slice(0,5)!=='11:00')throw Error('order_state_changed');
   const {rows:members}=await db.query('SELECT * FROM order_team_members WHERE order_id=$1 FOR UPDATE',[order.id]);
   if(Number(order.required_cleaners)!==1||members.length>1||members.some(m=>['accepted','in_progress','completed'].includes(m.status)))throw Error('team_assignment_requires_review');
-  const {rows:[actor]}=await db.query(`SELECT id FROM app_users WHERE role IN ('admin','superadmin') AND deleted_at IS NULL
-    AND status<>'blocked' AND lower(COALESCE(full_name,'')) LIKE '%алимжан%' ORDER BY (role='superadmin') DESC LIMIT 1`);
-  if(members.length&&!actor)throw Error('requesting_administrator_not_found');
   const duration=Number(order.estimated_duration_minutes);
   if(!(duration>0&&duration<570))throw Error('invalid_duration');
   const end=new Date(Date.parse(date+'T'+time+':00Z')+duration*60000).toISOString().slice(11,16);
@@ -49,11 +46,25 @@ const date='2026-12-06',time='14:30';
   }
   await validatePackagePeriod(db,order.customer_package_id,date,time,order.id);
   await db.query("UPDATE service_orders SET start_time=$2,end_time=$3,usage_period_id=NULL,updated_at=NOW() WHERE id=$1",[order.id,time,end]);
-  const assignment=await new SchedulingService(db).assignOrder(order.id,cleaner.id,actor?.id??null,'Перенос на 14:30 и назначение по поручению администратора');
-  if(assignment.order.status!=='assigned'||assignment.order.cleaner_id!==cleaner.id)throw Error('assignment_not_confirmed');
+  if(members.length){
+   const {rows:overlap}=await db.query(`SELECT 1 FROM cleaner_order_workloads w
+     WHERE w.cleaner_id=$1 AND w.id<>$2 AND w.status NOT IN ('cancelled','completed','draft')
+     AND w.scheduled_date+w.start_time<cleaning_end_at($3::date,$4::time,$5::time,$6::int)
+     AND cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)>$3::date+$4::time`,[cleaner.id,order.id,date,time,end,duration]);
+   if(overlap.length)throw Error('cleaner_overlap');
+   await db.query("UPDATE order_team_members SET cleaner_id=$2,status='accepted',accepted_at=NOW(),updated_at=NOW() WHERE id=$1",[members[0].id,cleaner.id]);
+   if(members[0].cleaner_id&&members[0].cleaner_id!==cleaner.id)
+    await db.query('DELETE FROM chat_participants cp USING chats c WHERE cp.chat_id=c.id AND c.order_id=$1 AND cp.user_id=$2',[order.id,members[0].cleaner_id]);
+   await db.query('INSERT INTO chat_participants(chat_id,user_id) SELECT id,$2 FROM chats WHERE order_id=$1 ON CONFLICT DO NOTHING',[order.id,cleaner.id]);
+   await db.query("UPDATE service_orders SET cleaner_id=$2,status='assigned',updated_at=NOW() WHERE id=$1",[order.id,cleaner.id]);
+   await db.query("INSERT INTO order_status_history(order_id,old_status,new_status,comment) VALUES($1,$2,'assigned',$3)",[order.id,order.status,'Перенос на 14:30 и назначение по поручению администратора']);
+  }else{
+   const assignment=await new SchedulingService(db).assignOrder(order.id,cleaner.id,null,'Перенос на 14:30 и назначение по поручению администратора');
+   if(assignment.order.status!=='assigned'||assignment.order.cleaner_id!==cleaner.id)throw Error('assignment_not_confirmed');
+  }
   await refreshPackageUsage(db,order.customer_package_id);
   await db.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND status='offered'",[order.id]);
-  await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,'order.dispatch_changed','order',$2,$3)",[actor?.id??null,order.id,{previousTime:order.start_time,date,time,end,source:'authorized_operator_request'}]);
+  await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,'order.dispatch_changed','order',$2,$3)",[null,order.id,{previousTime:order.start_time,date,time,end,source:'authorized_operator_request'}]);
   const notifications=new NotificationService(db,new FcmService());
   for(const userId of [order.customer_id,cleaner.id])await notifications.create({userId,titleRu:'Время уборки изменено',bodyRu:'Уборка назначена на 6 декабря, '+time+'–'+end+'.',targetType:'order',targetId:order.id,dedupeKey:'dispatch-86-20261206-1430'});
   return {assigned:true,start:time,end};
