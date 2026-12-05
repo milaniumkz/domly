@@ -13,6 +13,7 @@ import '../localization/translation_controller.dart';
 import '../services/auth_service.dart';
 import '../services/session_store.dart';
 import '../services/notification_service.dart';
+import '../services/ios_notification_badge.dart';
 import '../ui/domly_loading_screen.dart';
 import '../utils/app_logger.dart';
 import 'app_brand.dart';
@@ -44,6 +45,7 @@ class _BootstrapHostState extends State<_BootstrapHost> {
   AuthController? _authController;
   TranslationController? _translationController;
   Object? _error;
+  AppLifecycleListener? _badgeLifecycle;
 
   @override
   void initState() {
@@ -53,6 +55,7 @@ class _BootstrapHostState extends State<_BootstrapHost> {
 
   @override
   void dispose() {
+    _badgeLifecycle?.dispose();
     _authController?.dispose();
     _translationController?.dispose();
     super.dispose();
@@ -94,6 +97,11 @@ class _BootstrapHostState extends State<_BootstrapHost> {
       );
 
       _attachNotificationBootstrap(config);
+      if (IosNotificationBadge.supported && mounted) {
+        _badgeLifecycle = AppLifecycleListener(onResume: () {
+          unawaited(IosNotificationBadge.refresh());
+        });
+      }
       AppLogger.d('BOOT', 'Notification bootstrap attached');
 
       if (!mounted) {
@@ -187,6 +195,7 @@ Future<void> _initializeFirebase(AppConfig config) async {
 void _attachNotificationBootstrap(AppConfig config) {
   String? initializedForUserId;
   Future<void> initializeForResolvedUserId() async {
+    unawaited(IosNotificationBadge.refresh());
     final userId =
         AuthService.temporarySessionUid ?? AuthService.restoredSessionUid;
     if (userId == null) {

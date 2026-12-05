@@ -11,6 +11,7 @@ import 'package_purchase_service.dart';
 import '../localization/kazakh_translations.dart';
 import '../utils/addon_request_data.dart';
 import 'notification_count_stream.dart';
+import 'ios_notification_badge.dart';
 import '../utils/calendar_availability.dart';
 import '../utils/schedule_order.dart';
 import '../utils/stored_package_price.dart';
@@ -3368,6 +3369,7 @@ class FirestoreDataService {
     await BackendApiService.instance.postMap(
       '/notifications/$notificationId/read',
     );
+    unawaited(IosNotificationBadge.refresh());
   }
 
   Future<void> markAllNotificationsRead() async {
@@ -3391,6 +3393,7 @@ class FirestoreDataService {
       return;
     }
     await BackendApiService.instance.postMap('/notifications/read-all');
+    unawaited(IosNotificationBadge.refresh());
   }
 
   Stream<Map<String, dynamic>?> customPackageDraftStream() {
