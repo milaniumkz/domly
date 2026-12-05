@@ -18,7 +18,13 @@ const date='2026-12-06',time='14:30';
   const {rows:cleaners}=await db.query(`SELECT u.id FROM app_users u JOIN cleaner_profiles p ON p.user_id=u.id
     WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND NOT u.store_review_only
     AND p.verification_status='approved' AND lower(COALESCE(u.full_name,'')) ~ '(^|[[:space:]])(жанна|жану|жана)([[:space:]]|$)' FOR UPDATE OF u`);
-  if(cleaners.length!==1)throw Error('cleaner_matches_'+cleaners.length);
+  if(cleaners.length!==1){
+   const {rows}=await db.query(`SELECT COALESCE(substring(lower(u.full_name) FROM '(жан[а-яёәіңғүұқөһ]+)'), 'other') AS match, u.status,
+     COALESCE(p.verification_status::text,'none') AS verification, u.deleted_at IS NOT NULL AS deleted, COUNT(*)::int AS count
+     FROM app_users u LEFT JOIN cleaner_profiles p ON p.user_id=u.id WHERE u.role='cleaner'
+     AND lower(u.full_name) LIKE '%жан%' GROUP BY 1,2,3,4 ORDER BY 1`);
+   return {assigned:false,reason:'cleaner_not_resolved',candidates:rows};
+  }
   const cleaner=cleaners[0];
   if(order.status==='assigned'&&order.cleaner_id===cleaner.id&&order.start_time.slice(0,5)===time)return {alreadyAssigned:true,start:time,end:order.end_time.slice(0,5)};
   if(!['waiting_cleaner','pending_assignment'].includes(order.status)||order.cleaner_id||order.manual_dispatch||order.payment_status_live!=='paid'||Number(order.payable_amount)>0||order.start_time.slice(0,5)!=='11:00')throw Error('order_state_changed');
