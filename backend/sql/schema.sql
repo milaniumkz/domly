@@ -2260,3 +2260,8 @@ FROM catalog_packages k
 WHERE k.active AND k.months=3 AND k.features->>'isQuarterly'='true'
 ORDER BY k.created_at,k.id LIMIT 1
 ON CONFLICT(id) DO NOTHING;
+
+
+-- The quarterly gift remains eligible for purchase with its home banner hidden.
+UPDATE promotions SET presentation=presentation || '{"showOnHome":false}'::jsonb,updated_at=NOW()
+WHERE id='b4108b9f-3c60-48a1-ba57-7bdd09cc6c14' AND NOT presentation ? 'showOnHome';
