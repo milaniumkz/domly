@@ -323,7 +323,7 @@ test('FCM uses IPv4 for credential exchange and multicast delivery and retires i
     const service=new FcmService(sdk);const result=await service.send(['valid','expired'],'Тест','Проверка');
     assert.equal(credentialAgent.options.family,4);assert.equal(options.httpAgent,credentialAgent);
     assert.equal(credentialAgent.options.keepAlive,true);assert.equal(credentialAgent.options.rejectUnauthorized,undefined);
-    assert.equal(legacy,1);assert.deepEqual(result.invalidTokens,['expired']);assert.equal(result.retryableFailed,0);
+    assert.equal(legacy,1);assert.deepEqual(result.invalidTokens,['expired']);assert.deepEqual(result.acceptedTokens,['valid']);assert.equal(result.retryableFailed,0);
     await service.send(['valid','expired'],'Тест','Проверка');assert.equal(legacy,1);assert.equal(requests,2);
   } finally {Object.assign(env,{fcmProjectId:previous.project,fcmClientEmail:previous.email,fcmPrivateKey:previous.key});options?.httpAgent.destroy();}
 });
