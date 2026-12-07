@@ -61,7 +61,7 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
   res.set('Cache-Control','no-store');ok(res,data);
  }));
  router.get('/admin/calendar/orders/:id/transfer-candidates',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
-  ok(res,await calendarTransferCandidates(db,String(req.params.id),String(req.query.fromCleanerId??'')));
+  ok(res,await calendarTransferCandidates(db,String(req.params.id),String(req.query.fromCleanerId??''),req.query.includeUnavailable==='true'));
  }));
  router.post('/admin/calendar/transfer',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
   ok(res,await moveCalendarAssignments(db,notifications,req.user!.id,[req.body],req.body));

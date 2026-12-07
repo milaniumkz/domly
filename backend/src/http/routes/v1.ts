@@ -1,3 +1,4 @@
+import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
 import {adminFinanceRouter} from './adminFinance';
 import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
 import {adminPushCampaignRouter} from '../../modules/adminPushCampaigns';
@@ -2247,11 +2248,11 @@ export function buildV1Router(deps: {
     if (nextStatus === 'assigned' && Number((order as any).payable_amount) > 0) throw new ApiError(409, 'payment_required', 'Сначала оплатите допуслуги.');
     if (nextStatus === 'assigned' && !['pending_assignment', 'waiting_cleaner', 'assigned'].includes((order as any).status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ нельзя назначить повторно.');
     if (nextStatus === 'assigned') {
-      if (req.body.teamSlot===undefined && (order as any).status === 'assigned' && (!req.body.cleanerId || req.body.cleanerId === (order as any).cleaner_id)) { ok(res, order); return; }
+      if (req.body.override!==true && req.body.teamSlot===undefined && (order as any).status === 'assigned' && (!req.body.cleanerId || req.body.cleanerId === (order as any).cleaner_id)) { ok(res, order); return; }
       const cleanerId = req.body.cleanerId ?? (order as any).cleaner_id;
       if (req.user!.role === 'cleaner' && cleanerId !== req.user!.id) throw new ApiError(403,'forbidden','Нельзя назначить заказ другой уборщице.');
       if (!cleanerId) throw new ApiError(400, 'cleaner_required', 'Выберите уборщицу для назначения заказа.');
-      const assignment = await deps.scheduling.assignOrder(String(req.params.id), cleanerId, req.user!.id, req.body.comment,req.body.teamSlot===undefined?undefined:Number(req.body.teamSlot));
+      const assignment = await deps.scheduling.assignOrder(String(req.params.id), cleanerId, req.user!.id, req.body.reason??req.body.comment,req.body.teamSlot===undefined?undefined:Number(req.body.teamSlot),req.body.override===true && ['admin','superadmin'].includes(req.user!.role));
       const row = assignment.order;
       if (!assignment.changed) { ok(res, row); return; }
       await deps.notifications.create({
@@ -2305,8 +2306,10 @@ export function buildV1Router(deps: {
       const startTime = req.body.time ?? req.body.startTime ?? current.start_time;
       const tariff=await purchaseTariff(tx,current.customer_package_id);
       const manualDispatch = current.manual_dispatch || isManuallyDispatchedCleaning(tariff);
+      const recordedException=Object.values(current.schedule_overrides??{}).some((approval:any)=>
+        approval.date===String(date).slice(0,10) && String(approval.start).slice(0,5)===String(startTime).slice(0,5));
       if (manualDispatch) validateSpecialCleaningBooking(date, startTime);
-      else validateBookingStart(date, startTime);
+      else if(!recordedException)validateBookingStart(date, startTime);
       if (current.customer_package_id) {
         await validatePackagePeriod(deps.db,current.customer_package_id,String(date),String(startTime),current.id);
         const pkg = (await tx.query('SELECT freeze_until::text AS freeze_until FROM customer_packages WHERE id=$1 FOR UPDATE',[current.customer_package_id])).rows[0];
@@ -2320,15 +2323,24 @@ export function buildV1Router(deps: {
       }
       let duration = await estimateOrderDuration(tx,current,tariff);
       const teamMembers=(await tx.query<any>('SELECT * FROM order_team_members WHERE order_id=$1 ORDER BY slot_number',[current.id])).rows;
+      let fixedException=false;
       if(teamMembers.length){
         if(teamMembers.some(m=>!m.cleaner_id))throw new ApiError(409,'team_incomplete','Дождитесь назначения всей команды перед переносом.');
         const crew=teamMembers.map(m=>m.cleaner_id);
-        const plan=await planCleaningTeam(tx,{date:String(date),startTime:String(startTime),area:Number(current.area),laborMinutes:duration,
-          excludeOrderId:current.id,requiredCleanerIds:crew,expandForTime:isPostRenovation(tariff)});
-        if(!plan || plan.requiredCleaners!==crew.length)throw new ApiError(409,'team_unavailable','Команда занята в это время. Выберите другую дату или время.');
-        duration=plan.durationMinutes;
+        const assignedDuration=Math.ceil(duration/crew.length);
+        const checks=await Promise.all(crew.map(id=>adminScheduleOverrideApplies(tx,current.id,id,String(date),String(startTime),addMinutes(String(startTime),assignedDuration),assignedDuration)));
+        fixedException=checks.every(Boolean);
+        if(fixedException)duration=assignedDuration;
+        else {
+          const plan=await planCleaningTeam(tx,{date:String(date),startTime:String(startTime),area:Number(current.area),laborMinutes:duration,
+            excludeOrderId:current.id,requiredCleanerIds:crew,expandForTime:isPostRenovation(tariff)});
+          if(!plan || plan.requiredCleaners!==crew.length)throw new ApiError(409,'team_unavailable','Команда занята в это время. Выберите другую дату или время.');
+          duration=plan.durationMinutes;
+        }
+      } else if(current.cleaner_id) {
+        fixedException=await adminScheduleOverrideApplies(tx,current.id,current.cleaner_id,String(date),String(startTime),addMinutes(String(startTime),duration),duration);
       }
-      if (!manualDispatch) validateBookingHours(String(startTime),duration);
+      if (!manualDispatch && !fixedException) validateBookingHours(String(startTime),duration);
       const endTime = addMinutes(String(startTime),duration);
       if (current.cleaner_id && !teamMembers.length) {
         await assertCleanerCapacity(tx,current.cleaner_id,date,String(startTime),endTime,duration,current.id);
@@ -2337,7 +2349,8 @@ export function buildV1Router(deps: {
           AND scheduled_date+start_time<cleaning_end_at($2::date,$3::time,$4::time,$6::int)
           AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$2::date+$3::time AND id<>$5 LIMIT 1`,
           [current.cleaner_id,date,startTime,endTime,current.id,duration])).rows);
-        if (overlap) throw new ApiError(400,'cleaner_unavailable','Уборщица занята на это время. Выберите другое время.');
+        const exception=overlap&&await adminScheduleOverrideApplies(tx,current.id,current.cleaner_id,date,startTime,endTime,duration);
+        if (overlap&&!exception) throw new ApiError(400,'cleaner_unavailable','Уборщица занята на это время. Выберите другое время.');
       }
       const updated = first((await tx.query(`UPDATE service_orders SET scheduled_date=$2,start_time=$3,end_time=$4,estimated_duration_minutes=$5,usage_period_id=NULL,updated_at=NOW() WHERE id=$1 RETURNING *`,[current.id,date,startTime,endTime,duration])).rows);
       if(current.customer_package_id)await refreshPackageUsage(deps.db,current.customer_package_id);
@@ -2806,7 +2819,7 @@ export function buildV1Router(deps: {
   router.patch('/admin/orders/:id', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const status = req.body.status ?? req.body.orderStatus;
     if (status != null) {
-      if (Object.keys(req.body).some(key => !['status','orderStatus','comment','reason','cleanerId','teamSlot'].includes(key))) throw new ApiError(400,'mixed_update','Изменяйте статус отдельно от других полей заказа.');
+      if (Object.keys(req.body).some(key => !['status','orderStatus','comment','reason','cleanerId','teamSlot','override'].includes(key))) throw new ApiError(400,'mixed_update','Изменяйте статус отдельно от других полей заказа.');
       req.body.status = status;
       await changeOrderStatus(req, res);
       return;

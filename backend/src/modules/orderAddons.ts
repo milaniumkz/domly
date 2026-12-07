@@ -1,3 +1,4 @@
+import {adminScheduleOverrideApplies} from './adminScheduleOverride';
 import {editableAddonCheckout,persistAddonCheckout} from './addonCheckoutRecovery';
 import {teamDurationAfterAddonChange,assertTeamInterval,expandTeamForAddons} from './cleaningTeam';
 import {assertCleanerCapacity} from './cleanerCapacity';
@@ -67,7 +68,8 @@ export async function updateOrderAddons(db: Database, orderId: string, customerI
       const overlap=first((await tx.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1
         AND id<>$3 AND status NOT IN ('cancelled','completed') AND scheduled_date+start_time<($2::date+$4::time+$5::int*INTERVAL '1 minute')
         AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$2::date+$4::time LIMIT 1`,[order.cleaner_id,order.scheduled_date,order.id,order.start_time,duration])).rows);
-      if (overlap) throw new ApiError(409,'cleaner_unavailable','Дополнительные услуги пересекаются со следующим заказом уборщицы.');
+      if (overlap && !await adminScheduleOverrideApplies(tx,orderId,order.cleaner_id,order.scheduled_date,order.start_time,order.end_time,duration))
+        throw new ApiError(409,'cleaner_unavailable','Дополнительные услуги пересекаются со следующим заказом уборщицы.');
     }
     const updated = first((await tx.query(`UPDATE service_orders SET addon_amount=$2,total_amount=$2,payable_amount=$3,
       estimated_duration_minutes=$4,end_time=start_time+($4::int*INTERVAL '1 minute'),updated_at=NOW()

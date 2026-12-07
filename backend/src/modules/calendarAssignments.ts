@@ -1,3 +1,4 @@
+import {recordAdminScheduleOverride} from './adminScheduleOverride';
 import {ApiError} from '../common/api';
 import {Database} from '../infrastructure/db/Database';
 import {NotificationService,SchedulingService} from './domainServices';
@@ -23,11 +24,14 @@ async function source(tx:Queryable,move:Move){
  return {order,member,area:Number(member?.allocated_area??order.area??0),move};
 }
 
-export async function calendarTransferCandidates(db:Database,orderId:string,fromCleanerId:string){
+export async function calendarTransferCandidates(db:Database,orderId:string,fromCleanerId:string,includeUnavailable=false){
  if(!uuid.test(orderId)||!uuid.test(fromCleanerId))throw new ApiError(400,'invalid_assignment','Выберите заказ и уборщицу.');
  return db.transaction(async tx=>{
   const item=await source(tx,{orderId,fromCleanerId,toCleanerId:'00000000-0000-4000-8000-000000000000'});
-  const rows=await new SchedulingService(db).availableCleaners(item.order.service_date,item.order.start_time,item.order.end_time,undefined,tx,true,Number(item.order.estimated_duration_minutes),item.area,orderId);
+  const rows=includeUnavailable ? (await tx.query(`SELECT u.id,u.full_name
+    FROM app_users u JOIN cleaner_profiles p ON p.user_id=u.id
+    WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND NOT u.store_review_only
+      AND p.verification_status='approved' ORDER BY u.full_name,u.id`)).rows : await new SchedulingService(db).availableCleaners(item.order.service_date,item.order.start_time,item.order.end_time,undefined,tx,true,Number(item.order.estimated_duration_minutes),item.area,orderId);
   const members=(await tx.query('SELECT cleaner_id FROM cleaner_order_workloads WHERE id=$1',[orderId])).rows;
   return rows.filter(c=>c.id!==fromCleanerId&&!members.some(m=>m.cleaner_id===c.id));
  });
@@ -56,7 +60,7 @@ export async function moveCalendarAssignments(db:Database,notifications:Notifica
     const overlap=(await db.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND id<>$2 AND status NOT IN ('cancelled','draft')
      AND scheduled_date+start_time<cleaning_end_at($3::date,$4::time,$5::time,$6::int)
      AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$3::date+$4::time LIMIT 1`,[m.toCleanerId,o.id,o.service_date,o.start_time,o.end_time,o.estimated_duration_minutes])).rows[0];
-    if(overlap)throw new ApiError(409,'dispatch_overlap','Обмен создаёт пересечение заказов. Выберите другой заказ.');
+    if(overlap&&options.override!==true)throw new ApiError(409,'dispatch_overlap','Обмен создаёт пересечение заказов. Для исключения подтвердите предупреждение и укажите причину.');
     if(options.override!==true||typeof options.reason!=='string'||options.reason.trim().length<5||options.reason.length>2000)
      throw new ApiError(409,'cleaner_unavailable','Передача нарушает график, перерыв на дорогу или лимит 230 м². Для исключения подтвердите предупреждение и укажите причину.');
    }
@@ -64,6 +68,7 @@ export async function moveCalendarAssignments(db:Database,notifications:Notifica
     await db.query("UPDATE order_team_members SET cleaner_id=$2,accepted_at=NOW(),updated_at=NOW() WHERE id=$1",[item.member.id,m.toCleanerId]);
     await db.query("UPDATE service_orders SET cleaner_id=(SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND slot_number=0),updated_at=NOW() WHERE id=$1 AND status='assigned'",[o.id]);
    }else await db.query('UPDATE service_orders SET cleaner_id=$2,updated_at=NOW() WHERE id=$1',[o.id,m.toCleanerId]);
+   if(!allowed&&options.override===true)await recordAdminScheduleOverride(db,o.id,m.toCleanerId,actorId,options.reason??'');
    await db.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND cleaner_id=ANY($2::uuid[]) AND status='offered'",[o.id,[m.fromCleanerId,m.toCleanerId]]);
    await db.query('DELETE FROM chat_participants cp USING chats c WHERE cp.chat_id=c.id AND c.order_id=$1 AND cp.user_id=$2',[o.id,m.fromCleanerId]);
    await db.query('INSERT INTO chat_participants(chat_id,user_id) SELECT id,$2 FROM chats WHERE order_id=$1 ON CONFLICT DO NOTHING',[o.id,m.toCleanerId]);

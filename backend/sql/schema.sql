@@ -1836,10 +1836,27 @@ FROM cleaner_work_schedule_requests r JOIN app_users u ON u.id=r.cleaner_id
 WHERE n.target_type='work_schedule' AND n.target_id=r.id::text AND u.store_review_only
   AND n.role IN ('admin','superadmin') AND n.read_at IS NULL;
 
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS schedule_overrides JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- Keep an administrator's exception with its specific worker and interval.
+CREATE OR REPLACE FUNCTION domly_admin_schedule_exception_applies(cleaner UUID,service_day DATE,start_clock TIME,end_clock TIME,duration_minutes INTEGER,order_id UUID)
+RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
+ SELECT EXISTS (
+   SELECT 1 FROM service_orders o
+   CROSS JOIN LATERAL (SELECT o.schedule_overrides->cleaner::text AS approval) item
+   WHERE o.id=order_id AND o.scheduled_date=service_day AND o.start_time=start_clock
+     AND item.approval->>'date'=service_day::text
+     AND (item.approval->>'start')::time=start_clock
+     AND cleaning_end_at(service_day,start_clock,end_clock,duration_minutes)<=(item.approval->>'endsAt')::timestamp
+     AND domly_order_has_cleaner(o.id,cleaner)
+ )
+$$;
+
 CREATE OR REPLACE FUNCTION domly_cleaner_slot_allowed(cleaner UUID,service_day DATE,start_clock TIME,end_clock TIME,duration_minutes INTEGER,incoming_area NUMERIC,exclude_order UUID DEFAULT NULL)
 RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
- SELECT incoming_area>=0 AND incoming_area<=230
- AND NOT EXISTS(SELECT 1 FROM app_users u WHERE u.id=cleaner AND u.store_review_only)
+ SELECT NOT EXISTS(SELECT 1 FROM app_users u WHERE u.id=cleaner AND u.store_review_only)
+ AND (domly_admin_schedule_exception_applies(cleaner,service_day,start_clock,end_clock,duration_minutes,exclude_order)
+ OR (incoming_area>=0 AND incoming_area<=230
  AND domly_cleaner_gap_allowed(cleaner,service_day,start_clock,end_clock,duration_minutes,exclude_order)
  AND EXISTS(SELECT 1 FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests wr ON wr.id=wd.request_id
    WHERE wr.status='approved' AND wd.cleaner_id=cleaner AND wd.work_date=service_day
@@ -1848,7 +1865,7 @@ RETURNS BOOLEAN LANGUAGE SQL STABLE AS $$
  AND incoming_area+COALESCE((SELECT SUM(o.area)
    FROM cleaner_order_workloads o
    WHERE o.cleaner_id=cleaner AND o.scheduled_date=service_day
-   AND o.status NOT IN ('cancelled','draft') AND (exclude_order IS NULL OR o.id<>exclude_order)),0)<=230
+   AND o.status NOT IN ('cancelled','draft') AND (exclude_order IS NULL OR o.id<>exclude_order)),0)<=230))
 $$;
 
 -- Correct future estimates to the services actually attached to each visit.

@@ -68,7 +68,10 @@ class _AdminCalendarAssignmentDialogState
       } else {
         _cleaners = await _api.getList(
             '/admin/calendar/orders/${widget.visit.id}/transfer-candidates',
-            query: {'fromCleanerId': widget.visit.cleanerId});
+            query: {
+              'fromCleanerId': widget.visit.cleanerId,
+              if (_override) 'includeUnavailable': 'true',
+            });
       }
     } catch (e) {
       _error = UserErrorMessage.message(e);
@@ -119,7 +122,11 @@ class _AdminCalendarAssignmentDialogState
                     }
                   ]
                 }
-              : move);
+              : {
+                  ...move,
+                  'override': _override,
+                  'reason': _reason.text.trim()
+                });
       _api.dataRevision.value++;
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -210,23 +217,26 @@ class _AdminCalendarAssignmentDialogState
                     TextButton(
                         onPressed: _saving ? null : _load,
                         child: const Text('Обновить список')),
-                    CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                            'Подтверждаю исключение из графика, перерыва или лимита площади'),
-                        value: _override,
-                        onChanged: _saving
-                            ? null
-                            : (v) => setState(() => _override = v ?? false)),
-                    if (_override)
-                      TextField(
-                          controller: _reason,
-                          maxLength: 2000,
-                          maxLines: 3,
-                          decoration: const InputDecoration(
-                              labelText:
-                                  'Причина исключения (не менее 5 символов)'))
-                  ]
+                  ],
+                  CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                          'Разрешить исключение из правил расписания'),
+                      value: _override,
+                      onChanged: _saving
+                          ? null
+                          : (v) {
+                              setState(() => _override = v ?? false);
+                              if (!widget.swap) _load();
+                            }),
+                  if (_override)
+                    TextField(
+                        controller: _reason,
+                        maxLength: 2000,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                            labelText:
+                                'Причина исключения (не менее 5 символов)')),
                 ]))),
         actions: [
           TextButton(

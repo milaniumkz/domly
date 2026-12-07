@@ -1,3 +1,4 @@
+import {recordAdminScheduleOverride} from './adminScheduleOverride';
 import {validatePackagePeriod,refreshPackageUsage} from './packageUsage';
 import {ApiError} from '../common/api';
 import {Database} from '../infrastructure/db/Database';
@@ -45,7 +46,7 @@ export async function dispatchOrder(db:Database,notifications:NotificationServic
    const overlap=(await db.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND id<>$2 AND status NOT IN ('cancelled','draft')
     AND scheduled_date+start_time<cleaning_end_at($3::date,$4::time,$5::time,$6::int)
     AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$3::date+$4::time LIMIT 1`,[c.id,id,date,time,end,duration])).rows[0];
-   if(overlap)throw new ApiError(409,'dispatch_overlap',`${u.full_name??'Уборщица'}: время пересекается с другим заказом. Перенос запрещён.`);
+   if(overlap)warnings.push(`${u.full_name??'Уборщица'}: время пересекается с другим заказом.`);
    const check=(await db.query(`SELECT
     EXISTS(SELECT 1 FROM cleaner_working_days wd JOIN cleaner_work_schedule_requests r ON r.id=wd.request_id AND r.status='approved'
       WHERE wd.cleaner_id=$1 AND wd.work_date=$2::date AND wd.start_time<=$3::time AND wd.end_time>=$3::time
@@ -70,6 +71,9 @@ export async function dispatchOrder(db:Database,notifications:NotificationServic
    await db.query('UPDATE service_orders SET cleaner_id=(SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND slot_number=0) WHERE id=$1',[id]);
   }else await db.query('UPDATE service_orders SET cleaner_id=$2 WHERE id=$1',[id,to]);
   const saved=(await db.query('UPDATE service_orders SET scheduled_date=$2,start_time=$3,end_time=$4,usage_period_id=NULL,updated_at=NOW() WHERE id=$1 RETURNING *',[id,date,time,end])).rows[0];
+  if(input.override===true&&warnings.length){
+   for(const member of crew)await recordAdminScheduleOverride(db,id,member.id,actor,reason);
+  }
   if(o.customer_package_id)await refreshPackageUsage(db,o.customer_package_id);
   await db.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND status='offered'",[id]);
   if(from!==to){
