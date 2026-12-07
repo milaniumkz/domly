@@ -1443,7 +1443,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       const catalog=randomUUID(), old=randomUUID(), fresh=randomUUID(), oldPayment=randomUUID(), payment=randomUUID();
       let promotion:string|undefined;
       try {
-        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,features) VALUES($1,'Квартальный тест',2,3,12000,'{"isQuarterly":true}')",[catalog]);
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,features) VALUES($1,'Квартальный тест',2,3,12000,$2)",[catalog,{isQuarterly:true}]);
         const created=await request('/admin/promotions','POST',{titleRu:'Подарочный месяц',packageId:catalog,rewardType:'gift_cleanings',rewardValue:0,presentation:{giftMonths:1,giftMatchingMonthly:true},active:true});
         assert.equal(created.status,201,JSON.stringify(created.json));promotion=created.json.data.id;
         for(const [id,pay,state] of [[old,oldPayment,'paid'],[fresh,payment,'pending']]){
