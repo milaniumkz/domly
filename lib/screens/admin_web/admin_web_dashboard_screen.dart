@@ -9843,9 +9843,13 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                             (promo['rewardAmount'] as num?)?.toInt() ?? 0;
                         final rewardPercent =
                             (promo['rewardPercent'] as num?)?.toDouble() ?? 0;
-                        final rewardLabel = rewardMode == 'percent'
-                            ? '${_formatCompactNumber(rewardPercent)}% от оплаты'
-                            : '$rewardAmount ₸';
+                        final rewardLabel = switch (rewardMode) {
+                          'percent' => '${_formatCompactNumber(rewardPercent)}% от оплаты',
+                          'gift_cleanings' => promo['giftMatchingMonthly'] == true
+                              ? 'По месячному лимиту тарифа · ${promo['giftMonths'] ?? 1} мес.'
+                              : '${promo['giftCleanings']} уборок · ${promo['giftMonths'] ?? 1} мес.',
+                          _ => '$rewardAmount ₸',
+                        };
                         final rewardTarget =
                             (promo['rewardTarget'] ?? 'addons').toString();
                         final promoDescription = (promo['shortInfo'] ??
@@ -13296,10 +13300,34 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final maxSpendController = TextEditingController(
       text: '${existing?['maxSpendPercent'] ?? 50}',
     );
+    final giftCleaningsController = TextEditingController(text: '${existing?['giftCleanings'] ?? 4}');
+    final notificationTitleController =
+        TextEditingController(text: '${existing?['notificationTitle'] ?? ''}');
+    final notificationBodyController =
+        TextEditingController(text: '${existing?['notificationBody'] ?? ''}');
+    var giftMatchingMonthly = existing?['giftMatchingMonthly'] == true;
+    final giftMonthsController = TextEditingController(text: '${existing?['giftMonths'] ?? 1}');
+    String localDate(Object? value) {
+      final date = DateTime.tryParse('$value')?.toUtc().add(const Duration(hours: 5));
+      return date?.toIso8601String().split('T').first ?? '';
+    }
+    final initialStart = localDate(existing?['startsAt']);
+    final initialEnd = localDate(existing?['endsAt']);
+    final startsController = TextEditingController(text: initialStart);
+    final endsController = TextEditingController(text: initialEnd);
+    String? campaignDate(String value, {bool end = false}) {
+      final day = value.trim();
+      if (day.isEmpty) return null;
+      final date = DateTime.tryParse('${day}T00:00:00Z');
+      if (date == null || date.toIso8601String().split('T').first != day) {
+        throw const FormatException('Введите дату в формате ГГГГ-ММ-ДД.');
+      }
+      return '${day}T${end ? '23:59:59.999' : '00:00:00'}+05:00';
+    }
     var packageId = (existing?['packageId'] ?? '').toString();
     var rewardTarget = (existing?['rewardTarget'] ?? 'addons').toString();
     var rewardMode = (existing?['rewardMode'] ?? 'fixed').toString();
-    if (rewardMode != 'percent') {
+    if (!['percent', 'gift_cleanings'].contains(rewardMode)) {
       rewardMode = 'fixed';
     }
     var isActive = existing?['isActive'] != false;
@@ -13532,23 +13560,66 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                         value: 'percent',
                         child: Text('Процент от оплаты'.tr()),
                       ),
+                      const DropdownMenuItem(
+                        value: 'gift_cleanings',
+                        child: Text('Подарочные уборки'),
+                      ),
                     ],
                     onChanged: (value) =>
                         setSheetState(() => rewardMode = value ?? 'fixed'),
                   ),
                   const SizedBox(height: 12),
+                  if (rewardMode != 'gift_cleanings' || !giftMatchingMonthly)
                   TextField(
-                    controller: rewardMode == 'percent'
-                        ? percentRewardController
-                        : fixedRewardController,
+                    controller: switch (rewardMode) {
+                      'percent' => percentRewardController,
+                      'gift_cleanings' => giftCleaningsController,
+                      _ => fixedRewardController,
+                    },
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
                     decoration: InputDecoration(
-                      labelText: rewardMode == 'percent'
-                          ? 'Процент бонуса, %'
-                          : 'Сумма бонуса, ₸',
+                      labelText: switch (rewardMode) {
+                        'percent' => 'Процент бонуса, %',
+                        'gift_cleanings' => 'Количество подарочных уборок',
+                        _ => 'Сумма бонуса, ₸',
+                      },
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (rewardMode == 'gift_cleanings') ...[
+                    TextField(
+                      controller: notificationTitleController,
+                      decoration: const InputDecoration(labelText: 'Заголовок уведомления · черновик'),
+                    ),
+                    TextField(
+                      controller: notificationBodyController,
+                      maxLines: 2,
+                      decoration: const InputDecoration(labelText: 'Текст уведомления · черновик'),
+                    ),
+
+                    SwitchListTile(
+                      value: giftMatchingMonthly,
+                      title: const Text('Столько уборок, сколько в одном месяце тарифа'),
+                      onChanged: (value) => setSheetState(() => giftMatchingMonthly = value),
+                    ),
+                    TextField(
+                      controller: giftMonthsController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Срок подарка, месяцев',
+                        helperText: 'Действует после оплаченного срока пакета.'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  TextField(
+                    controller: startsController,
+                    decoration: const InputDecoration(labelText: 'Начало акции, ГГГГ-ММ-ДД'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: endsController,
+                    decoration: const InputDecoration(labelText: 'Последний день акции, ГГГГ-ММ-ДД'),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -13639,6 +13710,17 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                                   'rewardType': 'bonus_points',
                                   'rewardTarget': rewardTarget,
                                   'rewardMode': rewardMode,
+                                  if (rewardMode == 'gift_cleanings') ...{
+                                    'giftCleanings': int.tryParse(giftCleaningsController.text.trim()) ?? 0,
+                                    'giftMonths': int.tryParse(giftMonthsController.text.trim()) ?? 0,
+                                    'giftMatchingMonthly': giftMatchingMonthly,
+                                    'notificationTitle': notificationTitleController.text.trim(),
+                                    'notificationBody': notificationBodyController.text.trim(),
+                                  },
+                                  if (startsController.text.trim() != initialStart)
+                                    'startsAt': campaignDate(startsController.text),
+                                  if (endsController.text.trim() != initialEnd)
+                                    'endsAt': campaignDate(endsController.text, end: true),
                                   'rewardAmount': rewardMode == 'fixed'
                                       ? num.tryParse(
                                             fixedRewardController.text

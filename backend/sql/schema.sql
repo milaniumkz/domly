@@ -1935,6 +1935,7 @@ CREATE TABLE IF NOT EXISTS customer_package_periods (
   expired_cleanings INTEGER NOT NULL DEFAULT 0 CHECK(expired_cleanings>=0),
   UNIQUE(customer_package_id,period_index)
 );
+ALTER TABLE customer_package_periods ADD COLUMN IF NOT EXISTS promotion_redemption_id UUID REFERENCES promotion_redemptions(id);
 CREATE INDEX IF NOT EXISTS customer_package_periods_expiry ON customer_package_periods(ends_at);
 CREATE INDEX IF NOT EXISTS service_orders_package_period ON service_orders(customer_package_id,scheduled_date,start_time)
   WHERE status NOT IN ('cancelled','canceled');
@@ -2223,3 +2224,22 @@ ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS manual_dispatch BOOLEAN NOT 
 -- Release any capacity tentatively held before an account was marked for review.
 UPDATE service_orders o SET manual_dispatch=TRUE
 FROM app_users u WHERE u.id=o.customer_id AND u.store_review_only AND NOT o.manual_dispatch;
+
+-- Start the approved campaign when deployed. Previously settled purchases
+-- are not backfilled, and subsequent schema runs preserve all admin edits.
+INSERT INTO promotions(id,title_ru,title_kk,description_ru,description_kk,package_id,reward_type,reward_value,active,starts_at,presentation)
+SELECT 'b4108b9f-3c60-48a1-ba57-7bdd09cc6c14',
+  'Четвёртый месяц в подарок','Төртінші ай сыйлыққа',
+  'Купите квартальный пакет и получите ещё месяц уборок по выбранному тарифу.',
+  'Тоқсандық пакет сатып алып, таңдаған тарифіңіз бойынша тағы бір ай тазалау алыңыз.',
+  k.id,'gift_cleanings',0,TRUE,GREATEST(NOW(),TIMESTAMPTZ '2026-12-07 00:00:00+05'),
+  jsonb_build_object(
+    'giftMonths',1,'giftMatchingMonthly',TRUE,'showBannerReward',FALSE,'packageName',k.name_ru,
+    'notificationTitle','Четвёртый месяц уборок в подарок',
+    'notificationBody','Купите новый квартальный пакет DomLY и получите ещё месяц по вашему тарифу. Если у вас уже есть пакет, вы тоже можете участвовать.',
+    'fullInfo','Оплатите новый квартальный пакет в период акции. В подарок — четвёртый месяц: 2, 4 или 8 уборок в зависимости от выбранного тарифа. Подарочные уборки доступны после трёх оплаченных месяцев. Действующий пакет не мешает покупке. Покупки, оплаченные до начала акции, не участвуют.',
+    'features',jsonb_build_array('2 уборки в месяц → 2 в подарок','4 уборки в месяц → 4 в подарок','8 уборок в месяц → 8 в подарок'))
+FROM catalog_packages k
+WHERE k.active AND k.months=3 AND k.features->>'isQuarterly'='true'
+ORDER BY k.created_at,k.id LIMIT 1
+ON CONFLICT(id) DO NOTHING;
