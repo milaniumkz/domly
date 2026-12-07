@@ -1,12 +1,25 @@
 import 'package:flutter/material.dart';
 import '../localization/translation_controller.dart';
 
-Future<int?> showQuarterlyVisitsDialog(BuildContext context,
-        {required int selectedVisits, Map<String, dynamic>? package}) =>
+Future<int?> showQuarterlyVisitsDialog(
+  BuildContext context, {
+  required int selectedVisits,
+  Map<String, dynamic>? package,
+  Stream<List<Map<String, dynamic>>>? packages,
+}) =>
     showDialog<int>(
-        context: context,
-        builder: (_) => QuarterlyVisitsDialog(
-            selectedVisits: selectedVisits, package: package));
+      context: context,
+      builder: (_) => StreamBuilder<List<Map<String, dynamic>>>(
+        stream: packages,
+        initialData: [if (package != null) package],
+        builder: (context, snapshot) => QuarterlyVisitsDialog(
+          selectedVisits: selectedVisits,
+          package: snapshot.data
+              ?.where((item) => item['id'] == package?['id'])
+              .firstOrNull,
+        ),
+      ),
+    );
 
 class QuarterlyVisitsDialog extends StatelessWidget {
   const QuarterlyVisitsDialog(

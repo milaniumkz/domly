@@ -1,3 +1,21 @@
+// Firebase can focus an existing tab without loading the notification URL.
+self.addEventListener('notificationclick', (event) => {
+  const message = event.notification.data?.FCM_MSG;
+  const href = message?.fcmOptions?.link;
+  if (message?.data?.adminSurface !== 'true' || !href) return;
+  const url = new URL(href, self.location.origin);
+  if (url.origin !== self.location.origin || url.pathname !== '/admin/') return;
+
+  event.stopImmediatePropagation();
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    const admin = windows.find((client) => new URL(client.url).pathname === '/admin/');
+    if (admin && admin.url === url.href) return admin.focus();
+    return self.clients.openWindow(url.href);
+  })());
+});
+
 importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js');
 
