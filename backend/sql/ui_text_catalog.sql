@@ -1711,6 +1711,7 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_4846c345d9afd574','Уборка после ремонта','Жөндеуден кейін тазалау','Уборка после ремонта','["lib/services/firestore_data_service.dart"]'::jsonb),
 ('t_8493402757896726','Уборка списана по правилам отмены.','Тазалау бас тарту саясатына байланысты есептен шығарылды.','Уборка списана по правилам отмены.','["lib/screens/client/client_home_screen.dart","lib/screens/client/orders_screen.dart"]'::jsonb),
 ('t_294f4661d86a5cd2','Уборка уже идет. Можно добавить доп. услуги, уборщица увидит обновление в заказе и чек-листе.','Қазірдің өзінде тазалау жұмыстары жүріп жатыр. Қосымша қызметтерді қосуға болады, тазалаушы жаңартуды тапсырыс пен бақылау тізімінде көреді.','Уборка уже идет. Можно добавить доп. услуги, уборщица увидит обновление в заказе и чек-листе.','["lib/screens/client/orders_screen.dart"]'::jsonb),
+('t_1d1234ab4b567ccb','Уборки в подарок','','Уборки в подарок','["lib/screens/client/client_home_screen.dart"]'::jsonb),
 ('t_d5ae0ee98c4a68e8','Уборки закончились','Тазалау аяқталды','Уборки закончились','["lib/screens/client/client_home_screen.dart"]'::jsonb),
 ('t_1a62caa3b428347c','Уборок сегодня','Бүгін тазалау','Уборок сегодня','["lib/screens/cleaner/cleaner_dashboard_screen.dart"]'::jsonb),
 ('t_36a604803b3be211','Уборщица','Тазалаушы әйел','Уборщица','["lib/screens/client/orders_screen.dart","lib/services/firestore_data_service.dart"]'::jsonb),

@@ -12260,6 +12260,13 @@
     ]
   },
   {
+    "key": "t_1d1234ab4b567ccb",
+    "source": "Уборки в подарок",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
     "key": "t_d5ae0ee98c4a68e8",
     "source": "Уборки закончились",
     "locations": [
