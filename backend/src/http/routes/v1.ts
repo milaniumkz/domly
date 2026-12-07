@@ -1446,6 +1446,7 @@ export function buildV1Router(deps: {
     const addons = (await deps.db.query(`SELECT * FROM catalog_addons WHERE active=TRUE ORDER BY sort_order, title_ru`)).rows.map(formatAddonRecord);
     const banners = (await deps.db.query(`SELECT banners.*, COALESCE(banners.image_url,(SELECT public_url FROM files WHERE id=banners.image_file_id)) AS image_url FROM banners WHERE active=TRUE ORDER BY placement, sort_order`)).rows;
     const promotions = (await deps.db.query(`SELECT * FROM promotions WHERE active=TRUE AND deleted_at IS NULL
+      AND presentation->>'showOnHome' IS DISTINCT FROM 'false'
       AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>=NOW()) ORDER BY created_at DESC`)).rows;
     const contentPages = (await deps.db.query(
       `SELECT slug, title_ru, title_kk, kind, updated_at FROM content_pages WHERE active=TRUE ORDER BY kind, slug`,
@@ -1486,6 +1487,7 @@ export function buildV1Router(deps: {
     )).rows.map(formatAddonRecord);
     const banners = (await deps.db.query(`SELECT banners.*, COALESCE(banners.image_url,(SELECT public_url FROM files WHERE id=banners.image_file_id)) AS image_url FROM banners WHERE active=TRUE ORDER BY placement, sort_order, created_at DESC`)).rows;
     const promotions = (await deps.db.query(`SELECT * FROM promotions WHERE active=TRUE AND deleted_at IS NULL
+      AND presentation->>'showOnHome' IS DISTINCT FROM 'false'
       AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>=NOW()) ORDER BY created_at DESC`)).rows;
     const contentPages = (await deps.db.query(
       `SELECT slug, title_ru, title_kk, body_ru, body_kk, kind, presentation, updated_at
