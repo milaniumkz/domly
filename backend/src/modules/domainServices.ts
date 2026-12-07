@@ -1,3 +1,4 @@
+import {recordAdminScheduleOverride} from './adminScheduleOverride';
 import {readExpiryPromotion} from './packageExpiryPromotion';
 import {teamOffers,assignTeamMember} from './cleaningTeam';
 import {cleanerSlotAllowedSql,orderAreaSql,assertCleanerCapacity} from './cleanerCapacity';
@@ -498,24 +499,25 @@ export class PaymentService {
 export class SchedulingService {
   constructor(private readonly db: Database) {}
 
-  async assignOrder(orderId: string, cleanerId: string, actorId: string, comment?: string, teamSlot?:number) {
+  async assignOrder(orderId: string, cleanerId: string, actorId: string, comment?: string, teamSlot?:number, override=false) {
     return this.db.transaction(async tx => {
       await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
       // Match acceptOffer's lock order so assignments and offers share one schedule lock.
-      const cleaner = (await tx.query("SELECT id FROM app_users WHERE id=$1 AND role='cleaner' FOR UPDATE", [cleanerId])).rows[0];
+      const cleaner = (await tx.query("SELECT id FROM app_users WHERE id=$1 AND role='cleaner' AND deleted_at IS NULL AND status<>'blocked' AND NOT store_review_only FOR UPDATE", [cleanerId])).rows[0];
       if (!cleaner) throw new ApiError(400, 'cleaner_required', 'Выберите уборщицу для назначения заказа.');
       const order = first<any>((await tx.query('SELECT * FROM service_orders WHERE id=$1 FOR UPDATE', [orderId])).rows);
       if (!order) throw new ApiError(404, 'not_found', 'Заказ не найден.');
       if (Number(order.payable_amount) > 0) throw new ApiError(409, 'payment_required', 'Сначала оплатите допуслуги.');
       if (order.manual_dispatch) throw new ApiError(409,'manual_dispatch','Спецзаказ передаётся организации вручную.');
       if (!['pending_assignment','waiting_cleaner','assigned'].includes(order.status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ нельзя назначить повторно.');
-      const team=await assignTeamMember(tx,order,cleanerId,actorId,teamSlot);if(team!==undefined)return team;
+      if(override)await recordAdminScheduleOverride(tx,orderId,cleanerId,actorId,comment??'');
+      const team=await assignTeamMember(tx,order,cleanerId,actorId,teamSlot,override);if(team!==undefined)return team;
       if (order.status === 'assigned' && order.cleaner_id === cleanerId) return {order, changed: false};
-      await assertCleanerCapacity(tx,cleanerId,order.scheduled_date,order.start_time,order.end_time,Number(order.estimated_duration_minutes),orderId);
+      if(!override)await assertCleanerCapacity(tx,cleanerId,order.scheduled_date,order.start_time,order.end_time,Number(order.estimated_duration_minutes),orderId);
       const overlap = (await tx.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1
         AND status NOT IN ('cancelled','completed') AND scheduled_date+start_time<cleaning_end_at($2::date,$3::time,$4::time,(SELECT estimated_duration_minutes FROM service_orders WHERE id=$5)) AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$2::date+$3::time AND id<>$5 LIMIT 1`,
         [cleanerId,order.scheduled_date,order.start_time,order.end_time,orderId])).rows;
-      if (overlap.length) throw new ApiError(400, 'cleaner_unavailable', 'Уборщица занята на это время. Выберите другую.');
+      if (!override && overlap.length) throw new ApiError(400, 'cleaner_unavailable', 'Уборщица занята на это время. Выберите другую.');
       const updated = first((await tx.query("UPDATE service_orders SET cleaner_id=$2,status='assigned',updated_at=NOW() WHERE id=$1 RETURNING *", [orderId,cleanerId])).rows);
       await tx.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND status='offered'", [orderId]);
       await tx.query("INSERT INTO order_status_history(order_id,old_status,new_status,actor_id,comment) VALUES($1,$2,'assigned',$3,$4)", [orderId,order.status,actorId,comment ?? null]);

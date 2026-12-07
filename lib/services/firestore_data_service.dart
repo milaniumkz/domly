@@ -12551,10 +12551,15 @@ class FirestoreDataService {
     required String address,
     String scopeType = 'order',
     int? teamSlot,
+    String? overrideReason,
   }) async {
     await BackendApiService.instance.postMap(
       '/admin/orders/$orderId/assign-cleaner',
-      body: {'cleanerId': cleanerId, if (teamSlot != null) 'teamSlot':teamSlot},
+      body: {
+        'cleanerId': cleanerId,
+        if (teamSlot != null) 'teamSlot': teamSlot,
+        if (overrideReason != null) ...{'override': true, 'reason': overrideReason},
+      },
     );
   }
 

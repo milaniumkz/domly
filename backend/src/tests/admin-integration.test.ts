@@ -130,11 +130,20 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal((await db.query('SELECT scheduled_date::text AS day FROM service_orders WHERE id=$1',[orders[0]])).rows[0].day,'2048-06-01');
         const moved=await request(path,'POST',{...body,expectedUpdatedAt:preview.json.data.revision});assert.equal(moved.status,200,JSON.stringify(moved.json));
         assert.equal((await request(path,'POST',{...body,expectedUpdatedAt:preview.json.data.revision})).status,409);
-        const overlap=await request('/admin/calendar/orders/'+orders[1]+'/dispatch','POST',{...body,override:true,reason:'Исключение администратора'});assert.equal(overlap.status,409);assert.equal(overlap.json.code,'dispatch_overlap');
+        const overlap=await request('/admin/calendar/orders/'+orders[1]+'/dispatch','POST',body);assert.equal(overlap.status,409);assert.equal(overlap.json.code,'dispatch_warning');
         const exception={...body,date:'2048-06-03',time:'10:00',fromCleanerId:workers[1]};
         const warning=await request(path,'POST',{...exception,preview:true});assert.ok(warning.json.data.warnings.length);
         assert.equal((await request(path,'POST',exception)).status,409);
         assert.equal((await request(path,'POST',{...exception,override:true,reason:'По согласованию с уборщицей'})).status,200);
+        const otherPath='/admin/calendar/orders/'+orders[1]+'/dispatch';
+        const concurrent={...body,date:exception.date,time:exception.time,override:true,reason:'Подтверждено администратором'};
+        const approved=await request(otherPath,'POST',concurrent);
+        assert.equal(approved.status,200,JSON.stringify(approved.json));
+        const state=(await db.query(`SELECT domly_admin_schedule_exception_applies($1,$2,'10:00','11:00',60,$3) AS exact,
+          domly_admin_schedule_exception_applies($1,$2,'10:00','12:00',120,$3) AS extended`,[workers[1],exception.date,orders[1]])).rows[0];
+        assert.deepEqual(state,{exact:true,extended:false});
+        await request(otherPath,'POST',{date:'2048-06-01',time:'14:00',fromCleanerId:workers[1],toCleanerId:workers[0]});
+
         const shiftPath='/admin/calendar/cleaners/'+workers[0]+'/shift';
         const shift={date:'2048-06-01',working:false,startTime:'10:00',endTime:'18:00'};
         const check=await request(shiftPath,'POST',{...shift,preview:true});assert.equal(check.status,200);assert.ok(check.json.data.warnings.length);

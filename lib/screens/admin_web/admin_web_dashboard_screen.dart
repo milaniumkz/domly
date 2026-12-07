@@ -6195,6 +6195,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           prefix: 'cleaner',
         ).compareTo(_personName(b, const {}, prefix: 'cleaner')),
       );
+    var allowException = false;
+    var overrideReason = '';
     final crew = (order['team_members'] as List? ?? const []).whereType<Map>().toList();
     int? selectedTeamSlot = crew.isEmpty ? null : ((crew.firstWhere((m) => m['cleaner_id'] == null, orElse: () => crew.first)['slot'] as num?)?.toInt() ?? 0);
     String? selectedCleanerId;
@@ -6261,10 +6263,26 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     items: crew.map((m) => DropdownMenuItem<int>(value:(m['slot'] as num).toInt(),child:Text('${(m['slot'] as num).toInt()+1}. ${m['name'] ?? 'Не назначен'}'))).toList(),
                     onChanged: assigning ? null : (value) => setModalState(() {selectedTeamSlot=value;selectedCleanerId=null;selectedCleanerName=null;}),
                   ),
+                  SwitchListTile(
+                    value: allowException,
+                    title: const Text('Назначить вне правил расписания'),
+                    subtitle: const Text('Разрешает пересечение, короткий перерыв, превышение нормы и работу вне смены.'),
+                    onChanged: assigning ? null : (value) => setModalState(() {
+                      allowException = value;
+                      selectedCleanerId = null;
+                      selectedCleanerName = null;
+                    }),
+                  ),
+                  if (allowException)
+                    TextFormField(
+                      onChanged: (value) => setModalState(() => overrideReason = value.trim()),
+                      decoration: const InputDecoration(labelText: 'Причина исключения'),
+                    ),
                   DropdownButtonFormField<String>(
+                    key: ValueKey(allowException),
         isExpanded: true,
                     initialValue: selectedCleanerId,
-                    items: freeCleaners.where((cleaner) => !crew.any((member) => member['slot'] != selectedTeamSlot && member['cleaner_id'] == cleaner['id']))
+                    items: (allowException ? cleaners : freeCleaners).where((cleaner) => !crew.any((member) => member['slot'] != selectedTeamSlot && member['cleaner_id'] == cleaner['id']))
                         .map(
                           (cleaner) => DropdownMenuItem<String>(
                             value: cleaner['id'].toString(),
@@ -6275,7 +6293,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                         )
                         .toList(),
                     onChanged: (value) {
-                      final cleaner = freeCleaners.firstWhere(
+                      final cleaner = (allowException ? cleaners : freeCleaners).firstWhere(
                         (item) => item['id'].toString() == value,
                         orElse: () => const {},
                       );
@@ -6307,7 +6325,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     width: double.infinity,
                     child: ElevatedButton(
                       onPressed: selectedCleanerId == null ||
-                              freeCleaners.isEmpty ||
+                              (allowException && overrideReason.length < 5) ||
                               statusWarning.isNotEmpty ||
                               assigning
                           ? null
@@ -6326,6 +6344,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                                   address: addressController.text.trim(),
                                   scopeType: scopeType,
                                   teamSlot: selectedTeamSlot,
+                                  overrideReason: allowException ? overrideReason : null,
                                 );
                                 if (!context.mounted) {
                                   return;

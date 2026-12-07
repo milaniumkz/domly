@@ -1,3 +1,4 @@
+import {adminScheduleOverrideApplies} from './adminScheduleOverride';
 import {durationAfterAddonChange} from './cleaningDuration';
 import { ApiError } from '../common/api';
 import { Queryable } from '../domain/repositories/UnitOfWork';
@@ -63,10 +64,12 @@ export async function planCleaningTeam(db: Queryable, input: {
             AND prior.status IN ('pending_assignment','waiting_cleaner') AND prior.payable_amount<=0
             AND prior.scheduled_date=$1::date AND ($5::uuid IS NULL OR prior.id<>$5)
             AND NOT EXISTS(SELECT 1 FROM order_team_members tm WHERE tm.order_id=prior.id))
-        AND NOT EXISTS(SELECT 1 FROM cleaner_order_workloads w WHERE w.cleaner_id=e.id
+        AND (domly_admin_schedule_exception_applies(e.id,$1::date,$2::time,
+          ($2::time+CEIL($4::numeric/sizes.size)*INTERVAL '1 minute')::time,
+          CEIL($4::numeric/sizes.size)::int,$5::uuid) OR NOT EXISTS(SELECT 1 FROM cleaner_order_workloads w WHERE w.cleaner_id=e.id
           AND ($5::uuid IS NULL OR w.id<>$5) AND w.status NOT IN ('cancelled','completed','draft')
           AND w.scheduled_date+w.start_time<$1::date+$2::time+CEIL($4::numeric/sizes.size)*INTERVAL '1 minute'
-          AND cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)>$1::date+$2::time)
+          AND cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)>$1::date+$2::time))
         ORDER BY (e.id=ANY($9::uuid[])) DESC,e.created_at,e.id LIMIT sizes.size
       ) c
     ) candidates
@@ -162,7 +165,7 @@ export async function teamOffers(db: Queryable, order: any, exclude: string[], t
   return offers.length ? {...offers[0],teamOffers:offers} : null;
 }
 
-export async function assignTeamMember(db:Queryable,order:any,cleanerId:string,actorId:string,slotNumber?:number){
+export async function assignTeamMember(db:Queryable,order:any,cleanerId:string,actorId:string,slotNumber?:number,override=false){
  const members=(await db.query<any>('SELECT * FROM order_team_members WHERE order_id=$1 ORDER BY slot_number FOR UPDATE',[order.id])).rows;
  if(!members.length)return undefined;
  const actor=(await db.query('SELECT role FROM app_users WHERE id=$1',[actorId])).rows[0];
@@ -176,7 +179,7 @@ export async function assignTeamMember(db:Queryable,order:any,cleanerId:string,a
    AND NOT EXISTS(SELECT 1 FROM cleaner_order_workloads w WHERE w.cleaner_id=$1 AND w.id<>$7 AND w.status NOT IN ('cancelled','completed','draft')
      AND w.scheduled_date+w.start_time<cleaning_end_at($2::date,$3::time,$4::time,$5::int)
      AND cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)>$2::date+$3::time)`,[cleanerId,order.scheduled_date,order.start_time,order.end_time,order.estimated_duration_minutes,member.allocated_area,order.id])).rows.length;
- if(!allowed)throw new ApiError(409,'cleaner_capacity_exceeded','Клинер занят, превышен лимит площади или время его смены.');
+ if(!override&&!allowed)throw new ApiError(409,'cleaner_capacity_exceeded','Клинер занят, превышен лимит площади или время его смены.');
  await db.query("UPDATE order_offers SET status='expired' WHERE order_id=$1 AND cleaner_id=$2",[order.id,member.cleaner_id]);
  await db.query("UPDATE order_team_members SET cleaner_id=$2,status='accepted',accepted_at=NOW(),started_at=NULL,completed_at=NULL,updated_at=NOW() WHERE id=$1",[member.id,cleanerId]);
  if(member.cleaner_id)await db.query('DELETE FROM chat_participants cp USING chats c WHERE cp.chat_id=c.id AND c.order_id=$1 AND cp.user_id=$2',[order.id,member.cleaner_id]);
@@ -206,7 +209,8 @@ export async function assertTeamInterval(db:Queryable,order:any,duration:number)
   const conflict=(await db.query(`SELECT id FROM cleaner_order_workloads WHERE cleaner_id=$1 AND id<>$2 AND status NOT IN ('cancelled','completed','draft')
     AND scheduled_date+start_time<$3::date+$4::time+$5::int*INTERVAL '1 minute'
     AND cleaning_end_at(scheduled_date,start_time,end_time,estimated_duration_minutes)>$3::date+$4::time LIMIT 1`,[member.cleaner_id,order.id,order.scheduled_date,order.start_time,duration])).rows.length;
-  if(conflict)throw new ApiError(409,'cleaner_unavailable','Для допуслуг недостаточно времени до следующего заказа участника команды.');
+  if(conflict && !await adminScheduleOverrideApplies(db,order.id,member.cleaner_id,order.scheduled_date,order.start_time,teamEndTime(order.start_time,duration),duration))
+    throw new ApiError(409,'cleaner_unavailable','Для допуслуг недостаточно времени до следующего заказа участника команды.');
  }
  return members;
 }
