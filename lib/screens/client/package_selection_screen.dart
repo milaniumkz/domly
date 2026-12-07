@@ -1,3 +1,4 @@
+import '../../ui/quarterly_visits_dialog.dart' show packageGiftLabel;
 import '../../ui/special_cleaning_booking_picker.dart';
 import '../../ui/package_consent_dialog.dart';
 import '../../services/backend_api_service.dart';
@@ -1622,6 +1623,8 @@ class _PackageOptionRow extends StatelessWidget {
             ),
           ],
         ),
+        if (packageGiftLabel(package, quarterlyVisitsPerMonth) case final gift?)
+          Text(gift, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700)),
         if (showQuarterlyOptions) ...[
           const SizedBox(height: 8),
           Padding(

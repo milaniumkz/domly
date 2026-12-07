@@ -1,3 +1,4 @@
+import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
 import {adminFinanceRouter} from './adminFinance';
 import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
@@ -1181,7 +1182,24 @@ export function buildV1Router(deps: {
   }));
 
   router.get('/catalog/packages', asyncHandler(async (_req, res) => {
-    ok(res, (await deps.db.query(`SELECT * FROM catalog_packages WHERE active=TRUE ORDER BY cleaning_count, base_price`)).rows.map(publicCatalogPackage));
+    const {rows} = await deps.db.query(`
+      SELECT pkg.*, COALESCE(gifts.offers, '[]'::jsonb) AS gift_offers
+      FROM catalog_packages pkg
+      LEFT JOIN LATERAL (
+        SELECT jsonb_agg(jsonb_build_object(
+          'months', COALESCE(p.presentation->'giftMonths', '1'::jsonb),
+          'matchingMonthly', p.presentation->'giftMatchingMonthly',
+          'cleanings', p.reward_value
+        )) AS offers
+        FROM promotions p
+        WHERE p.package_id=pkg.id AND p.reward_type='gift_cleanings'
+          AND p.active AND p.deleted_at IS NULL
+          AND (p.starts_at IS NULL OR p.starts_at<=NOW())
+          AND (p.ends_at IS NULL OR p.ends_at>=NOW())
+      ) gifts ON TRUE
+      WHERE pkg.active ORDER BY pkg.cleaning_count, pkg.base_price`);
+    res.set('Cache-Control', 'no-store');
+    ok(res, rows.map(publicCatalogPackage));
   }));
 
   router.get('/catalog/addons', asyncHandler(async (_req, res) => {
@@ -3894,6 +3912,11 @@ export function buildV1Router(deps: {
       [req.user!.id, req.user!.role],
     )).rows);
     ok(res, { count: Number(row?.count ?? 0) });
+  }));
+
+  router.get('/admin/notification-target/:type/:id', auth(['admin','superadmin']), asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,await adminNotificationTarget(deps.db,String(req.params.type),String(req.params.id)));
   }));
 
   router.get('/admin/notifications', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {

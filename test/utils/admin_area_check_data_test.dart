@@ -64,4 +64,29 @@ void main() {
     expect(adminNotificationRoute({'target_type': 'work_schedule'}),
         '/admin/web?section=work_schedules');
   });
+  test('admin links retain the correct record and entity type', () {
+    for (final (type, section, target) in [
+      ('order', 'orders', 'order'),
+      ('package', 'orders', 'package'),
+      ('payment', 'payments', 'payment'),
+      ('review', 'reviews', 'review'),
+      ('complaint', 'complaints', 'complaint'),
+      ('user', 'customers', 'customer'),
+      ('work_schedule', 'work_schedules', 'work_schedule'),
+      ('photo_report', 'orders', 'order'),
+    ]) {
+      final route = Uri.parse(adminNotificationRoute({
+        'target_type': type,
+        'target_id': 'record-id',
+      }));
+      expect(route.queryParameters,
+          {'section': section, 'target': target, 'id': 'record-id'});
+    }
+    expect(
+        Uri.parse(adminNotificationRoute({
+          'type': 'user',
+          'targetId': 'review:record-id',
+        })).queryParameters['target'],
+        'review');
+  });
 }
