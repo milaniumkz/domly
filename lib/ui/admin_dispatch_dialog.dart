@@ -1,3 +1,4 @@
+import '../utils/admin_date_time.dart';
 import '../localization/translation_controller.dart';
 import 'package:flutter/material.dart';
 import '../services/backend_api_service.dart';
@@ -171,7 +172,7 @@ class _AdminDispatchDialogState extends State<AdminDispatchDialog> {
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 icon: const Icon(Icons.calendar_month),
-                label: Text(_date),
+                label: Text(formatAdminDateInput(DateTime.parse(_date))),
                 onPressed: _saving
                     ? null
                     : () async {
