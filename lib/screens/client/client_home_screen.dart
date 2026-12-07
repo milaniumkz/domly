@@ -4746,7 +4746,7 @@ class _CompanyPromotionBanner extends StatelessWidget {
     final rewardPercent = (promotion['rewardPercent'] as num?)?.toDouble() ?? 0;
     final rewardLabel = switch (rewardMode) {
       'percent' => '${rewardPercent.toStringAsFixed(rewardPercent % 1 == 0 ? 0 : 1)}%',
-      'gift_cleanings' => 'Уборки в подарок',
+      'gift_cleanings' => 'Уборки в подарок'.tr(),
       _ => '$rewardAmount ₸',
     };
     final showTitle = promotion['showBannerTitle'] != false;
