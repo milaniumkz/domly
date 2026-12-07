@@ -1464,6 +1464,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.ok(gifted.periods[3].promotion_redemption_id);
         assert.equal(new Date(gifted.periods[2].ends_at).getTime(),new Date(gifted.periods[3].starts_at).getTime());
       }finally{
+        await db.query('DELETE FROM quality_check_requests WHERE customer_package_id=ANY($1::uuid[])',[[old,fresh]]);
         await db.query("UPDATE customer_packages SET purchase_payment_id=NULL WHERE id=ANY($1::uuid[])",[[old,fresh]]);
         await db.query('DELETE FROM payments WHERE id=ANY($1::uuid[])',[[oldPayment,payment]]);
         await db.query('DELETE FROM customer_packages WHERE id=ANY($1::uuid[])',[[old,fresh]]);
