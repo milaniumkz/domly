@@ -1457,8 +1457,19 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       let promotion:string|undefined;
       try {
         await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,features) VALUES($1,'Квартальный тест',2,3,12000,$2)",[catalog,{isQuarterly:true}]);
-        const created=await request('/admin/promotions','POST',{titleRu:'Подарочный месяц',packageId:catalog,rewardType:'gift_cleanings',rewardValue:0,presentation:{giftMonths:1,giftMatchingMonthly:true},active:true});
+        const created=await request('/admin/promotions','POST',{titleRu:'Подарочный месяц',packageId:catalog,rewardType:'gift_cleanings',rewardValue:0,presentation:{giftMonths:1,giftMatchingMonthly:true,showOnHome:false},active:true});
         assert.equal(created.status,201,JSON.stringify(created.json));promotion=created.json.data.id;
+        const catalogOffer = async () => {
+          const response = await request('/catalog/packages');
+          assert.equal(response.status, 200);
+          return response.json.data.find((pkg: any) => pkg.id === catalog).gift_offers;
+        };
+        assert.deepEqual((await catalogOffer()).map((offer: any) => ({
+          matchingMonthly: offer.matchingMonthly, months: offer.months,
+        })), [{matchingMonthly:true, months:1}]);
+        assert.equal((await request('/admin/promotions/'+promotion+'/active','PATCH',{active:false})).status,200);
+        assert.deepEqual(await catalogOffer(), []);
+        assert.equal((await request('/admin/promotions/'+promotion+'/active','PATCH',{active:true})).status,200);
         for(const [id,pay,state] of [[old,oldPayment,'paid'],[fresh,payment,'pending']]){
           await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months) VALUES($1,$2,$3,12,12,3)",[id,customer,catalog]);
           await db.query("INSERT INTO payments(id,customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,$3,'kaspi',$4::payment_status,12000,CASE WHEN $4::payment_status='paid' THEN NOW()-INTERVAL '1 day' END)",[pay,customer,id,state]);
