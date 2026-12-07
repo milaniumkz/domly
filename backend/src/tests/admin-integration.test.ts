@@ -314,6 +314,24 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const history=await request('/admin/push-campaigns?limit=100');assert.equal(history.status,200);
         const result=history.json.data.find((r:any)=>r.id===campaign.id);
         assert.equal(result.processed,1);assert.equal(result.pending,expected-1);assert.equal(result.title,text.title);assert.equal(result.body,text.body);
+        assert.equal(result.push_accepted,0);
+        assert.equal(result.push_unconfirmed,1);
+        await db.query('UPDATE notifications SET read_at=NOW() WHERE id=$1',[rows[0].id]);
+        await db.query('INSERT INTO notification_push_acceptances(notification_id,user_id) VALUES($1,$2)',[rows[0].id,rows[0].user_id]);
+        const personal=(await db.query(`INSERT INTO notifications(user_id,title_ru,body_ru)
+          VALUES($1,'Системный пуш','Текст') RETURNING id`,[users[3]])).rows[0];
+        const all=await request('/admin/push-campaigns?scope=all&limit=100');
+        assert.equal(all.status,200,JSON.stringify(all.json));
+        const summary=all.json.data.find((row:any)=>row.id===campaign.id);
+        assert.equal(summary.read_count,1);
+        assert.equal(summary.unread_count,expected-1);
+        assert.equal(summary.push_accepted,1);
+        assert.equal(summary.push_unconfirmed,0);
+        assert.ok(!all.json.data.some((row:any)=>row.id===rows[0].id));
+        const system=all.json.data.find((row:any)=>row.id===personal.id);
+        assert.equal(system.is_campaign,false);
+        assert.equal(system.unread_count,1);
+        assert.equal(system.push_unconfirmed,1);
         assert.equal(Number((await db.query("SELECT COUNT(*)::int n FROM audit_logs WHERE action='notification.broadcast_created' AND entity_id=$1 AND actor_id=$2",[campaign.id,admin])).rows[0].n),1);
       }finally{
         await db.query("DELETE FROM notifications n USING admin_push_campaigns c WHERE n.dedupe_key='admin-push:'||c.id::text AND c.created_by=$1 AND c.request_key LIKE $2",[admin,prefix+'%']);

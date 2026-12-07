@@ -125,7 +125,8 @@ export class FcmService {
       if (errorCounts.size) console.warn('[fcm] delivery response', Object.fromEntries(errorCounts));
       const invalidTokens = result.responses.flatMap((response,index) =>
         ['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(response.error?.code ?? '') ? [tokens[index]] : []);
-      return { sent: result.successCount, failed: result.failureCount, skipped: false, invalidTokens,
+      const acceptedTokens = result.responses.flatMap((response,index) => response.success ? [tokens[index]] : []);
+      return { acceptedTokens, sent: result.successCount, failed: result.failureCount, skipped: false, invalidTokens,
         retryableFailed: result.failureCount-invalidTokens.length };
     } catch (error) {
       console.warn('[fcm] push failed', error instanceof Error ? error.message : String(error));

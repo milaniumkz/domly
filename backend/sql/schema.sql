@@ -1568,6 +1568,15 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
   last_error TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- One provider acceptance per recipient, regardless of retries or device count.
+CREATE TABLE IF NOT EXISTS notification_push_acceptances (
+  notification_id UUID NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  accepted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY(notification_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_history ON notifications(created_at DESC,id DESC);
+
 CREATE INDEX IF NOT EXISTS notification_deliveries_pending
   ON notification_deliveries(available_at,created_at) WHERE delivered_at IS NULL;
 

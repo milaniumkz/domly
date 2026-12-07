@@ -76,7 +76,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
       final offset = more ? _history.length : 0;
       final rows = await (widget.loadHistory?.call(offset, 20) ??
           _api.getList('/admin/push-campaigns',
-              query: {'limit': '20', 'offset': '$offset'}));
+              query: {'limit': '20', 'offset': '$offset', 'scope': 'all'}));
       if (!mounted) return;
       setState(() {
         _history = {
@@ -353,60 +353,108 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                                                     : 'Проверить и отправить')),
                                     ])))),
                     const SizedBox(height: 20),
-                    Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 12,
-                        children: [
-                          Text('История рассылок',
-                              style: Theme.of(context).textTheme.titleLarge),
-                          TextButton.icon(
-                              onPressed:
-                                  _loadingHistory ? null : () => _loadHistory(),
-                              icon: const Icon(Icons.refresh),
-                              label: const Text('Обновить'))
-                        ]),
-                    const Text(
-                        'Рассылки, созданные в этом разделе. «Обработано» показывает завершённую обработку отправки, а не прочтение пользователем.'),
-                    if (_historyError != null)
-                      Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Text(_historyError!,
-                              style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error))),
-                    if (_history.isEmpty)
-                      Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Text(_loadingHistory
-                              ? 'Загрузка…'
-                              : 'Рассылок из этого раздела пока нет.')),
-                    for (final row in _history)
-                      Card(
-                          child: ExpansionTile(
-                              title: Text('${row['title']}'),
-                              subtitle: Text(
-                                  '${labels[row['audience']] ?? row['audience']} · ${formatAdminDateTime(row['created_at'])}'),
-                              childrenPadding: const EdgeInsets.all(16),
-                              expandedCrossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              children: [
-                            Text('${row['body']}'),
-                            const SizedBox(height: 12),
-                            Text(
-                                'Отправил: ${row['created_by_name'] ?? 'Администратор'}'),
-                            const SizedBox(height: 8),
-                            Wrap(spacing: 12, runSpacing: 6, children: [
-                              Text('Получателей: ${row['recipient_count']}'),
-                              Text('Обработано: ${row['processed'] ?? 0}'),
-                              Text('В очереди: ${row['pending'] ?? 0}'),
-                              if ((int.tryParse('${row['retrying']}') ?? 0) > 0)
-                                Text('Повторная отправка: ${row['retrying']}')
-                            ]),
-                          ])),
-                    if (_more)
-                      TextButton(
-                          onPressed: _loadingHistory
-                              ? null
-                              : () => _loadHistory(more: true),
-                          child: const Text('Показать ещё')),
+                    _historySection(context),
                   ]))));
+
+  Widget _historySection(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        children: [
+          Text(
+            'История уведомлений',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          TextButton.icon(
+            onPressed: _loadingHistory ? null : () => _loadHistory(),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Обновить'),
+          ),
+        ],
+      ),
+      const Text(
+        '«Принято FCM» — число получателей, для которых сервис пушей принял отправку. Прочтения считаются по отметкам в приложении. Для старых отправок подтверждения могут отсутствовать.',
+      ),
+      if (_historyError != null)
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(
+            _historyError!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      if (_history.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text(
+            _loadingHistory
+                ? 'Загрузка…'
+                : 'Отправленных уведомлений пока нет.',
+          ),
+        ),
+      for (final row in _history)
+        Card(
+          child: ExpansionTile(
+            title: Text('${row['title']}'),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${labels[row['audience']] ?? (row['audience'] == 'personal' ? 'Личное уведомление' : 'Системное уведомление')} · ${formatAdminDateTime(row['created_at'])}',
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    Text('Прочитано: ${row['read_count'] ?? '—'}'),
+                    Text(
+                      'Принято FCM: ${row['push_accepted'] == 0 && (row['push_unconfirmed'] ?? 0) != 0 ? '—' : row['push_accepted'] ?? '—'}',
+                    ),
+                    Text('Непрочитано: ${row['unread_count'] ?? '—'}'),
+                  ],
+                ),
+              ],
+            ),
+            childrenPadding: const EdgeInsets.all(16),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${row['body']}'),
+              const SizedBox(height: 12),
+              if (row['is_campaign'] != false)
+                Text(
+                  'Отправил: ${row['created_by_name'] ?? 'Администратор'}',
+                ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  if (row['recipient_count'] != null)
+                    Text('Получателей: ${row['recipient_count']}'),
+                  if ((int.tryParse('${row['push_unconfirmed']}') ?? 0) >
+                      0)
+                    Text(
+                      'Без подтверждения FCM: ${row['push_unconfirmed']}',
+                    ),
+                  if ((int.tryParse('${row['pending']}') ?? 0) > 0)
+                    Text('В очереди: ${row['pending']}'),
+                  if ((int.tryParse('${row['retrying']}') ?? 0) > 0)
+                    Text('Повторная отправка: ${row['retrying']}'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      if (_more)
+        TextButton(
+          onPressed: _loadingHistory
+              ? null
+              : () => _loadHistory(more: true),
+          child: const Text('Показать ещё'),
+        ),
+    ],
+  );
 }
