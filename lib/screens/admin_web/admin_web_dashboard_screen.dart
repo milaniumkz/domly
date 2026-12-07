@@ -1,3 +1,4 @@
+import '../../utils/notification_destination.dart';
 import 'admin_finance_screen.dart';
 import 'package:flutter/foundation.dart';
 import '../../ui/admin_reference_planner.dart';
@@ -45,7 +46,9 @@ import 'widgets/osm_point_picker.dart';
 import 'widgets/osm_polygon_picker.dart';
 
 class AdminWebDashboardScreen extends StatefulWidget {
-  const AdminWebDashboardScreen({super.key, this.initialSection});
+  const AdminWebDashboardScreen({super.key, this.initialSection, this.initialTarget, this.initialTargetId});
+  final String? initialTarget;
+  final String? initialTargetId;
   final String? initialSection;
 
   @override
@@ -197,6 +200,20 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       _selectedIndex = _sectionIndexByKey(widget.initialSection!);
     }
     _loadAdminCapabilities();
+    final uri = Uri.tryParse(Uri.base.fragment);
+    final params = uri?.queryParameters ?? const <String, String>{};
+    final type = widget.initialTarget ?? params['target'];
+    final id = widget.initialTargetId ?? params['id'];
+    final section = widget.initialSection ?? params['section'];
+    final push = params['notificationType'];
+    if (push != null || (type != null && id != null && section != null)) {
+      final route = push == null
+          ? Uri(path: '/admin/web', queryParameters: {'section': section!, 'target': type!, 'id': id!})
+          : Uri.parse(adminNotificationRoute({'type': push, 'targetId': params['notificationTargetId']}));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openAdminNotificationTarget(route);
+      });
+    }
   }
 
   void _applyUrlSectionSelection() {
@@ -2897,11 +2914,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     Map<String, dynamic> data,
     String displayId, {
     bool showInOrders = false,
+    Map<String, dynamic>? prefetchedDetails,
   }) async {
     Map<String, dynamic> details = const {};
     if (!DebugSession.enabled) {
       try {
-        details = await _data.adminOrderDetails((data['id'] ?? '').toString(),
+        details = prefetchedDetails ?? await _data.adminOrderDetails((data['id'] ?? '').toString(),
             packagePurchase: data['type'] == 'package_purchase');
         data = {...data, ...Map<String, dynamic>.from(details['order'] as Map)};
       } catch (error) {
@@ -4589,6 +4607,97 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     }
   }
 
+  Future<void> _openAdminNotificationTarget(Uri route) async {
+    final section = route.queryParameters['section'];
+    final type = route.queryParameters['target'];
+    final id = route.queryParameters['id'];
+    if (section == null || _sectionIndexByKey(section) < 0) return;
+    _dashboardNavigate(section);
+    final sectionIndex = _selectedIndex;
+    if (type == null || id == null) return;
+    if (type == 'chat') {
+      Navigator.of(context).pushNamed('/chat', arguments: {'chatId': id});
+      return;
+    }
+    final encodedId = Uri.encodeComponent(id);
+    final details = switch (type) {
+      'payment' => ('/admin/payments/$encodedId/details', 'payment', 'Платёж'),
+      'payout' => ('/admin/payouts/$encodedId/details', 'payout', 'Выплата'),
+      'review' => ('/admin/reviews/$encodedId/details', 'review', 'Отзыв'),
+      'complaint' => ('/admin/complaints/$encodedId/details', 'complaint', 'Жалоба'),
+      'quality_check' => ('/admin/quality-checks/$encodedId/details', 'qualityCheck', 'Проверка качества'),
+      _ => ('/admin/notification-target/${Uri.encodeComponent(type)}/$encodedId', '', switch (type) {
+        'customer' => 'Клиент', 'cleaner' => 'Уборщица', 'work_schedule' => 'График уборщицы',
+        'profile_photo' => 'Фото уборщицы', 'area_verification' => 'Проверка площади',
+        'address_request' => 'Заявка на адрес', 'preorder' => 'Предзаказ', _ => 'Связанная запись',
+      }),
+    };
+    try {
+      if (type == 'order' || type == 'package') {
+        final purchase = type == 'package';
+        final result = await _data.adminOrderDetails(id, packagePurchase: purchase);
+        final order = Map<String, dynamic>.from(result['order'] as Map);
+        if (!mounted || sectionIndex != _selectedIndex) return;
+        await _openOrderDetails(context, {...order, 'id': id, if (purchase) 'type': 'package_purchase'},
+            '${order['numericId'] ?? order['numeric_id'] ?? id}', prefetchedDetails: result);
+        return;
+      }
+      final response = await BackendApiService.instance.getMap(details.$1);
+      final row = details.$2.isEmpty ? response : Map<String, dynamic>.from(response[details.$2] as Map);
+      if (!mounted || sectionIndex != _selectedIndex) return;
+      final number = int.tryParse('${row['numeric_id']}');
+      if (type == 'customer' && number != null) {
+        await _openCustomerDetails(context, {...row, 'fullName': row['full_name']}, number);
+        return;
+      }
+      if (type == 'complaint') {
+        await _openComplaintDetails(row, {}, '${row['numeric_id'] ?? id}');
+        return;
+      }
+      const labels = {
+        'numeric_id': 'Номер', 'full_name': 'Имя', 'customer_name': 'Клиент',
+        'cleaner_name': 'Уборщица', 'phone': 'Телефон', 'customer_phone': 'Телефон клиента',
+        'rating': 'Оценка', 'comment': 'Комментарий', 'review_comment': 'Комментарий',
+        'text': 'Текст', 'body': 'Описание', 'reason': 'Причина', 'status': 'Статус',
+        'amount': 'Сумма', 'city': 'Город', 'address': 'Адрес', 'area': 'Площадь',
+        'verified_area': 'Подтверждённая площадь', 'package_name': 'Пакет',
+        'created_at': 'Создано', 'week_start': 'Начало недели', 'days': 'Дни',
+        'desired_date': 'Дата', 'desired_time': 'Время', 'photo_url': 'Фото',
+      };
+      final linkedOrderId = row['order_id']?.toString();
+      await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+        title: Text(details.$3.tr()),
+        content: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final entry in labels.entries)
+              if (row[entry.key] != null && row[entry.key].toString().trim().isNotEmpty)
+                if (entry.key == 'photo_url')
+                  Image.network(row[entry.key].toString(), errorBuilder: (_, __, ___) => Text('Фото недоступно'.tr()))
+                else
+                  Padding(padding: const EdgeInsets.only(bottom: 8),
+                    child: SelectableText('${entry.value.tr()} · ${row[entry.key]}')),
+          ],
+        )),
+        actions: [
+          if (linkedOrderId != null)
+            TextButton(onPressed: () {
+              Navigator.of(dialogContext).pop();
+              _openAdminNotificationTarget(Uri(path: '/admin/web', queryParameters: {
+                'section': 'orders', 'target': 'order', 'id': linkedOrderId,
+              }));
+            }, child: Text('Открыть заказ'.tr())),
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: Text('Закрыть'.tr())),
+        ],
+      ));
+    } catch (error) {
+      if (!mounted || sectionIndex != _selectedIndex) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(UserErrorMessage.message(error))),
+      );
+    }
+  }
+
   Widget _adminNotifications() {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: _data.adminNotificationsStream(),
@@ -4620,6 +4729,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   separatorBuilder: (_, __) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
                     final data = docs[index];
+                    final destination = Uri.parse(adminNotificationRoute(data));
                     final payload =
                         (data['payload'] as Map?)?.cast<String, dynamic>() ??
                             const <String, dynamic>{};
@@ -4682,26 +4792,13 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                               ),
                             ],
                           ),
-                          if (data['type'] == 'profile_photo')
+                          if (destination.queryParameters.containsKey('section'))
                             TextButton.icon(
-                                onPressed: () => setState(() => _selectedIndex =
-                                    _sectionIndexByKey('cleaner_photos')),
-                                icon: const Icon(Icons.portrait_outlined),
-                                label: Text('Открыть фото уборщиц'.tr())),
-                          if(data['type']=='work_schedule')TextButton.icon(
-                            onPressed:()=>setState(()=>_selectedIndex=_sectionIndexByKey('work_schedules')),
-                            icon:const Icon(Icons.event_available),label:Text('Открыть графики работы'.tr())),
-                          if ({'quality_check', 'area_quality_check', 'area_verification'}.contains(data['type']))
-                            TextButton.icon(
-                              onPressed: () => setState(() {
-                                _selectedIndex = _sectionIndexByKey('quality_control');
-                                _statusFilter = 'Все';
-                                _searchQuery = '';
-                                _filterStartDate = null;
-                                _filterEndDate = null;
-                              }),
-                              icon: const Icon(Icons.square_foot_outlined),
-                              label: Text('Проверка площади'.tr())),
+                              onPressed: () => _openAdminNotificationTarget(destination),
+                              icon: const Icon(Icons.open_in_new),
+                              label: Text(destination.queryParameters.containsKey('id')
+                                  ? 'Открыть запись'.tr() : 'Открыть раздел'.tr()),
+                            ),
                           const SizedBox(height: 12),
                           Wrap(
                             spacing: 8,

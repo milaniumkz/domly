@@ -382,6 +382,13 @@
     ]
   },
   {
+    "key": "t_20faa80be85274da",
+    "source": "{count} уборка в подарок",
+    "locations": [
+      "lib/ui/quarterly_visits_dialog.dart"
+    ]
+  },
+  {
     "key": "t_c13022ccad3b0530",
     "source": "{count} уборки в месяц",
     "locations": [
@@ -389,8 +396,22 @@
     ]
   },
   {
+    "key": "t_998aa90ea1ac9b81",
+    "source": "{count} уборки в подарок",
+    "locations": [
+      "lib/ui/quarterly_visits_dialog.dart"
+    ]
+  },
+  {
     "key": "t_00d6f41531140fde",
     "source": "{count} уборок в месяц",
+    "locations": [
+      "lib/ui/quarterly_visits_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_37c67576365c0fa3",
+    "source": "{count} уборок в подарок",
     "locations": [
       "lib/ui/quarterly_visits_dialog.dart"
     ]

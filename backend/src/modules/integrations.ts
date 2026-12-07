@@ -45,13 +45,21 @@ export class WapiOtpService {
 }
 
 export function buildFcmMessage(tokens: string[], title: string, body: string, data: Record<string,string>, badge?: number): admin.messaging.MulticastMessage {
-  const offer = ['order_offer','new_order_offer','scheduled_order_offer'].includes(data.targetType || data.type);
+  const backoffice = data.adminSurface === 'true';
+  const adminParams = new URLSearchParams({
+    notificationType: data.targetType || data.type || '',
+    notificationTargetId: data.targetId || '',
+  });
+  const offer = !backoffice && ['order_offer','new_order_offer','scheduled_order_offer'].includes(data.targetType || data.type);
   return {
     tokens, notification: {title, body}, data,
     apns: {
       headers: {'apns-push-type': 'alert', 'apns-priority': '10'},
       payload: {aps: {sound: 'default', badge}},
     },
+    ...(backoffice ? {webpush: {
+      fcmOptions: {link: `${env.publicApiUrl.replace(/\/$/, '')}/admin/#/admin/web?${adminParams}`},
+    }} : {}),
     ...(offer ? {
       android: {priority: 'high' as const, notification: {
         channelId: 'domly_order_offer_alarm_v2', sound: 'domly_order_alarm',
