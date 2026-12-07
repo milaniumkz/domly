@@ -142,6 +142,10 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const state=(await db.query(`SELECT domly_admin_schedule_exception_applies($1,$2,'10:00','11:00',60,$3) AS exact,
           domly_admin_schedule_exception_applies($1,$2,'10:00','12:00',120,$3) AS extended`,[workers[1],exception.date,orders[1]])).rows[0];
         assert.deepEqual(state,{exact:true,extended:false});
+        const retained=await request('/orders/'+orders[1]+'/reschedule','POST',{date:exception.date,time:exception.time},true);
+        assert.equal(retained.status,200,JSON.stringify(retained.json));
+        const unapprovedTime=await request('/orders/'+orders[1]+'/reschedule','POST',{date:exception.date,time:'10:30'},true);
+        assert.equal(unapprovedTime.status,409,JSON.stringify(unapprovedTime.json));
         await request(otherPath,'POST',{date:'2048-06-01',time:'14:00',fromCleanerId:workers[1],toCleanerId:workers[0]});
 
         const shiftPath='/admin/calendar/cleaners/'+workers[0]+'/shift';
