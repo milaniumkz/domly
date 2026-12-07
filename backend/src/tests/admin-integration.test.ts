@@ -1467,8 +1467,18 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.deepEqual((await catalogOffer()).map((offer: any) => ({
           matchingMonthly: offer.matchingMonthly, months: offer.months,
         })), [{matchingMonthly:true, months:1}]);
+        const nativePackage = async () => {
+          const response = await fetch(base+'/catalog/packages', {headers:{'User-Agent':'Dart/3.12 (dart:io)'}});
+          assert.equal(response.status, 200);
+          const payload = await response.json() as any;
+          return payload.data.find((pkg: any) => pkg.id === catalog);
+        };
+        const promoted = await nativePackage();
+        assert.equal(promoted.name_ru, '🎁 +2/4/8 · Квартальный тест');
+        assert.match(promoted.features.shortInfo, /2 → \+2, 4 → \+4, 8 → \+8/);
         assert.equal((await request('/admin/promotions/'+promotion+'/active','PATCH',{active:false})).status,200);
         assert.deepEqual(await catalogOffer(), []);
+        assert.equal((await nativePackage()).name_ru, 'Квартальный тест');
         assert.equal((await request('/admin/promotions/'+promotion+'/active','PATCH',{active:true})).status,200);
         for(const [id,pay,state] of [[old,oldPayment,'paid'],[fresh,payment,'pending']]){
           await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months) VALUES($1,$2,$3,12,12,3)",[id,customer,catalog]);

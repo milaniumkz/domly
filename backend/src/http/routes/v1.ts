@@ -10,6 +10,7 @@ import {assertCleanerCapacity} from '../../modules/cleanerCapacity';
 import {saveCleanerVerificationDraft,cleanerVerificationFields} from '../../modules/cleanerVerificationDrafts';
 import {customerCrmRouter} from './customerCrm';
 import {appendGiftMonths,refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity,paidMonthBoundary} from '../../modules/packageUsage';
+import {withNativeQuarterlyGift} from '../../modules/nativeQuarterlyGift';
 import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation, isManuallyDispatchedCleaning, isSingleCleaning, packageAllowsAddons} from '../../modules/packageTerms';
 import {apartmentNumber} from '../../modules/addressFields';
 import {rejectAreaDocument} from '../../modules/areaRejection';
@@ -1181,7 +1182,7 @@ export function buildV1Router(deps: {
     ok(res, { ok: true, cleanerId: req.user!.id, status: 'pending', ...submitted }, 201);
   }));
 
-  router.get('/catalog/packages', asyncHandler(async (_req, res) => {
+  router.get('/catalog/packages', asyncHandler(async (req, res) => {
     const {rows} = await deps.db.query(`
       SELECT pkg.*, COALESCE(gifts.offers, '[]'::jsonb) AS gift_offers
       FROM catalog_packages pkg
@@ -1199,7 +1200,11 @@ export function buildV1Router(deps: {
       ) gifts ON TRUE
       WHERE pkg.active ORDER BY pkg.cleaning_count, pkg.base_price`);
     res.set('Cache-Control', 'no-store');
-    ok(res, rows.map(publicCatalogPackage));
+    const nativeClient = /^Dart\//i.test(req.get('user-agent') ?? '');
+    res.vary('User-Agent');
+    ok(res, rows.map(row => nativeClient
+      ? withNativeQuarterlyGift(publicCatalogPackage(row))
+      : publicCatalogPackage(row)));
   }));
 
   router.get('/catalog/addons', asyncHandler(async (_req, res) => {
