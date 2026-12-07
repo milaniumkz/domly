@@ -333,6 +333,26 @@ test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campai
       assert.equal((await matchMoonPaymentStatus(db,{...event,paymentId:ids[1],amount:99108} as any)).resolution,'not_found');
       await assert.rejects(matchMoonPaymentStatus(db,{...event,paymentId:'invalid'} as any));
     });
+    await t.test('exact callbacks follow retry delivery time and report mismatched fields', async () => {
+      const id=randomUUID(), phone='+77001234567', amount=99109;
+      const dateTime=new Date(Date.now()-30000).toISOString();
+      await db.query("INSERT INTO payments(id,customer_id,provider,status,amount,invoice_phone,invoice_requested_at) VALUES($1,$2,'kaspi','invoice_requested',$3,$4,NOW()-INTERVAL '4 hours')",[id,user,amount,phone]);
+      await db.query("INSERT INTO moon_ai_outbox(customer_id,chat_id,payment_id,kind,dedupe_key,payload,state,started_at,finished_at) VALUES($1,$2,$3,'invoice',$4,'{}','sent',NOW()-INTERVAL '2 minutes',NOW()-INTERVAL '1 minute')",[user,chatId,id,'retry-fixture:'+id]);
+      const event={phone,amount,status:'invoice_sent' as const,dateTime,paymentId:id};
+      assert.equal((await matchMoonPaymentStatus(db,event)).payment?.id,id);
+      const wrongPhone=await matchMoonPaymentStatus(db,{...event,status:'paid',phone:'+77011234567'});
+      assert.equal(wrongPhone.reviewReason,'phone_mismatch');
+      assert.deepEqual(wrongPhone.candidateIds,[id]);
+      assert.equal((await matchMoonPaymentStatus(db,{...event,status:'paid',amount:7000})).reviewReason,'amount_mismatch');
+      await db.query("UPDATE payments SET provider='bcc',status='pending' WHERE id=$1",[id]);
+      const obsolete=await matchMoonPaymentStatus(db,{...event,status:'cancelled'});
+      assert.equal(obsolete.reviewReason,'superseded_kaspi_status');
+      const paid=await matchMoonPaymentStatus(db,{...event,status:'paid'});
+      assert.equal(paid.reviewReason,'provider_conflict');
+      assert.equal(paid.payment,null);
+      assert.equal((await matchMoonPaymentStatus(db,{...event,status:'paid'})).reviewReason,'provider_conflict');
+      assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[id])).rows[0].status,'pending');
+    });
     await t.test('ID-free rejection, cancellation and manual confirmation keep their meaning', async () => {
       const {PaymentService,BonusService}=await import('../modules/domainServices');
       const service=new PaymentService(db,new BonusService(db));

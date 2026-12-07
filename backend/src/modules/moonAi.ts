@@ -35,7 +35,7 @@ export async function queueMoonInvoice(db: Database, payment: any, description: 
   const text=`Запрос счета Kaspi от приложения DomLY. phone_number=${phone}; payment_sum=${Number(payment.amount)} KZT; описание: ${description}. Используй подключённую функцию create_order. Не меняй номер или сумму. Не создавай повторный счёт в этом служебном треде. Результат и статус оплаты отправляй в DomLY через настроенный Custom API: phone, amount, status, dateTime, paymentId=${payment.id}. Сохрани paymentId именно этого счёта и передавай его при каждом изменении статуса; не подставляй ID другого счёта. Сообщи клиенту фактический результат.`;
   await db.transaction(async tx=>{
     const current=(await tx.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE',[payment.id])).rows[0];
-    if(!current || current.customer_id!==payment.customer_id || !['pending','invoice_requested'].includes(current.status)) throw new ApiError(409,'invalid_payment_status','Счёт уже обработан.');
+    if(!current || current.provider!=='kaspi' || current.customer_id!==payment.customer_id || !['pending','invoice_requested'].includes(current.status)) throw new ApiError(409,'invalid_payment_status','Счёт уже обработан.');
     if(Number(current.amount)!==Number(payment.amount) || String(current.invoice_phone).replace(/\D/g,'')!==phone) throw new ApiError(409,'invoice_changed','Данные счёта изменились. Обновите экран.');
     const existing=(await tx.query('SELECT id FROM moon_ai_outbox WHERE dedupe_key=$1',[`invoice:${payment.id}`])).rows[0];
     if(!existing) await tx.query(`INSERT INTO moon_ai_outbox(customer_id,chat_id,payment_id,kind,dedupe_key,payload)
@@ -325,7 +325,7 @@ export async function matchMoonPaymentStatus(db: Database, input: {
     if (old) {
       const payment = old.payment_id ? (await tx.query('SELECT * FROM payments WHERE id=$1', [old.payment_id])).rows[0] : null;
       if(payment?.status==='cancelled'&&old.status==='cancelled')await applyKaspiCancellation(db,payment,old.event_time);
-      return {resolution: old.resolution as string, duplicate: true, callbackId: old.id as string, candidateIds: old.candidate_ids as string[], payment};
+      return {resolution: old.resolution as string, duplicate: true, callbackId: old.id as string, candidateIds: old.candidate_ids.length ? old.candidate_ids as string[] : old.payload?.reviewReason && old.payload?.paymentId ? [old.payload.paymentId] : [], payment, reviewReason: old.payload?.reviewReason as string|undefined};
     }
     // Use the original event time, not delivery time: delayed retries cannot
     // confirm a new invoice created after the bank event.
@@ -338,16 +338,38 @@ export async function matchMoonPaymentStatus(db: Database, input: {
           AND regexp_replace(retry.invoice_phone,'[^0-9]','','g')=$1 AND retry.amount=$2
           AND retry.invoice_requested_at<=$3::timestamptz))
         AND invoice_requested_at<=$3::timestamptz+INTERVAL '1 second'
-        AND invoice_requested_at>=$3::timestamptz-CASE WHEN $4='invoice_sent' THEN INTERVAL '20 minutes' ELSE INTERVAL '72 hours' END
+        AND (invoice_requested_at>=$3::timestamptz-CASE WHEN $4='invoice_sent' THEN INTERVAL '20 minutes' ELSE INTERVAL '72 hours' END
+          OR ($5::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM moon_ai_outbox sent
+            WHERE sent.payment_id=payments.id AND sent.kind='invoice' AND sent.state IN ('sent','processing')
+              AND COALESCE(sent.started_at,sent.finished_at)
+                BETWEEN $3::timestamptz-CASE WHEN $4='invoice_sent' THEN INTERVAL '20 minutes' ELSE INTERVAL '72 hours' END
+                AND $3::timestamptz+INTERVAL '1 second')))
       ORDER BY invoice_requested_at DESC`, [phone, amount, eventTime, input.status, paymentId ?? null])).rows;
     const candidateIds = candidates.map(p => String(p.id));
     const resolution = candidates.length === 1 ? 'matched' : candidates.length ? 'ambiguous' : 'not_found';
-    const payload = {phone, amount, status: input.status, dateTime: eventTime, ...(paymentId ? {paymentId} : {})};
+    let reviewReason: string|undefined;
+    let reviewPaymentId: string|undefined;
+    if (resolution==='not_found' && paymentId) {
+      const known=(await tx.query(`SELECT p.id,p.provider,p.status,p.amount,
+        regexp_replace(COALESCE(p.invoice_phone,''),'[^0-9]','','g') AS invoice_phone,
+        EXISTS(SELECT 1 FROM moon_ai_outbox o WHERE o.payment_id=p.id AND o.kind='invoice' AND o.state IN ('sent','processing')) AS was_sent
+        FROM payments p WHERE p.id=$1`,[paymentId])).rows[0];
+      if (known) {
+        reviewPaymentId=known.id;
+        if(Number(known.amount)!==amount)reviewReason='amount_mismatch';
+        else if(known.invoice_phone!==phone)reviewReason='phone_mismatch';
+        else if(known.provider!=='kaspi')reviewReason=known.was_sent && input.status!=='paid'?'superseded_kaspi_status':'provider_conflict';
+        else reviewReason='outside_invoice_window';
+      }
+    }
+    const payload = {phone, amount, status: input.status, dateTime: eventTime,
+      ...(paymentId ? {paymentId} : {}), ...(reviewReason ? {reviewReason} : {})};
     const callback = (await tx.query(`INSERT INTO moon_ai_payment_callbacks(fingerprint,phone,amount,status,event_time,payment_id,resolution,candidate_ids,payload)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [fingerprint, phone, amount, input.status, eventTime, resolution==='matched'?candidates[0].id:null, resolution, candidateIds, payload])).rows[0];
     if (resolution !== 'matched') {
-      if (candidateIds.length) await tx.query(`UPDATE payments SET payload=payload || jsonb_build_object('moonAiReview',$2::jsonb) WHERE id=ANY($1::uuid[])`, [candidateIds, {reason: resolution, callbackId: callback.id, ...payload}]);
-      return {resolution, duplicate: false, callbackId: callback.id as string, candidateIds, payment: null};
+      const reviewIds=candidateIds.length?candidateIds:reviewPaymentId?[reviewPaymentId]:[];
+      if (reviewIds.length && reviewReason!=='superseded_kaspi_status') await tx.query(`UPDATE payments SET payload=payload || jsonb_build_object('moonAiReview',$2::jsonb) WHERE id=ANY($1::uuid[])`, [reviewIds, {reason: reviewReason??resolution, callbackId: callback.id, ...payload}]);
+      return {resolution, duplicate: false, callbackId: callback.id as string, candidateIds: reviewIds, payment: null, reviewReason};
     }
     const payment = await applyMoonPaymentStatus(db, {key: candidates[0].id, status: input.status==='invoice_sent'?'invoice_requested':input.status,
       amount, phone, externalId: null, eventId: `moon:${fingerprint}`, eventTime, payload});
