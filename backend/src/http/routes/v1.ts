@@ -2918,7 +2918,7 @@ export function buildV1Router(deps: {
          payload=CASE WHEN payload->>'kind'='addon_edit_checkout' THEN payload||jsonb_build_object('addonCheckoutSelected',true) ELSE payload END,
          updated_at=NOW()
        WHERE id=$1 AND status IN ('pending','invoice_requested')
-         AND (payload->>'kind' IS DISTINCT FROM 'addon_edit_checkout' OR provider<>'kaspi' OR status<>'invoice_requested')
+         AND (provider<>'kaspi' OR status<>'invoice_requested')
        RETURNING *`,
       [req.params.id],
     )).rows);
@@ -3055,12 +3055,21 @@ export function buildV1Router(deps: {
     });
     await recordAudit('payment.webhook.moon_ai_kaspi', 'payment', result.payment?.id ?? null, {
       actorKind:'bot',actorName:'MooonAI',customerId:result.payment?.customer_id,
-      status, resolution: result.resolution, duplicate: result.duplicate,
+      status, resolution: result.resolution, reviewReason: result.reviewReason, duplicate: result.duplicate,
     });
-    if (result.resolution !== 'matched') {
+    if (result.resolution !== 'matched' && result.reviewReason!=='superseded_kaspi_status') {
+      const issues: Record<string,string> = {
+        amount_mismatch: 'Сумма из MooonAI отличается от суммы счёта.',
+        phone_mismatch: 'Номер из MooonAI отличается от номера, указанного в счёте.',
+        provider_conflict: 'MooonAI сообщил о событии Kaspi для платежа, оформленного другим способом.',
+        outside_invoice_window: 'Время события не совпадает с периодом выставления счёта.',
+        ambiguous: 'Номер, сумма и время подходят нескольким счетам.',
+      };
+      const amount=Number(req.body.amount);
+      const details=issues[result.reviewReason??result.resolution]??'Счёт с такими реквизитами отсутствует в DomLY.';
       await deps.notifications.createAdminEvent({
-        event: 'new_payment', titleRu: 'Платёж MooonAI: нужна ручная проверка',
-        bodyRu: result.resolution === 'ambiguous' ? 'Номер, сумма и время подходят нескольким платежам. Автоматическое подтверждение не выполнено.' : 'Подходящий платёж не найден. Автоматическое подтверждение не выполнено.',
+        event: 'new_payment', titleRu: 'Kaspi: требуется сверка платежа',
+        bodyRu: `${details} Сумма события: ${amount} ₸. Автоматическое подтверждение не выполнено.`,
         targetType: 'payment', targetId: result.candidateIds[0] ?? null,
         dedupeKey: `moon-match:${result.callbackId}`,
       });
