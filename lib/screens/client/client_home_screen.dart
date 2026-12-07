@@ -4744,9 +4744,11 @@ class _CompanyPromotionBanner extends StatelessWidget {
     final rewardMode = (promotion['rewardMode'] ?? 'fixed').toString();
     final rewardAmount = (promotion['rewardAmount'] as num?)?.toInt() ?? 0;
     final rewardPercent = (promotion['rewardPercent'] as num?)?.toDouble() ?? 0;
-    final rewardLabel = rewardMode == 'percent'
-        ? '${rewardPercent.toStringAsFixed(rewardPercent % 1 == 0 ? 0 : 1)}%'
-        : '$rewardAmount ₸';
+    final rewardLabel = switch (rewardMode) {
+      'percent' => '${rewardPercent.toStringAsFixed(rewardPercent % 1 == 0 ? 0 : 1)}%',
+      'gift_cleanings' => 'Уборки в подарок',
+      _ => '$rewardAmount ₸',
+    };
     final showTitle = promotion['showBannerTitle'] != false;
     final showShortInfo = promotion['showBannerShortInfo'] != false;
     final showReward = promotion['showBannerReward'] != false;
@@ -4894,7 +4896,7 @@ class _CompanyPromotionBanner extends StatelessWidget {
                         width: 52,
                         height: 52,
                         child: Icon(
-                          Icons.info_outline,
+                          rewardMode == 'gift_cleanings' ? Icons.card_giftcard : Icons.info_outline,
                           color: DomlyPalette.foreground(Color(0xFF143E21)),
                           size: 26,
                         ),

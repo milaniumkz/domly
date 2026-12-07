@@ -1,8 +1,10 @@
 Map<String, dynamic> mapBackendPromotion(Map<String, dynamic> item) {
   final extra = Map<String, dynamic>.from((item['presentation'] as Map?) ?? {});
-  final mode = (item['reward_type'] ?? item['rewardMode']) == 'percent'
-      ? 'percent'
-      : 'fixed';
+  final mode = switch (item['reward_type'] ?? item['rewardMode']) {
+    'percent' => 'percent',
+    'gift_cleanings' => 'gift_cleanings',
+    _ => 'fixed',
+  };
   final raw = item['reward_value'] ?? 0;
   final value = raw is num ? raw : num.tryParse(raw.toString()) ?? 0;
   return {
@@ -19,6 +21,7 @@ Map<String, dynamic> mapBackendPromotion(Map<String, dynamic> item) {
         extra['packageName'] ?? (item['package_id'] ?? 'Любой пакет'),
     'rewardMode': mode,
     'rewardAmount': mode == 'fixed' ? value : 0,
+    'giftCleanings': mode == 'gift_cleanings' ? value : null,
     'rewardPercent': mode == 'percent' ? value : 0,
     'maxSpendPercent': num.tryParse('${item['max_bonus_spend_percent']}') ?? 50,
     'oncePerCustomer': item['once_per_customer'] ?? false,
@@ -40,16 +43,22 @@ Map<String, dynamic> promotionRequestBody(Map<String, dynamic> item) {
     'rewardType': mode,
     'rewardValue': mode == 'percent'
         ? item['rewardPercent'] ?? item['rewardValue'] ?? 0
-        : item['rewardAmount'] ?? item['rewardValue'] ?? 0,
+        : mode == 'gift_cleanings'
+            ? item['giftCleanings'] ?? 0
+            : item['rewardAmount'] ?? item['rewardValue'] ?? 0,
     'maxBonusSpendPercent':
         item['maxSpendPercent'] ?? item['maxBonusSpendPercent'] ?? 50,
     'oncePerCustomer': item['oncePerCustomer'] ?? false,
     'active': item['isActive'] ?? item['active'] ?? true,
-    'startsAt': item['startsAt']?.toString(),
-    'endsAt': item['endsAt']?.toString(),
+    if (item.containsKey('startsAt')) 'startsAt': item['startsAt']?.toString(),
+    if (item.containsKey('endsAt')) 'endsAt': item['endsAt']?.toString(),
     'presentation': {
       for (final key in [
         'packageName',
+        'giftMonths',
+        'giftMatchingMonthly',
+        'notificationTitle',
+        'notificationBody',
         'fullInfo',
         'homeBannerImageUrl',
         'bannerImageUrl',

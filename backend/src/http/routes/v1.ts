@@ -7,7 +7,7 @@ import {planCleaningTeam,reserveCleaningTeam,CleaningTeamPlan,teamDurationAfterA
 import {assertCleanerCapacity} from '../../modules/cleanerCapacity';
 import {saveCleanerVerificationDraft,cleanerVerificationFields} from '../../modules/cleanerVerificationDrafts';
 import {customerCrmRouter} from './customerCrm';
-import {refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity,paidMonthBoundary} from '../../modules/packageUsage';
+import {appendGiftMonths,refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity,paidMonthBoundary} from '../../modules/packageUsage';
 import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation, isManuallyDispatchedCleaning, isSingleCleaning, packageAllowsAddons} from '../../modules/packageTerms';
 import {apartmentNumber} from '../../modules/addressFields';
 import {rejectAreaDocument} from '../../modules/areaRejection';
@@ -275,10 +275,13 @@ export function buildV1Router(deps: {
       id: string;
       package_id: string;
       customer_id: string;
+      total_cleanings: number;
+      months: number;
+      paid_at:string|null;
       amount: string;
       bonus_amount: string;
     }>((await deps.db.query(
-      `SELECT cp.id, cp.package_id, cp.customer_id, p.amount, p.bonus_amount
+      `SELECT cp.id, cp.package_id, cp.customer_id, cp.total_cleanings, cp.months, p.paid_at, p.amount, p.bonus_amount
        FROM customer_packages cp
        JOIN payments p ON p.customer_package_id=cp.id
        WHERE cp.id=$1 AND p.id=$2`,
@@ -293,21 +296,28 @@ export function buildV1Router(deps: {
       reward_type: string;
       reward_value: string;
       once_per_customer: boolean;
+      presentation: {giftMonths?:number;giftMatchingMonthly?:boolean};
     }>(
-      `SELECT id, title_ru, title_kk, reward_type, reward_value, once_per_customer
+      `SELECT id, title_ru, title_kk, reward_type, reward_value, once_per_customer, presentation
        FROM promotions
-       WHERE active=TRUE
+       WHERE active=TRUE AND deleted_at IS NULL
+       AND (reward_type<>'gift_cleanings' OR (package_id=$1 AND EXISTS(
+         SELECT 1 FROM customer_packages cp JOIN payments p ON p.id=cp.purchase_payment_id
+         WHERE cp.id=$2 AND p.id=$3 AND p.amount>0)))
        AND (package_id IS NULL OR package_id=$1)
-       AND (starts_at IS NULL OR starts_at<=NOW())
-       AND (ends_at IS NULL OR ends_at>=NOW())
+       AND (starts_at IS NULL OR starts_at<=CASE WHEN reward_type='gift_cleanings' THEN COALESCE($4::timestamptz,NOW()) ELSE NOW() END)
+       AND (ends_at IS NULL OR ends_at>=CASE WHEN reward_type='gift_cleanings' THEN COALESCE($4::timestamptz,NOW()) ELSE NOW() END)
        ORDER BY created_at ASC`,
-      [packagePurchase.package_id],
+      [packagePurchase.package_id,packagePurchase.id,payment.id,packagePurchase.paid_at],
     )).rows;
     const applied = [];
     for (const promo of promotions) {
+      const giftMonths=Number(promo.presentation.giftMonths??1);
       const reward = promo.reward_type === 'percent'
         ? Math.round(paidBaseAmount * (Number(promo.reward_value) / 100))
-        : Math.round(Number(promo.reward_value));
+        : promo.reward_type==='gift_cleanings'&&promo.presentation.giftMatchingMonthly
+          ? Math.floor(packagePurchase.total_cleanings/Math.max(1,packagePurchase.months))*giftMonths
+          : Math.round(Number(promo.reward_value));
       if (reward <= 0) continue;
       const onceKey = promo.once_per_customer ? `${promo.id}:${packagePurchase.customer_id}` : null;
       const row = await deps.db.transaction(async () => {
@@ -320,6 +330,10 @@ export function buildV1Router(deps: {
           [promo.id, packagePurchase.customer_id, packagePurchase.id, payment.id, reward, onceKey],
         )).rows);
         if (!redemption) return null;
+        if (promo.reward_type==='gift_cleanings') {
+          await appendGiftMonths(deps.db,packagePurchase.id,(redemption as any).id,giftMonths,reward);
+          return redemption;
+        }
         const user = first<{ bonus_balance: string }>((await deps.db.query(
           `UPDATE app_users SET bonus_balance=bonus_balance+$2, updated_at=NOW()
            WHERE id=$1 RETURNING bonus_balance`,
@@ -340,6 +354,10 @@ export function buildV1Router(deps: {
         return redemption;
       });
       if (!row) continue;
+      if(promo.reward_type==='gift_cleanings'){
+        applied.push({promotionId:promo.id,giftCleanings:reward});
+        continue;
+      }
       await deps.notifications.create({
         userId: packagePurchase.customer_id,
         titleRu: 'Начислены бонусы',
@@ -1426,7 +1444,8 @@ export function buildV1Router(deps: {
     const addonGroups = (await deps.db.query(`SELECT * FROM addon_groups WHERE active=TRUE ORDER BY sort_order`)).rows;
     const addons = (await deps.db.query(`SELECT * FROM catalog_addons WHERE active=TRUE ORDER BY sort_order, title_ru`)).rows.map(formatAddonRecord);
     const banners = (await deps.db.query(`SELECT banners.*, COALESCE(banners.image_url,(SELECT public_url FROM files WHERE id=banners.image_file_id)) AS image_url FROM banners WHERE active=TRUE ORDER BY placement, sort_order`)).rows;
-    const promotions = (await deps.db.query(`SELECT * FROM promotions WHERE active=TRUE ORDER BY created_at DESC`)).rows;
+    const promotions = (await deps.db.query(`SELECT * FROM promotions WHERE active=TRUE AND deleted_at IS NULL
+      AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>=NOW()) ORDER BY created_at DESC`)).rows;
     const contentPages = (await deps.db.query(
       `SELECT slug, title_ru, title_kk, kind, updated_at FROM content_pages WHERE active=TRUE ORDER BY kind, slug`,
     )).rows;
@@ -1465,7 +1484,8 @@ export function buildV1Router(deps: {
        WHERE a.active=TRUE ORDER BY g.sort_order, a.sort_order, a.title_ru`,
     )).rows.map(formatAddonRecord);
     const banners = (await deps.db.query(`SELECT banners.*, COALESCE(banners.image_url,(SELECT public_url FROM files WHERE id=banners.image_file_id)) AS image_url FROM banners WHERE active=TRUE ORDER BY placement, sort_order, created_at DESC`)).rows;
-    const promotions = (await deps.db.query(`SELECT * FROM promotions WHERE active=TRUE ORDER BY created_at DESC`)).rows;
+    const promotions = (await deps.db.query(`SELECT * FROM promotions WHERE active=TRUE AND deleted_at IS NULL
+      AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>=NOW()) ORDER BY created_at DESC`)).rows;
     const contentPages = (await deps.db.query(
       `SELECT slug, title_ru, title_kk, body_ru, body_kk, kind, presentation, updated_at
        FROM content_pages WHERE active=TRUE ORDER BY kind, slug`,
@@ -4897,7 +4917,7 @@ export function buildV1Router(deps: {
        package_id=CASE WHEN $15::boolean THEN $6::uuid ELSE package_id END, reward_type=COALESCE($7,reward_type),
        reward_value=COALESCE($8,reward_value), max_bonus_spend_percent=COALESCE($9,max_bonus_spend_percent),
        once_per_customer=COALESCE($10,once_per_customer), banner_file_id=COALESCE($11,banner_file_id),
-       active=COALESCE($12,active), starts_at=COALESCE($13,starts_at), ends_at=COALESCE($14,ends_at), presentation=presentation || $16::jsonb, updated_at=NOW()
+       active=COALESCE($12,active), starts_at=CASE WHEN $17 THEN $13::timestamptz ELSE starts_at END, ends_at=CASE WHEN $18 THEN $14::timestamptz ELSE ends_at END, presentation=presentation || $16::jsonb, updated_at=NOW()
        WHERE id=$1 AND deleted_at IS NULL RETURNING *`,
       [
         req.params.id,
@@ -4916,6 +4936,8 @@ export function buildV1Router(deps: {
         req.body.endsAt ?? null,
         Object.prototype.hasOwnProperty.call(req.body,'packageId'),
         JSON.stringify(req.body.presentation ?? {}),
+        Object.prototype.hasOwnProperty.call(req.body,'startsAt'),
+        Object.prototype.hasOwnProperty.call(req.body,'endsAt'),
       ],
     )).rows);
     if (!row) throw new ApiError(404, 'not_found', 'Акция не найдена.');

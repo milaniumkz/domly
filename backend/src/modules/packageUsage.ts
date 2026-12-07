@@ -13,6 +13,25 @@ export function paidMonthBoundary(paidAt: Date | string, offset: number): Date {
     local.getUTCHours(), local.getUTCMinutes(), local.getUTCSeconds(), local.getUTCMilliseconds()) - 5 * 3600000);
 }
 
+function availablePeriodAt(period:any,at:number,quarterly:boolean,paused:boolean){
+  const started=at>=new Date(period.starts_at).getTime();
+  if(period.promotion_redemption_id && !started)return false;
+  return paused || (at<new Date(period.ends_at).getTime() && (quarterly || started));
+}
+
+export async function appendGiftMonths(db:Database,packageId:string,redemptionId:string,months:number,cleanings:number){
+  const {periods,pkg}=await refreshPackageUsage(db,packageId);
+  if(!periods.length||!pkg)throw new ApiError(409,'package_period_missing','Не удалось определить окончание оплаченного пакета.');
+  const last=periods.at(-1)!;
+  const start=new Date(last.ends_at);
+  for(let i=0;i<months;i++){
+    await db.query(`INSERT INTO customer_package_periods(customer_package_id,period_index,starts_at,ends_at,quota,promotion_redemption_id)
+      VALUES($1,$2,$3,$4,$5,$6)`,[packageId,Number(last.period_index)+i+1,paidMonthBoundary(start,i),paidMonthBoundary(start,i+1),Math.floor(cleanings*(i+1)/months)-Math.floor(cleanings*i/months),redemptionId]);
+  }
+  await db.query(`UPDATE customer_packages SET total_cleanings=total_cleanings+$2,available_cleanings=available_cleanings+$2,
+    period_end=($3::timestamptz AT TIME ZONE 'Asia/Almaty')::date,updated_at=NOW() WHERE id=$1`,[packageId,cleanings,paidMonthBoundary(start,months)]);
+}
+
 async function usageRows(db: Database, id: string,paused=false) {
   const periods=(await db.query(`SELECT pp.*,COUNT(o.id)::int AS used FROM customer_package_periods pp
     LEFT JOIN service_orders o ON o.usage_period_id=pp.id AND o.status NOT IN ('cancelled','canceled')
@@ -23,9 +42,10 @@ async function usageRows(db: Database, id: string,paused=false) {
   const pending=(await db.query(`SELECT id,scheduled_date::text AS date,start_time::text AS time FROM service_orders
     WHERE customer_package_id=$1 AND usage_period_id IS NULL AND status NOT IN ('cancelled','canceled')
     ORDER BY created_at,id`,[id])).rows;
+  const quarterly=periods.filter(p=>!p.promotion_redemption_id).length===3;
   for(const order of pending){
     const at=bookingTimestamp(order.date,order.time??'00:00');
-    const period=periods.find(p=>(paused?at>=new Date(periods[0].starts_at).getTime():new Date(p.ends_at).getTime()>at&&(periods.length===3||at>=new Date(p.starts_at).getTime()))&&remainingPeriodCleanings(p)>0);
+    const period=periods.find(p=>at>=new Date(periods[0].starts_at).getTime()&&availablePeriodAt(p,at,quarterly,paused)&&remainingPeriodCleanings(p)>0);
     if(!period)continue; // Preserve incomplete legacy records without inventing credits.
     await db.query('UPDATE service_orders SET usage_period_id=$2 WHERE id=$1 AND usage_period_id IS NULL',[order.id,period.id]);
     period.used=Number(period.used)+1;
@@ -39,9 +59,9 @@ function bookingTimestamp(date:string,time:string){
 export function packageBookingCapacity(periods:any[],date:string,time:string,ownPeriodId?:string|null,paused=false):number{
   const at=bookingTimestamp(date,time);
   if(!Number.isFinite(at)||!periods.length||at<new Date(periods[0].starts_at).getTime())return 0;
-  if(paused)return periods.reduce((sum,p)=>sum+remainingPeriodCleanings(p)+(p.id===ownPeriodId?1:0),0);
-  if(at>=new Date(periods.at(-1).ends_at).getTime())return 0;
-  return periods.filter(p=>at<new Date(p.ends_at).getTime()&&(periods.length===3||at>=new Date(p.starts_at).getTime())).reduce((sum,p)=>sum+remainingPeriodCleanings(p)+(p.id===ownPeriodId?1:0),0);
+  if(!paused&&at>=new Date(periods.at(-1).ends_at).getTime())return 0;
+  const quarterly=periods.filter(p=>!p.promotion_redemption_id).length===3;
+  return periods.filter(p=>availablePeriodAt(p,at,quarterly,paused)).reduce((sum,p)=>sum+remainingPeriodCleanings(p)+(p.id===ownPeriodId?1:0),0);
 }
 export function remainingPeriodCleanings(period: any): number {
   return Math.max(0,Number(period.quota)-Number(period.legacy_used)-Number(period.used)-Number(period.expired_cleanings));
