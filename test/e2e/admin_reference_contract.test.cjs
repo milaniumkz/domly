@@ -42,3 +42,10 @@ test('completed and active special orders appear on their own dated rows',()=>{
  assert.match(run('specialDayRows()'),/№80/);
  assert.equal(messages.at(-1).order.id,'special-done');
 });
+
+test('order date editor round trips DD.MM.YYYY without normalizing invalid dates',()=>{
+ const {run}=setup();
+ assert.equal(run("displayInputDate('2026-12-07')"),'07.12.2026');
+ assert.equal(run("parseInputDate('29.02.2028')"),'2028-02-29');
+ assert.equal(run("parseInputDate('31.11.2026')"),null);
+});

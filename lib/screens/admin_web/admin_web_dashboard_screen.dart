@@ -6168,7 +6168,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                               }
                             },
                             icon: const Icon(Icons.calendar_month),
-                            label: Text(_dateLabel(selectedDate)),
+                            label: Text(formatAdminDateInput(selectedDate)),
                           ),
                           _adminInfoChip('Заказов', '${orders.length}'),
                           _adminInfoChip(
@@ -8433,7 +8433,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     }
                   },
                   icon: const Icon(Icons.calendar_month),
-                  label: Text(_dateLabel(selectedDate)),
+                  label: Text(formatAdminDateInput(selectedDate)),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -13425,7 +13425,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final giftMonthsController = TextEditingController(text: '${existing?['giftMonths'] ?? 1}');
     String localDate(Object? value) {
       final date = DateTime.tryParse('$value')?.toUtc().add(const Duration(hours: 5));
-      return date?.toIso8601String().split('T').first ?? '';
+      return date == null ? '' : formatAdminDateInput(date);
     }
     final initialStart = localDate(existing?['startsAt']);
     final initialEnd = localDate(existing?['endsAt']);
@@ -13434,11 +13434,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     String? campaignDate(String value, {bool end = false}) {
       final day = value.trim();
       if (day.isEmpty) return null;
-      final date = DateTime.tryParse('${day}T00:00:00Z');
-      if (date == null || date.toIso8601String().split('T').first != day) {
-        throw const FormatException('Введите дату в формате ГГГГ-ММ-ДД.');
+      final date = parseAdminDate(day);
+      if (date == null) {
+        throw const FormatException('Введите действительную дату в формате ДД.ММ.ГГГГ.');
       }
-      return '${day}T${end ? '23:59:59.999' : '00:00:00'}+05:00';
+      final isoDay = date.toIso8601String().split('T').first;
+      return '${isoDay}T${end ? '23:59:59.999' : '00:00:00'}+05:00';
     }
     var packageId = (existing?['packageId'] ?? '').toString();
     var rewardTarget = (existing?['rewardTarget'] ?? 'addons').toString();
@@ -13730,12 +13731,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   ],
                   TextField(
                     controller: startsController,
-                    decoration: const InputDecoration(labelText: 'Начало акции, ГГГГ-ММ-ДД'),
+                    decoration: const InputDecoration(labelText: 'Начало акции', hintText: 'ДД.ММ.ГГГГ'),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: endsController,
-                    decoration: const InputDecoration(labelText: 'Последний день акции, ГГГГ-ММ-ДД'),
+                    decoration: const InputDecoration(labelText: 'Последний день акции', hintText: 'ДД.ММ.ГГГГ'),
                   ),
                   const SizedBox(height: 12),
                   TextField(
