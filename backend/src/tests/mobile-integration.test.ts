@@ -681,7 +681,7 @@ test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campai
     for(const g of guests){await db.query('DELETE FROM moon_ai_outbox WHERE installation_id=$1',[g.id]);await db.query('UPDATE assistant_installations SET chat_id=NULL WHERE id=$1',[g.id]);await db.query('DELETE FROM chats WHERE id=$1',[g.chat_id]);await db.query('DELETE FROM assistant_installations WHERE id=$1',[g.id]);}
     await db.query('DELETE FROM moon_ai_outbox WHERE customer_id=ANY($1::uuid[])',[[user,stranger,idle]]);
     await db.query('DELETE FROM chats WHERE customer_id=ANY($1::uuid[])',[[user,stranger,idle]]);
-    await db.query("DELETE FROM moon_ai_payment_callbacks WHERE phone='77000000000' AND amount BETWEEN 99101 AND 99108");
+    await db.query("DELETE FROM moon_ai_payment_callbacks WHERE (phone='77000000000' AND amount BETWEEN 99101 AND 99108) OR payload->>'paymentId' IN (SELECT id::text FROM payments WHERE customer_id=$1)",[user]);
     await db.query('DELETE FROM payment_events WHERE payment_id IN(SELECT id FROM payments WHERE customer_id=ANY($1::uuid[]))',[[user,stranger,idle]]);
     await db.query('DELETE FROM payments WHERE customer_id=ANY($1::uuid[])',[[user,stranger,idle]]);
     await db.query('DELETE FROM device_tokens WHERE user_id=ANY($1::uuid[])',[[user,stranger,idle]]);
