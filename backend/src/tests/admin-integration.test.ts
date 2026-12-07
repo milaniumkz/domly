@@ -1439,6 +1439,38 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM catalog_packages WHERE id=$1',[packageId]);
       }
     });
+    await t.test('quarterly gift follows the paid monthly frequency and leaves earlier purchases untouched',async()=>{
+      const catalog=randomUUID(), old=randomUUID(), fresh=randomUUID(), oldPayment=randomUUID(), payment=randomUUID();
+      let promotion:string|undefined;
+      try {
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,features) VALUES($1,'Квартальный тест',2,3,12000,'{"isQuarterly":true}')",[catalog]);
+        const created=await request('/admin/promotions','POST',{titleRu:'Подарочный месяц',packageId:catalog,rewardType:'gift_cleanings',rewardValue:0,presentation:{giftMonths:1,giftMatchingMonthly:true},active:true});
+        assert.equal(created.status,201,JSON.stringify(created.json));promotion=created.json.data.id;
+        for(const [id,pay,state] of [[old,oldPayment,'paid'],[fresh,payment,'pending']]){
+          await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months) VALUES($1,$2,$3,12,12,3)",[id,customer,catalog]);
+          await db.query("INSERT INTO payments(id,customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,$3,'kaspi',$4,12000,CASE WHEN $4='paid' THEN NOW()-INTERVAL '1 day' END)",[pay,customer,id,state]);
+        }
+        await db.query("UPDATE customer_packages SET status='active',purchase_payment_id=$2 WHERE id=$1",[old,oldPayment]);
+        for(let i=0;i<2;i++){
+          const confirm=await request('/payments/'+payment+'/confirm','POST',{});
+          assert.equal(confirm.status,200,JSON.stringify(confirm.json));
+        }
+        const previous=await refreshPackageUsage(db,old);
+        assert.equal(previous.periods.length,3);
+        const gifted=await refreshPackageUsage(db,fresh);
+        assert.deepEqual(gifted.periods.map(p=>Number(p.quota)),[4,4,4,4]);
+        assert.equal(Number(gifted.pkg.total_cleanings),16);
+        assert.equal(Number(gifted.pkg.available_cleanings),16);
+        assert.ok(gifted.periods[3].promotion_redemption_id);
+        assert.equal(new Date(gifted.periods[2].ends_at).getTime(),new Date(gifted.periods[3].starts_at).getTime());
+      }finally{
+        await db.query("UPDATE customer_packages SET purchase_payment_id=NULL WHERE id=ANY($1::uuid[])",[[old,fresh]]);
+        await db.query('DELETE FROM payments WHERE id=ANY($1::uuid[])',[[oldPayment,payment]]);
+        await db.query('DELETE FROM customer_packages WHERE id=ANY($1::uuid[])',[[old,fresh]]);
+        if(promotion)await db.query('DELETE FROM promotions WHERE id=$1',[promotion]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[catalog]);
+      }
+    });
     await t.test('admin session refresh rotates tokens and preserves access after reopening',async()=>{
       const original=signRefreshToken({id:admin,role:'superadmin',phone:'fixture'});
       await db.query("INSERT INTO refresh_sessions(user_id,token_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '30 days')",[admin,hashToken(original)]);
