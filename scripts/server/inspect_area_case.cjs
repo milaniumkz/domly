@@ -34,8 +34,23 @@ const publicKey="-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMII
          AND m.event_time BETWEEN c.event_time-INTERVAL '3 days' AND c.event_time+INTERVAL '3 days'
         ORDER BY m.event_time LIMIT 30) x) AS other_callbacks
     FROM moon_ai_payment_callbacks c WHERE c.resolution<>'matched' ORDER BY c.received_at DESC`);
+  const {rows:crossChecks}=await db.query(`
+    SELECT p.numeric_id, p.status, p.provider, p.amount, p.approval_source, p.applied_at,p.paid_at,cp.status AS package_status,
+      (SELECT array_agg(o.numeric_id ORDER BY o.numeric_id) FROM service_orders o WHERE o.customer_package_id=cp.id) AS orders,
+      (SELECT jsonb_agg(jsonb_build_object('action',al.action,'at',al.created_at,'source',COALESCE(al.payload->>'source',al.payload->>'actorKind'),'resolution',al.payload->>'resolution','status',al.payload->>'status') ORDER BY al.created_at) FROM audit_logs al WHERE al.entity_type='payment' AND al.entity_id=p.id::text) AS audit,
+      (SELECT jsonb_agg(jsonb_build_object('status',cb.status,'resolution',cb.resolution,'at',cb.event_time) ORDER BY cb.event_time)
+       FROM moon_ai_payment_callbacks cb WHERE cb.payment_id=p.id OR cb.payload->>'paymentId'=p.id::text) AS callbacks
+    FROM payments p LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id
+    WHERE p.numeric_id IN (58,98,127,128,129,190,192) ORDER BY p.numeric_id`);
+  const {rows:legacy}=await db.query(`SELECT created_at,entity_id,payload->>'status' AS status,payload->>'resolution' AS resolution
+    FROM audit_logs WHERE action='payment.webhook.moon_ai_kaspi'
+    AND (payload->>'resolution'='ambiguous' OR payload->>'resolution' IS NULL) ORDER BY created_at`);
+  const {rows:delivery}=await db.query(`SELECT COUNT(*)::int AS notices,COUNT(d.delivered_at)::int AS processed,
+   COUNT(*) FILTER (WHERE d.last_error IS NOT NULL)::int AS errors 
+   FROM notifications n LEFT JOIN notification_deliveries d ON d.notification_id=n.id
+   WHERE n.title_ru='Платёж MooonAI: нужна ручная проверка'`);
   const key=randomBytes(32),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
-  const encrypted=Buffer.concat([cipher.update(JSON.stringify({summary,audit,notifications,cases})),cipher.final()]);
+  const encrypted=Buffer.concat([cipher.update(JSON.stringify({summary,audit,notifications,cases,crossChecks,legacy,delivery})),cipher.final()]);
   const wrapped=publicEncrypt({key:publicKey,padding:constants.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha256'},key);
   const chunks=[wrapped,iv,cipher.getAuthTag(),encrypted].map(b=>b.toString('base64')).join('.').match(/.{1,5000}/g);
   for(const chunk of chunks)console.log('MOON_AUDIT '+chunk);
