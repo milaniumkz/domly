@@ -1448,7 +1448,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(created.status,201,JSON.stringify(created.json));promotion=created.json.data.id;
         for(const [id,pay,state] of [[old,oldPayment,'paid'],[fresh,payment,'pending']]){
           await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months) VALUES($1,$2,$3,12,12,3)",[id,customer,catalog]);
-          await db.query("INSERT INTO payments(id,customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,$3,'kaspi',$4,12000,CASE WHEN $4='paid' THEN NOW()-INTERVAL '1 day' END)",[pay,customer,id,state]);
+          await db.query("INSERT INTO payments(id,customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,$3,'kaspi',$4::payment_status,12000,CASE WHEN $4::payment_status='paid' THEN NOW()-INTERVAL '1 day' END)",[pay,customer,id,state]);
         }
         await db.query("UPDATE customer_packages SET status='active',purchase_payment_id=$2 WHERE id=$1",[old,oldPayment]);
         for(let i=0;i<2;i++){
