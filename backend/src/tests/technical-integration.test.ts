@@ -42,7 +42,7 @@ test('technical center: real PostgreSQL, access boundaries, evidence and operati
   await t.test('cleaner offline events persist and alert only during the verified offer window',async()=>{
    const cleaner=randomUUID(),order=randomUUID(),notification=randomUUID(),start=new Date(Date.now()-30000);
    await db.query("INSERT INTO app_users(id,phone,full_name,role,status) VALUES($1,$2,'Тестовая уборщица','cleaner','approved')",[cleaner,'offline-fixture-'+cleaner]);
-   await db.query("INSERT INTO service_orders(id,customer_id,status) VALUES($1,$2,'draft')",[order,userA]);
+   await db.query("INSERT INTO service_orders(id,customer_id,status) VALUES($1,$2,'completed')",[order,userA]);
    await db.query("INSERT INTO notifications(id,user_id,title_ru,body_ru,target_type,target_id,created_at) VALUES($1,$2,'Новый заказ','Подтвердите заказ','order_offer',$3,$4)",[notification,cleaner,order,start]);
    const send=(events:any[])=>request('/api/v1/telemetry/cleaner-order-events','POST',{events,actorId:cleaner},owner,
     {Authorization:'Bearer '+signAccessToken({id:cleaner,role:'cleaner',phone:'fixture'})});
