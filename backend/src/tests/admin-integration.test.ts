@@ -318,6 +318,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(result.push_unconfirmed,1);
         await db.query('UPDATE notifications SET read_at=NOW() WHERE id=$1',[rows[0].id]);
         await db.query('INSERT INTO notification_push_acceptances(notification_id,user_id) VALUES($1,$2)',[rows[0].id,rows[0].user_id]);
+        await db.query('INSERT INTO notification_push_attempts(notification_id,user_id,attempted,failed) VALUES($1,$2,TRUE,TRUE)',[rows[1].id,rows[1].user_id]);
         const personal=(await db.query(`INSERT INTO notifications(user_id,title_ru,body_ru)
           VALUES($1,'Системный пуш','Текст') RETURNING id`,[users[3]])).rows[0];
         const all=await request('/admin/push-campaigns?scope=all&limit=100');
@@ -326,6 +327,8 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(summary.read_count,1);
         assert.equal(summary.unread_count,expected-1);
         assert.equal(summary.push_accepted,1);
+        assert.equal(summary.push_sent,2);
+        assert.equal(summary.push_failed,1);
         assert.equal(summary.push_unconfirmed,0);
         assert.ok(!all.json.data.some((row:any)=>row.id===rows[0].id));
         const system=all.json.data.find((row:any)=>row.id===personal.id);

@@ -1575,6 +1575,13 @@ CREATE TABLE IF NOT EXISTS notification_push_acceptances (
   accepted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY(notification_id,user_id)
 );
+CREATE TABLE IF NOT EXISTS notification_push_attempts (
+  notification_id UUID NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  attempted BOOLEAN NOT NULL,
+  failed BOOLEAN NOT NULL,
+  PRIMARY KEY(notification_id,user_id)
+);
 CREATE INDEX IF NOT EXISTS idx_notifications_history ON notifications(created_at DESC,id DESC);
 
 CREATE INDEX IF NOT EXISTS notification_deliveries_pending

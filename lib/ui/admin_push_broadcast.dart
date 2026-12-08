@@ -356,6 +356,13 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                     _historySection(context),
                   ]))));
 
+  Widget _pushCount(Map<String, dynamic> row, String label, String key) {
+    final count = row[key];
+    final unknown = (row['push_unconfirmed'] ?? 0) != 0 &&
+        (row['push_sent'] ?? 0) == 0 && (row['push_failed'] ?? 0) == 0;
+    return Text('$label: ${unknown ? '—' : count ?? '—'}');
+  }
+
   Widget _historySection(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -375,7 +382,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
         ],
       ),
       const Text(
-        '«Принято FCM» — число получателей, для которых сервис пушей принял отправку. Прочтения считаются по отметкам в приложении. Для старых отправок подтверждения могут отсутствовать.',
+        '«Отправлено» — число получателей, для которых сервер сделал запрос к FCM. «Доставлено до FCM» — сервис принял пуш, получение на телефоне не подтверждается. В «Не доставлено» входят отклонённые пуши и получатели без устройства для пушей.',
       ),
       if (_historyError != null)
         Padding(
@@ -410,9 +417,9 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                   runSpacing: 4,
                   children: [
                     Text('Прочитано: ${row['read_count'] ?? '—'}'),
-                    Text(
-                      'Принято FCM: ${row['push_accepted'] == 0 && (row['push_unconfirmed'] ?? 0) != 0 ? '—' : row['push_accepted'] ?? '—'}',
-                    ),
+                    _pushCount(row, 'Отправлено', 'push_sent'),
+                    _pushCount(row, 'Доставлено до FCM', 'push_accepted'),
+                    _pushCount(row, 'Не доставлено', 'push_failed'),
                     Text('Непрочитано: ${row['unread_count'] ?? '—'}'),
                   ],
                 ),
