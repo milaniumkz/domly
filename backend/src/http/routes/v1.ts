@@ -3937,8 +3937,10 @@ export function buildV1Router(deps: {
       `SELECT n.*, COALESCE(n.read_at, nr.read_at) AS read_at
        FROM notifications n
        LEFT JOIN notification_reads nr ON nr.notification_id=n.id AND nr.user_id=$1
-       WHERE (n.user_id IS NULL AND n.role IN ('admin','superadmin')) OR n.user_id=$1
-       ORDER BY COALESCE(n.read_at, nr.read_at) NULLS FIRST, n.created_at DESC
+       WHERE n.dedupe_key IS NULL OR NOT starts_with(n.dedupe_key,'admin-push:')
+       ORDER BY CASE WHEN ((n.user_id IS NULL AND n.role IN ('admin','superadmin')) OR n.user_id=$1)
+         AND COALESCE(n.read_at, nr.read_at) IS NULL THEN 0 ELSE 1 END,
+         n.created_at DESC,n.id DESC
        LIMIT $2 OFFSET $3`,
       [req.user!.id, limit, offset],
     )).rows);
