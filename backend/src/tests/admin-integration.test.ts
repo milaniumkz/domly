@@ -320,7 +320,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('INSERT INTO notification_push_acceptances(notification_id,user_id) VALUES($1,$2)',[rows[0].id,rows[0].user_id]);
         await db.query('INSERT INTO notification_push_attempts(notification_id,user_id,attempted,failed) VALUES($1,$2,TRUE,TRUE)',[rows[1].id,rows[1].user_id]);
         const personal=(await db.query(`INSERT INTO notifications(user_id,title_ru,body_ru)
-          VALUES($1,'Системный пуш','Текст') RETURNING id`,[users[3]])).rows[0];
+          VALUES($1,'Системный пуш','Текст') RETURNING id`,[admin])).rows[0];
         const all=await request('/admin/push-campaigns?scope=all&limit=100');
         assert.equal(all.status,200,JSON.stringify(all.json));
         const summary=all.json.data.find((row:any)=>row.id===campaign.id);
@@ -331,10 +331,11 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(summary.push_failed,1);
         assert.equal(summary.push_unconfirmed,0);
         assert.ok(!all.json.data.some((row:any)=>row.id===rows[0].id));
-        const system=all.json.data.find((row:any)=>row.id===personal.id);
-        assert.equal(system.is_campaign,false);
-        assert.equal(system.unread_count,1);
-        assert.equal(system.push_unconfirmed,1);
+        assert.ok(!all.json.data.some((row:any)=>row.id===personal.id));
+        const inbox=await request('/admin/notifications?limit=100');
+        assert.equal(inbox.status,200);
+        assert.ok(inbox.json.data.some((row:any)=>row.id===personal.id));
+        await db.query('DELETE FROM notifications WHERE id=$1',[personal.id]);
         assert.equal(Number((await db.query("SELECT COUNT(*)::int n FROM audit_logs WHERE action='notification.broadcast_created' AND entity_id=$1 AND actor_id=$2",[campaign.id,admin])).rows[0].n),1);
       }finally{
         await db.query("DELETE FROM notifications n USING admin_push_campaigns c WHERE n.dedupe_key='admin-push:'||c.id::text AND c.created_by=$1 AND c.request_key LIKE $2",[admin,prefix+'%']);

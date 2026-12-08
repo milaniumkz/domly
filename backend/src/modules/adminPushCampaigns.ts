@@ -36,45 +36,6 @@ const campaignSelect=`SELECT c.*, COALESCE(NULLIF(u.full_name,''),'Админи�
   CROSS JOIN LATERAL (${campaignMetrics}) s`;
 async function campaign(db:Database,id:string){return (await db.query(campaignSelect+' WHERE c.id=$1',[id])).rows[0];}
 
-const pushHistory=`
-  WITH page AS (
-    SELECT id, created_at, TRUE AS is_campaign FROM admin_push_campaigns
-    UNION ALL
-    SELECT id, created_at, FALSE FROM notifications
-    WHERE dedupe_key IS NULL OR NOT starts_with(dedupe_key,'admin-push:')
-    ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2
-  )
-  SELECT p.id,p.created_at,COALESCE(c.title,n.title_ru) AS title,
-    COALESCE(c.body,n.body_ru) AS body,COALESCE(c.audience,n.role::text,'personal') AS audience,
-    COALESCE(NULLIF(u.full_name,''),'Администратор') AS created_by_name,p.is_campaign,
-    CASE WHEN p.is_campaign THEN c.recipient_count WHEN n.user_id IS NOT NULL THEN 1 END AS recipient_count,
-    CASE WHEN p.is_campaign THEN s.read_count WHEN n.user_id IS NULL THEN reads.count
-      WHEN n.read_at IS NULL THEN 0 ELSE 1 END AS read_count,
-    CASE WHEN p.is_campaign THEN s.unread_count WHEN n.user_id IS NOT NULL
-      THEN CASE WHEN n.read_at IS NULL THEN 1 ELSE 0 END END AS unread_count,
-    CASE WHEN p.is_campaign THEN s.push_accepted ELSE accepted.count END AS push_accepted,
-    CASE WHEN p.is_campaign THEN s.push_sent ELSE accepted.count+failed.attempted END AS push_sent,
-    CASE WHEN p.is_campaign THEN s.push_failed ELSE failed.count END AS push_failed,
-    CASE WHEN p.is_campaign THEN s.push_unconfirmed
-      WHEN accepted.count=0 AND failed.count=0 THEN 1 ELSE 0 END AS push_unconfirmed,
-    CASE WHEN p.is_campaign THEN s.pending WHEN d.notification_id IS NOT NULL AND d.delivered_at IS NULL THEN 1 ELSE 0 END AS pending,
-    CASE WHEN p.is_campaign THEN s.retrying WHEN d.delivered_at IS NULL AND d.last_error IS NOT NULL THEN 1 ELSE 0 END AS retrying
-  FROM page p
-  LEFT JOIN admin_push_campaigns c ON p.is_campaign AND c.id=p.id
-  LEFT JOIN app_users u ON u.id=c.created_by
-  LEFT JOIN notifications n ON NOT p.is_campaign AND n.id=p.id
-  LEFT JOIN notification_deliveries d ON d.notification_id=n.id
-  LEFT JOIN LATERAL (${campaignMetrics}) s ON p.is_campaign
-  CROSS JOIN LATERAL (SELECT COUNT(*)::int AS count FROM notification_reads WHERE notification_id=n.id) reads
-  CROSS JOIN LATERAL (SELECT COUNT(*)::int AS count FROM notification_push_acceptances WHERE notification_id=n.id) accepted
-  CROSS JOIN LATERAL (
-    SELECT COUNT(*) FILTER(WHERE f.failed)::int AS count,COUNT(*) FILTER(WHERE f.attempted)::int AS attempted
-    FROM notification_push_attempts f
-    WHERE f.notification_id=n.id AND NOT EXISTS (
-      SELECT 1 FROM notification_push_acceptances a WHERE a.notification_id=f.notification_id AND a.user_id=f.user_id
-    )
-  ) failed
-  ORDER BY p.created_at DESC,p.id DESC`;
 export async function previewPushCampaign(db:Database,input:any){
  const value=draft(input);
  const recipients=Number((await db.query(`SELECT COUNT(*)::int n FROM app_users u WHERE ${audienceSql}`,[value.audience])).rows[0].n);
@@ -117,7 +78,8 @@ export function adminPushCampaignRouter(db:Database){
  router.get('/admin/push-campaigns',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
   const limit=Math.min(100,Math.max(1,Math.floor(Number(req.query.limit)||20))),offset=Math.max(0,Math.min(1000000,Math.floor(Number(req.query.offset)||0)));
   res.set('Cache-Control','no-store');
-  const sql=req.query.scope==='all'?pushHistory:campaignSelect+' ORDER BY c.created_at DESC,c.id DESC LIMIT $1 OFFSET $2';
+  // Installed admin clients may still send scope=all. This journal is only for broadcasts.
+  const sql=campaignSelect+' ORDER BY c.created_at DESC,c.id DESC LIMIT $1 OFFSET $2';
   ok(res,(await db.query(sql,[limit,offset])).rows);
  }));
  router.post('/admin/push-campaigns/preview',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{ok(res,await previewPushCampaign(db,req.body));}));
