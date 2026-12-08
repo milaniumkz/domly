@@ -29,6 +29,7 @@ dependencies:
   webview_flutter: ^4.8.0
   share_plus: ^10.0.0
   upgrader: ^13.7.0
+  connectivity_plus: ^6.1.5
 
 dev_dependencies:
   package_info_plus: ^8.3.1

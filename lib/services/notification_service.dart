@@ -10,6 +10,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../app/app_env.dart';
 import '../utils/app_logger.dart';
 import 'backend_api_service.dart';
+import 'cleaner_order_history.dart';
 import 'ios_notification_badge.dart';
 
 class NotificationService {
@@ -80,6 +81,7 @@ class NotificationService {
   ]);
 
   Future<void> _storeInboxMessage(RemoteMessage message) async {
+    CleanerOrderHistory.instance.push(message.data, opened: false);
     BackendApiService.instance.dataRevision.value++;
     forwardForegroundMessage(message);
     // Inbox entries are created by the backend. Firebase remains only the
@@ -163,6 +165,7 @@ class NotificationService {
       unawaited(IosNotificationBadge.refresh());
       final notification = message.notification;
       if (notification == null) {
+        CleanerOrderHistory.instance.push(message.data, opened: false);
         return;
       }
 
@@ -241,6 +244,7 @@ class NotificationService {
     if (data.isEmpty || _tapController.isClosed) {
       return;
     }
+    CleanerOrderHistory.instance.push(data, opened: true);
     final tap = Map<String, dynamic>.from(data);
     if (!_tapController.hasListener) {
       _pendingTaps.add(tap);

@@ -1,6 +1,6 @@
 import {buildRealtimeRouter,emitToUser,publishToUsers} from '../realtime/sse';
 import {buildV1Router} from '../http/routes/v1';
-import {AuthService} from '../modules/domainServices';
+import {AuthService,NotificationService} from '../modules/domainServices';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -30,7 +30,7 @@ test('technical center: real PostgreSQL, access boundaries, evidence and operati
  const owner=randomUUID(),reader=randomUUID(),scoped=randomUUID(),userA=randomUUID(),userB=randomUUID(),password='TechnicalFixture!2026';
  let storageOffline=false;const objects=new Map<string,Buffer>();
  const storage:any={client:{bucketExists:async()=>{if(storageOffline)throw Error('offline');return true;},makeBucket:async()=>{},setBucketPolicy:async()=>{},putObject:async(b:string,k:string,data:Buffer)=>{if(storageOffline)throw Error('offline');objects.set(b+'/'+k,data);},statObject:async(b:string,k:string)=>{if(storageOffline)throw Error('offline');const data=objects.get(b+'/'+k);if(!data)throw Error('missing');return{size:data.length};},getObject:async(b:string,k:string)=>Readable.from([objects.get(b+'/'+k)!]),removeObject:async(b:string,k:string)=>objects.delete(b+'/'+k)}};
- const app=express();app.use(collectRequests(db));app.use(express.json());app.use('/api/tech',technicalRouter(db,storage,{ping:async()=> 'PONG'}));app.use('/api/v1/realtime',buildRealtimeRouter());app.use('/api/v1',telemetryRouter(db));app.get('/api/v1/test-success',auth(),(_q,r)=>r.json({ok:true,data:{done:true}}));app.post('/api/v1/test-fail',auth(),(_q,_r,next)=>next(new ApiError(503,'fixture_unavailable','Сервис проверки недоступен.')));app.use('/api/v1',buildV1Router({db,storage,authService:new AuthService(db,{} as any)} as any));app.use(technicalErrorInfo,errorHandler);
+ const app=express();app.use(collectRequests(db));app.use(express.json());app.use('/api/tech',technicalRouter(db,storage,{ping:async()=> 'PONG'}));app.use('/api/v1/realtime',buildRealtimeRouter());app.use('/api/v1',telemetryRouter(db,new NotificationService(db,{} as any)));app.get('/api/v1/test-success',auth(),(_q,r)=>r.json({ok:true,data:{done:true}}));app.post('/api/v1/test-fail',auth(),(_q,_r,next)=>next(new ApiError(503,'fixture_unavailable','Сервис проверки недоступен.')));app.use('/api/v1',buildV1Router({db,storage,authService:new AuthService(db,{} as any)} as any));app.use(technicalErrorInfo,errorHandler);
  const server=app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));const base='http://127.0.0.1:'+(server.address() as any).port;
  const accountData:any={};
  async function request(path:string,method='GET',body?:any,account:string=owner,extra:any={}){const a=accountData[account]??{};const r=await fetch(base+path,{method,headers:{'Content-Type':'application/json',...(a.cookie?{Cookie:a.cookie}:{}),...(method!=='GET'&&a.csrf?{'X-Tech-CSRF':a.csrf}:{}),...extra},body:body?JSON.stringify(body):undefined});const text=await r.text();let data:any;try{data=JSON.parse(text);}catch{data=text;}return{status:r.status,body:data,headers:r.headers};}
@@ -39,6 +39,26 @@ test('technical center: real PostgreSQL, access boundaries, evidence and operati
  try{
   for(const [id,role]of [[userA,'customer'],[userB,'admin']])await db.query("INSERT INTO app_users(id,phone,full_name,role,status) VALUES($1,$2,'Изолированная проверка',$3,'approved')",[id,'technical-fixture-'+id,role]);
   for(const [id,own,perms,scope]of [[owner,true,[],null],[reader,false,['events.read'],null],[scoped,false,['events.read','pii.read','files.preview','files.original'],[userA]]])await db.query('INSERT INTO tech_accounts(id,login,password_hash,display_name,owner,permissions,user_scope,must_change_password) VALUES($1,$2,$3,$4,$5,$6,$7,FALSE)',[id,'test-'+String(id).replace(/-/g,''),await bcrypt.hash(password,4),'Тест технического доступа',own,perms,scope]);
+  await t.test('cleaner offline events persist and alert only during the verified offer window',async()=>{
+   const cleaner=randomUUID(),order=randomUUID(),notification=randomUUID(),start=new Date(Date.now()-30000);
+   await db.query("INSERT INTO app_users(id,phone,full_name,role,status) VALUES($1,$2,'Тестовая уборщица','cleaner','approved')",[cleaner,'offline-fixture-'+cleaner]);
+   await db.query("INSERT INTO service_orders(id,customer_id,status) VALUES($1,$2,'completed')",[order,userA]);
+   await db.query("INSERT INTO notifications(id,user_id,title_ru,body_ru,target_type,target_id,created_at) VALUES($1,$2,'Новый заказ','Подтвердите заказ','order_offer',$3,$4)",[notification,cleaner,order,start]);
+   const send=(events:any[])=>request('/api/v1/telemetry/cleaner-order-events','POST',{events,actorId:cleaner},owner,
+    {Authorization:'Bearer '+signAccessToken({id:cleaner,role:'cleaner',phone:'fixture'})});
+   const loss={id:randomUUID(),action:'network_lost',time:new Date().toISOString(),orderId:order,offerNotificationId:notification};
+   const postAcceptance={...loss,id:randomUUID(),offerNotificationId:null};
+   const outOfWindow={...loss,id:randomUUID(),time:new Date(start.getTime()-1000).toISOString()};
+   const receipt={...loss,id:randomUUID(),action:'push_received',notificationId:notification};
+   assert.equal((await send([loss,postAcceptance,outOfWindow,receipt])).status,200);
+   assert.equal((await send([loss])).status,200);
+   const journal=(await db.query("SELECT action FROM audit_logs WHERE actor_id=$1 AND entity_id=$2",[cleaner,order])).rows;
+   assert.equal(journal.filter(row=>row.action==='order.device_network_lost').length,3);
+   assert.equal(journal.filter(row=>row.action==='order.device_push_received').length,1);
+   const alerts=(await db.query("SELECT role,target_type FROM notifications WHERE target_id=$1 AND title_ru LIKE 'Пропала связь%'",[order])).rows;
+   assert.deepEqual(alerts.map(row=>row.role).sort(),['admin','superadmin']);
+   assert.ok(alerts.every(row=>row.target_type==='order'));
+  });
   await t.test('ordinary application JWT cannot open panel',async()=>{const r=await tech('overview','GET',undefined,reader,{Authorization:'Bearer '+signAccessToken({id:userB,role:'admin',phone:'test'})});assert.equal(r.status,401);});
   await t.test('incorrect and correct separate login',async()=>{assert.equal((await login(owner,'test-'+owner.replace(/-/g,''),'incorrect')).status,401);assert.equal((await login(owner,'test-'+owner.replace(/-/g,''))).status,200);assert.equal((await login(reader,'test-'+reader.replace(/-/g,''))).status,200);assert.equal((await login(scoped,'test-'+scoped.replace(/-/g,''))).status,200);});
   await t.test('CSRF and Origin enforced on mutations',async()=>{const a=accountData[owner];const r=await fetch(base+'/api/tech/api/notifications/mute',{method:'POST',headers:{Cookie:a.cookie,'Content-Type':'application/json'},body:'{}'});assert.equal(r.status,403);assert.equal((await tech('notifications/mute','POST',{},owner,{Origin:'https://evil.example'})).status,403);});
