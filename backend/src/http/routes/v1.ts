@@ -4368,7 +4368,7 @@ export function buildV1Router(deps: {
       throw new ApiError(400, 'invalid_preorder_status', 'Эту предварительную запись уже нельзя оплатить.');
     }
     if (!preorder.package_id) throw new ApiError(400, 'package_required', 'Выберите пакет для предварительной записи.');
-    const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number }; features?: { isQuarterly?: boolean }>((await deps.db.query(
+    const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number; features?: { isQuarterly?: boolean } }>((await deps.db.query(
       `SELECT * FROM catalog_packages WHERE id=$1 AND active=TRUE`,
       [preorder.package_id],
     )).rows);
