@@ -1,0 +1,22 @@
+name: Verify iOS notification build
+on:
+  push:
+    branches: [verify/promo-ios-build]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.1'
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign --target lib/main_customer.dart
+      - name: Verify notification audio in the iOS bundle
+        run: cmp ios/Runner/domly_promo_f_092.wav build/ios/iphoneos/Runner.app/domly_promo_f_092.wav
