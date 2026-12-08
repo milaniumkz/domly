@@ -51,11 +51,13 @@ export function buildFcmMessage(tokens: string[], title: string, body: string, d
     notificationTargetId: data.targetId || '',
   });
   const offer = !backoffice && ['order_offer','new_order_offer','scheduled_order_offer'].includes(data.targetType || data.type);
+  const expiry = offer && data.offerExpiresAt ? Date.parse(data.offerExpiresAt) : NaN;
+  const remaining = Number.isFinite(expiry) ? Math.max(0, expiry - Date.now()) : undefined;
   const promotion = !offer && data.soundProfile === 'promo_f_092';
   return {
     tokens, notification: {title, body}, data,
     apns: {
-      headers: {'apns-push-type': 'alert', 'apns-priority': '10'},
+      headers: {'apns-push-type': 'alert', 'apns-priority': '10', ...(remaining===undefined?{}:{'apns-expiration':String(Math.floor(expiry/1000))})},
       payload: {aps: {sound: promotion ? 'domly_promo_f_092.wav' : 'default', badge}},
     },
     ...(backoffice ? {webpush: {
@@ -65,12 +67,12 @@ export function buildFcmMessage(tokens: string[], title: string, body: string, d
       channelId: 'domly_promotion_v1', sound: 'domly_promo_f_092',
     }}} : {}),
     ...(offer ? {
-      android: {priority: 'high' as const, notification: {
+      android: {priority: 'high' as const, ...(remaining===undefined?{}:{ttl:remaining}), notification: {
         channelId: 'domly_order_offer_alarm_v2', sound: 'domly_order_alarm',
         priority: 'max' as const, defaultVibrateTimings: true,
       }},
       webpush: {
-        headers: {Urgency: 'high'},
+        headers: {Urgency: 'high', ...(remaining===undefined?{}:{TTL:String(Math.floor(remaining/1000))})},
         notification: {requireInteraction: true},
         fcmOptions: {link: `${env.publicApiUrl.replace(/\/$/, '')}/pro/#/cleaner/orders?focusOrderId=${encodeURIComponent(data.targetId || data.orderId || '')}`},
       },
