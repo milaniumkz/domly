@@ -660,13 +660,14 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
     if (PackageCatalogUtils.isQuarterlyPackage(package)) {
       final discount =
           (PackageCatalogUtils.discountRate(package) * 100).round();
-      if (areaUnitPrice > 0) {
-        return '$areaUnitPrice ₸ за м² · ${_visitsLabel(_quarterlyVisitsPerMonth)}/мес · $billingMonths мес${discount > 0 ? ' · −$discount%' : ''}';
-      }
-      if (_baseCleaningPrice <= 0) {
+      if (areaUnitPrice <= 0 && _baseCleaningPrice <= 0) {
         return 'Заполните площадь квартиры';
       }
-      return '${_visitsLabel(_quarterlyVisitsPerMonth)}/мес · $billingMonths мес${discount > 0 ? ' · −$discount%' : ''}';
+      final frequency = _visitsLabel(_quarterlyVisitsPerMonth);
+      final caption = (areaUnitPrice > 0
+          ? '$areaUnitPrice ₸ за м² · $frequency/мес · $billingMonths мес'
+          : '$frequency/мес · $billingMonths мес').tr();
+      return discount > 0 ? '$caption · −$discount%' : caption;
     }
     if (PackageCatalogUtils.isSpecialPackage(package)) {
       final rate = PackageCatalogUtils.numValue(package['pricePerM2']) ?? 0;
