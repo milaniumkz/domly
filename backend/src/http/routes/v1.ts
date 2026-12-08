@@ -267,6 +267,7 @@ export function buildV1Router(deps: {
       bodyRu: 'Вам поступил новый заказ на подтверждение.',
       targetType: 'order_offer',
       targetId: orderId,
+      offerExpiresAt: new Date(memberOffer.expires_at).toISOString(),
       dedupeKey: `order-offer-${orderId}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
     });
     return offer;
@@ -1963,6 +1964,7 @@ export function buildV1Router(deps: {
         bodyRu: 'Вам поступил новый заказ на подтверждение.',
         targetType: 'order_offer',
         targetId: (nextOffer as any).order_id,
+        offerExpiresAt: new Date(memberOffer.expires_at).toISOString(),
         dedupeKey: `order-offer-${(nextOffer as any).order_id}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
       });
     } else {
@@ -1999,6 +2001,7 @@ export function buildV1Router(deps: {
         bodyRu: 'Вам поступил новый заказ на подтверждение.',
         targetType: 'order_offer',
         targetId: String(req.params.id),
+        offerExpiresAt: new Date(memberOffer.expires_at).toISOString(),
         dedupeKey: `order-offer-${String(req.params.id)}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
       });
     } else {

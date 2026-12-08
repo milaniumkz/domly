@@ -5,7 +5,7 @@ import {processPackageUsage} from '../modules/packageUsage';
 import {cleanerSlotAllowedSql,orderAreaSql} from '../modules/cleanerCapacity';
 import {anonymizeExpiredAccountDeletions} from '../modules/accountDeletion';
 import {processNotificationDeliveries} from '../modules/notificationDelivery';
-import {translateKazakh,sendLocalizedPush} from '../localization';
+import {sendLocalizedPush} from '../localization';
 import {technicalTick} from '../technical/runtime';
 import {StorageService, PaymentGatewayService} from '../modules/integrations';
 import {observeWorker} from '../technical/jobs';
@@ -37,35 +37,11 @@ async function readSettings() {
     }, {});
 }
 
-async function notifyUser(userId: string, titleRu: string, bodyRu: string, targetType?: string, targetId?: string, dedupeKey?: string) {
-  const row = (await db.query<{ id: string }>(
-    `INSERT INTO notifications (user_id, title_ru, body_ru, target_type, target_id, dedupe_key, title_kk, body_kk)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-     ON CONFLICT (user_id, dedupe_key) DO NOTHING
-     RETURNING id`,
-    [userId, titleRu, bodyRu, targetType ?? null, targetId ?? null, dedupeKey ?? null,translateKazakh(titleRu),translateKazakh(bodyRu)],
-  )).rows[0];
-  await sendLocalizedPush(db,fcm,{userId,titleRu,bodyRu},{
-    targetType: targetType ?? '', targetId: targetId ?? '', notificationId: row?.id ?? '',
-  });
-  if (row) {
-    await publishToUser(userId, {
-      type: 'notification',
-      notification: {
-        id: row.id,
-        user_id: userId,
-        title_ru: titleRu,
-        body_ru: bodyRu,
-        target_type: targetType ?? null,
-        target_id: targetId ?? null,
-      },
-    });
-  }
-}
-
-async function notifyRole(role: string, titleRu: string, bodyRu: string, targetType?: string, targetId?: string, dedupeKey?: string) {
-  const users = (await db.query<{ id: string }>(`SELECT id FROM app_users WHERE role=$1 AND status <> 'blocked'`, [role])).rows;
-  await Promise.all(users.map((user) => notifyUser(user.id, titleRu, bodyRu, targetType, targetId, dedupeKey ? `${dedupeKey}-${user.id}` : undefined)));
+async function logOffer(orderId: string, event: string, details: Record<string, unknown> = {}) {
+  await db.query(
+    "INSERT INTO audit_logs(action,entity_type,entity_id,payload) VALUES($1,'order',$2,$3)",
+    [event,orderId,details],
+  );
 }
 
 workers.push(new Worker('notifications', async (job) => {
@@ -80,16 +56,32 @@ workers.push(new Worker('notifications', async (job) => {
 }, { connection }));
 
 workers.push(new Worker('cleaner-alarms', async (job) => {
-  const { cleanerId, orderId, titleRu, bodyRu, notificationId } = job.data;
-  const active=(await db.query(`SELECT 1 FROM order_offers f JOIN service_orders o ON o.id=f.order_id
+  const { cleanerId, orderId, titleRu, bodyRu, notificationId, offerExpiresAt } = job.data;
+  const offer=(await db.query<{expires_at:Date}>(`SELECT f.expires_at FROM order_offers f JOIN service_orders o ON o.id=f.order_id
     WHERE f.order_id=$1 AND f.cleaner_id=$2 AND f.status='offered' AND f.expires_at>NOW()
+    AND ($3::timestamptz IS NULL OR date_trunc('milliseconds',f.expires_at)=$3::timestamptz)
     AND o.status IN ('pending_assignment','waiting_cleaner') AND o.cleaner_id IS NULL
-    AND ${cleanerSlotAllowedSql('f.cleaner_id','o.scheduled_date','o.start_time','o.end_time','o.estimated_duration_minutes',"domly_order_cleaner_area(o.id,f.cleaner_id)",'o.id')} LIMIT 1`,[orderId,cleanerId])).rows.length;
-  if(!active)return;
+    AND ${cleanerSlotAllowedSql('f.cleaner_id','o.scheduled_date','o.start_time','o.end_time','o.estimated_duration_minutes',"domly_order_cleaner_area(o.id,f.cleaner_id)",'o.id')} LIMIT 1`,
+    [orderId,cleanerId,offerExpiresAt??null])).rows[0];
+  if(!offer){
+    await logOffer(orderId,'order.offer_push_skipped',{cleanerId,notificationId,reason:'offer_inactive_or_cleaner_unavailable'});
+    return;
+  }
 
-  await sendLocalizedPush(db,fcm,{userId:cleanerId,titleRu:titleRu ?? 'Новый заказ',bodyRu:bodyRu ?? 'Вам поступил новый заказ. Откройте приложение.'},{
-    targetType:'order_offer',targetId:orderId,notificationId:notificationId??'',alarm:'true',
-  },{requireDelivery:true});
+  try {
+    await sendLocalizedPush(db,fcm,{userId:cleanerId,titleRu:titleRu ?? 'Новый заказ',bodyRu:bodyRu ?? 'Вам поступил новый заказ. Откройте приложение.'},{
+      targetType:'order_offer',targetId:orderId,notificationId:notificationId??'',alarm:'true',
+      offerExpiresAt:offer.expires_at.toISOString(),
+    },{requireDelivery:true});
+  } catch (error) {
+    await logOffer(orderId,'order.offer_push_failed',{cleanerId,notificationId,attempt:job.attemptsMade+1});
+    throw error;
+  }
+  const accepted=notificationId && (await db.query(
+    'SELECT 1 FROM notification_push_acceptances WHERE notification_id=$1 AND user_id=$2',
+    [notificationId,cleanerId],
+  )).rows.length>0;
+  await logOffer(orderId,accepted?'order.offer_push_accepted':'order.offer_push_unconfirmed',{cleanerId,notificationId});
   await publishToUser(cleanerId, {
     type: 'cleaner_alarm',
     orderId,
@@ -144,57 +136,59 @@ workers.push(new Worker('maintenance', async (job) => {
   }
 
   if (job.name !== 'expire-order-offers') return;
-  const expired = (await db.query<{ order_id: string; cleaner_id: string }>(
-    `UPDATE order_offers
-     SET status='expired'
-     WHERE status='offered' AND expires_at <= NOW()
-     RETURNING order_id, cleaner_id`,
-  )).rows;
+  await db.query(`WITH expired AS (
+    UPDATE order_offers SET status='expired' WHERE status='offered' AND expires_at<=NOW()
+    RETURNING order_id,cleaner_id,expires_at
+  )
+  INSERT INTO audit_logs(action,entity_type,entity_id,payload)
+  SELECT 'order.offer_expired','order',order_id::text,jsonb_build_object('cleanerId',cleaner_id,'expiresAt',expires_at)
+  FROM expired`);
   const waiting=(await db.query<{id:string}>(`SELECT o.id FROM service_orders o
     WHERE o.status IN ('pending_assignment','waiting_cleaner') AND o.cleaner_id IS NULL AND o.payable_amount<=0 AND NOT o.manual_dispatch
     AND NOT EXISTS(SELECT 1 FROM app_users u WHERE u.id=o.customer_id AND u.store_review_only)
-    AND NOT EXISTS(SELECT 1 FROM order_offers f WHERE f.order_id=o.id AND f.status='offered' AND f.expires_at>NOW())
+    AND (NOT EXISTS(SELECT 1 FROM order_offers f WHERE f.order_id=o.id AND f.status='offered' AND f.expires_at>NOW())
+       OR EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=o.id AND m.status IN ('reserved','offered')
+         AND NOT EXISTS(SELECT 1 FROM order_offers f WHERE f.order_id=o.id AND f.cleaner_id=m.cleaner_id AND f.status='offered' AND f.expires_at>NOW())))
     ORDER BY o.updated_at,o.id LIMIT 100`)).rows;
-  const orderIds = [...new Set([...expired.map(row => row.order_id),...waiting.map(row => row.id)])];
   const settings = await readSettings();
   const ttlMinutes = Number(settings.cleanerOfferTtlMinutes ?? 2);
-  for (const orderId of orderIds) {
-    const order = (await db.query<{ status: string; cleaner_id: string | null }>(
-      `SELECT status, cleaner_id FROM service_orders WHERE id=$1`,
-      [orderId],
-    )).rows[0];
-    if (!order || order.cleaner_id || ['cancelled', 'completed', 'assigned', 'in_progress'].includes(order.status)) continue;
-    const excluded = (await db.query<{ cleaner_id: string }>(
-      `SELECT cleaner_id FROM order_offers WHERE order_id=$1 AND status IN ('declined','expired','accepted')`,
-      [orderId],
-    )).rows.map((row) => row.cleaner_id);
-    const offer = await scheduling.offerNextCleaner(orderId, excluded, ttlMinutes) as any;
-    if (offer) {
-      for(const memberOffer of offer.teamOffers??[offer])await notifyUser(
-        memberOffer.cleaner_id,
-        'Новый заказ',
-        'Вам поступил новый заказ на подтверждение.',
-        'order_offer',
-        orderId,
-        `order-offer-${orderId}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
-      );
-    } else {
-      await notifyRole(
-        'admin',
-        'Нет свободной уборщицы',
-        'Заказ ожидает ручного назначения.',
-        'order',
-        orderId,
-        `order-no-cleaner-${orderId}`,
-      );
-      await notifyRole(
-        'superadmin',
-        'Нет свободной уборщицы',
-        'Заказ ожидает ручного назначения.',
-        'order',
-        orderId,
-        `order-no-cleaner-${orderId}`,
-      );
+  for (const {id:orderId} of waiting) {
+    try {
+      await db.atomic(async()=>{
+        const previous=(await db.query<{cleaner_id:string;status:string}>(
+          'SELECT cleaner_id,status FROM order_offers WHERE order_id=$1',[orderId],
+        )).rows;
+        const excluded=previous.filter(row=>['declined','expired','accepted'].includes(row.status)).map(row=>row.cleaner_id);
+        const offer=await scheduling.offerNextCleaner(orderId,excluded,ttlMinutes) as any;
+        if(!offer){
+          const waiting=(await db.query(
+            "SELECT 1 FROM service_orders WHERE id=$1 AND status IN ('pending_assignment','waiting_cleaner') AND cleaner_id IS NULL AND payable_amount<=0 AND NOT manual_dispatch",
+            [orderId],
+          )).rows.length;
+          if(!waiting)return;
+          await db.query("UPDATE service_orders SET updated_at=NOW() WHERE id=$1 AND status IN ('pending_assignment','waiting_cleaner') AND cleaner_id IS NULL",[orderId]);
+          await logOffer(orderId,'order.offer_no_eligible_cleaner',{previousCleanerIds:excluded});
+          await notificationService.createAdminEvent({
+            event:'new_order',titleRu:'Нет свободной уборщицы',bodyRu:'Заказ ожидает ручного назначения.',
+            targetType:'order',targetId:orderId,dedupeKey:`order-no-cleaner-${orderId}`,
+          });
+          return;
+        }
+        for(const member of offer.teamOffers??[offer]){
+          const expiresAt=new Date(member.expires_at).toISOString();
+          const notification=await notificationService.create({
+            userId:member.cleaner_id,titleRu:'Новый заказ',bodyRu:'Вам поступил новый заказ на подтверждение.',
+            targetType:'order_offer',targetId:orderId,offerExpiresAt:expiresAt,
+            dedupeKey:`order-offer-${orderId}-${member.cleaner_id}-${expiresAt}`,
+          });
+          if(notification)await logOffer(orderId,'order.offer_queued',{
+            cleanerId:member.cleaner_id,expiresAt,notificationId:notification.id,
+            repeated:previous.some(row=>row.cleaner_id===member.cleaner_id),
+          });
+        }
+      });
+    } catch(error) {
+      await logOffer(orderId,'order.offer_retry_failed',{error:error instanceof Error?error.name:'unknown'});
     }
   }
 }, { connection }));
