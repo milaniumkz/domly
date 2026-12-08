@@ -69,12 +69,19 @@ class CleanerOrderHistory with WidgetsBindingObserver {
       final expiresAt = action == 'accepted'
           ? now.add(const Duration(days: 1))
           : offerExpiresAt ?? now.add(const Duration(minutes: 2));
-      if (orderId != null && expiresAt.isAfter(now)) {
+      final lastOrder = jsonDecode(prefs.getString('$key.order') ?? 'null');
+      final alreadyAccepted = lastOrder is Map &&
+          lastOrder['id'] == orderId &&
+          lastOrder['accepted'] == true;
+      if (orderId != null &&
+          expiresAt.isAfter(now) &&
+          (action == 'accepted' || !alreadyAccepted)) {
         await prefs.setString(
             '$key.order',
             jsonEncode({
               'id': orderId,
               'expiresAt': expiresAt.toIso8601String(),
+              'accepted': action == 'accepted',
               if (action != 'accepted') 'offerNotificationId': notificationId,
             }));
       }
@@ -152,9 +159,11 @@ class CleanerOrderHistory with WidgetsBindingObserver {
           prefs.getBool('$key.network') != false) {
         final batch = (prefs.getStringList(key) ?? []).take(20).toList();
         if (batch.isEmpty) return;
-        await BackendApiService.instance.postMap(
-            '/telemetry/cleaner-order-events',
-            body: {'events': batch.map(jsonDecode).toList()});
+        await BackendApiService.instance
+            .postMap('/telemetry/cleaner-order-events', body: {
+          'actorId': userId,
+          'events': batch.map(jsonDecode).toList()
+        });
         _pending = _pending.then((_) async {
           final remaining = prefs.getStringList(key) ?? [];
           await prefs.setStringList(

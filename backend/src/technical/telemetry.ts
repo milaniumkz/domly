@@ -12,6 +12,7 @@ export function telemetryRouter(db:Database,notifications?:NotificationService){
   const events=req.body.events;
   if(!Array.isArray(events)||events.length>20)throw new ApiError(400,'invalid_events','Допускается до 20 событий.');
   const cleanerId=req.user!.id;
+  if(req.body.actorId!==cleanerId)throw new ApiError(403,'actor_mismatch','Сменился аккаунт уборщицы.');
   const uuid=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
   const actions=['push_received','push_opened','network_lost','network_restored','accepted'];
   const accepted:string[]=[];
@@ -40,7 +41,7 @@ export function telemetryRouter(db:Database,notifications?:NotificationService){
        AND EXISTS(SELECT 1 FROM app_users WHERE id=$2::uuid AND NOT store_review_only)
      ON CONFLICT(id) DO NOTHING RETURNING id,entity_id,entity_type`,
      [event.id,cleanerId,`order.device_${event.action}`,orderId,push,push?event.notificationId:null,
-      {deviceTime:new Date(time).toISOString(),notificationId:push?event.notificationId:null,source:'cleaner_app'},
+      {deviceTime:new Date(time).toISOString(),notificationId:push?event.notificationId:null,offerNotificationId:uuid(event.offerNotificationId)?event.offerNotificationId:null,source:'cleaner_app'},
       event.action==='network_lost'||event.action==='network_restored'])).rows[0];
     if(!row)return;
     if(event.action==='network_lost'&&row.entity_type==='order'&&uuid(event.offerNotificationId)&&notifications){
