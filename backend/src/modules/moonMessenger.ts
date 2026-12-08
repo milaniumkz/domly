@@ -4,8 +4,14 @@ import {ApiError} from '../common/api';
 export const signupWelcomeText = 'Здравствуйте! 👋 Я Анара из поддержки DomLY. Вижу, вы только что установили приложение. Разобрались, как оно работает, или подсказать, какой вариант уборки лучше выбрать под вашу квартиру, чтобы сэкономить?';
 export const signupWelcomeTemplate = 'domly_welcome_anara_formal_20261126';
 
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const moonV11Rest = () => env.moonAiRestApiKey.startsWith('mai_');
+const moonChannelIdValid = (id:string) => moonV11Rest() ? uuid.test(id) : /^\d+$/.test(id);
+
 export function moonMessengerReady(): boolean {
-  return Boolean(env.moonAiEnabled && env.moonAiRestApiKey && /^\d+$/.test(env.moonAiOrganizationId) && /^\d+$/.test(env.moonAiAgentId));
+  const org=env.moonAiOrganizationId;
+  return Boolean(env.moonAiEnabled && env.moonAiRestApiKey && moonChannelIdValid(env.moonAiAgentId) &&
+    (moonV11Rest() ? uuid.test(org) || /^\d+-\d+$/.test(org) : /^\d+$/.test(org)));
 }
 export function messengerPhone(value: unknown): string {
   let phone=String(value ?? '').replace(/\D/g,'');
@@ -21,13 +27,15 @@ export async function sendMessengerFollowup(input:{id:string;kind:string;text:st
   if(!moonMessengerReady())throw new MoonMessengerError('whatsapp_not_configured',true);
   const phone=messengerPhone(input.phone);
   if(!phone)throw new MoonMessengerError('whatsapp_phone_unavailable');
-  const base=`https://core.mooonai.com/api/v1/organizations/${env.moonAiOrganizationId}/agents/${env.moonAiAgentId}`;
+  const modern=moonV11Rest();
+  const host=modern?'https://app.moonai.kz':'https://core.mooonai.com';
+  const base=`${host}/api/v1/organizations/${env.moonAiOrganizationId}/agents/${env.moonAiAgentId}`;
   async function request(path:string,method='GET',body?:unknown) {
     let response:Response;
     try {response=await send(base+path,{method,headers:{Authorization:`Bearer ${env.moonAiRestApiKey}`,...(body===undefined?{}:{'Content-Type':'application/json'})},
       ...(body===undefined?{}:{body:JSON.stringify(body)}),
       // Background messenger calls have a separate deadline from login codes.
-      signal:AbortSignal.timeout(45000)});}
+      redirect:'error',signal:AbortSignal.timeout(45000)});}
     catch(error){if(method==='GET')throw new MoonMessengerError('whatsapp_lookup_unavailable',true);throw error;}
     const value:any=await response.json().catch(()=>null);
     if(!response.ok)throw new MoonMessengerError(`whatsapp_http_${response.status}`,method==='GET');
@@ -37,10 +45,10 @@ export async function sendMessengerFollowup(input:{id:string;kind:string;text:st
   const found=await request('/threads?'+new URLSearchParams({phone_number:phone,messengers:'whatsapp_business',limit:'100'}));
   if(!Array.isArray(found?.results))throw new MoonMessengerError('whatsapp_lookup_invalid',true);
   const threads=found.results.filter((thread:any)=>thread.channel_type==='whatsapp_business'
-    && messengerPhone(thread.metadata?.phone_number)===phone);
+    && messengerPhone(thread.metadata?.phone ?? thread.metadata?.phone_number)===phone);
   threads.sort((a:any,b:any)=>Date.parse(b.last_message?.at ?? b.modified ?? b.created ?? 0)-Date.parse(a.last_message?.at ?? a.modified ?? a.created ?? 0));
   // Respect a manager's pause, including a customer's request not to be contacted.
-  const thread=threads[0];
+  const thread=modern && threads[0]?.id ? await request(`/threads/${encodeURIComponent(threads[0].id)}`) : threads[0];
   if(thread && thread.status!=='active')throw new MoonMessengerError('whatsapp_conversation_paused');
   const reference=`domly:${input.kind}:${input.id}`;
   const intro=['address_reverification','package_renewal'].includes(input.kind) ? input.text : input.kind==='area_verification'
@@ -58,14 +66,14 @@ export async function sendMessengerFollowup(input:{id:string;kind:string;text:st
     return {threadId:String(thread.id),delivery:'message',messageId:String(result.id),channel:thread.channel_type,reference};
   }
   const isSignup=input.kind==='inactive_signup';
-  let templateId=Number(env.moonAiWabaTemplateId);
-  if((!isSignup && (!Number.isInteger(templateId)||templateId<=0))||!/^\d+$/.test(env.moonAiWabaChannelId))
+  const configuredTemplate=env.moonAiWabaTemplateId;
+  if((!isSignup && !(modern ? /^[a-z0-9_-]+$/i.test(configuredTemplate) : /^\d+$/.test(configuredTemplate)))||!moonChannelIdValid(env.moonAiWabaChannelId))
     throw new MoonMessengerError('whatsapp_template_not_configured',true);
   const templates=await request(`/channels/${env.moonAiWabaChannelId}/whatsapp-templates?status=APPROVED`);
   const template=(templates?.templates ?? []).find((item:any)=>
-    (isSignup?item.name===signupWelcomeTemplate:item.id===templateId) && item.status==='APPROVED');
+    (isSignup?item.name===signupWelcomeTemplate:String(item.id)===configuredTemplate || (modern && item.name===configuredTemplate)) && item.status==='APPROVED');
   if(!template)throw new MoonMessengerError('whatsapp_template_not_approved',true);
-  templateId=Number(template.id);
+  const templateId=modern ? String(template.id) : Number(template.id);
   const variables=isSignup?{}:{'1':intro};
   if(thread) {
     const result=await request(`/threads/${encodeURIComponent(thread.id)}/whatsapp-template`,'POST',{template_id:templateId,variables});

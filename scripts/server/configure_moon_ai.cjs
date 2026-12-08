@@ -17,9 +17,17 @@ try {
   if(config.OTP_PROVIDER!==undefined && !['wapi','greenapi'].includes(config.OTP_PROVIDER))throw new Error('invalid OTP provider');
   if(config.GREEN_API_INSTANCE_ID!==undefined && !/^\d+$/.test(config.GREEN_API_INSTANCE_ID))throw new Error('invalid instance identifier');
   if(config.MOON_AI_ENABLED!==undefined && !['true','false'].includes(config.MOON_AI_ENABLED))throw new Error('invalid enabled value');
-  if(config.MOON_AI_CHANNEL_URL!==undefined && !config.MOON_AI_CHANNEL_URL.startsWith('https://core.mooonai.com/'))throw new Error('invalid endpoint');
-  for(const name of ['MOON_AI_ORGANIZATION_ID','MOON_AI_AGENT_ID','MOON_AI_WABA_CHANNEL_ID','MOON_AI_WABA_TEMPLATE_ID'])
-    if(config[name]!==undefined && !/^\d+$/.test(config[name]))throw new Error('invalid identifier');
+  if(config.MOON_AI_CHANNEL_URL!==undefined && ![
+    'https://core.mooonai.com/api/v1/channels/api/messages',
+    'https://app.moonai.kz/api/v1/channels/api/messages',
+  ].includes(config.MOON_AI_CHANNEL_URL))throw new Error('invalid endpoint');
+  const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  for(const name of ['MOON_AI_AGENT_ID','MOON_AI_WABA_CHANNEL_ID'])
+    if(config[name]!==undefined && !/^\d+$/.test(config[name]) && !uuid.test(config[name]))throw new Error('invalid identifier');
+  const org=config.MOON_AI_ORGANIZATION_ID;
+  if(org!==undefined && !/^\d+(?:-\d+)?$/.test(org) && !uuid.test(org))throw new Error('invalid organization identifier');
+  const template=config.MOON_AI_WABA_TEMPLATE_ID;
+  if(template!==undefined && !/^[a-z0-9_-]+$/i.test(template))throw new Error('invalid template identifier');
   const shared=path.join(base,'shared/backend.env'),current=path.join(base,'current/backend/.env');
   const original=fs.readFileSync(fs.existsSync(shared)?shared:current,'utf8');
   const backup=path.join(base,'backups','moon-config-'+new Date().toISOString().replace(/[:.]/g,'-'));
