@@ -23,10 +23,13 @@ const campaignMetrics=`
     COUNT(*) FILTER(WHERE n.read_at IS NOT NULL)::int AS read_count,
     COUNT(*) FILTER(WHERE n.read_at IS NULL)::int AS unread_count,
     COUNT(*) FILTER(WHERE a.user_id IS NOT NULL)::int AS push_accepted,
-    COUNT(*) FILTER(WHERE d.delivered_at IS NOT NULL AND a.user_id IS NULL)::int AS push_unconfirmed
+    COUNT(*) FILTER(WHERE a.user_id IS NOT NULL OR f.attempted)::int AS push_sent,
+    COUNT(*) FILTER(WHERE a.user_id IS NULL AND f.failed)::int AS push_failed,
+    COUNT(*) FILTER(WHERE d.delivered_at IS NOT NULL AND a.user_id IS NULL AND f.failed IS DISTINCT FROM TRUE)::int AS push_unconfirmed
   FROM notifications n
   LEFT JOIN notification_deliveries d ON d.notification_id=n.id
   LEFT JOIN notification_push_acceptances a ON a.notification_id=n.id AND a.user_id=n.user_id
+  LEFT JOIN notification_push_attempts f ON f.notification_id=n.id AND f.user_id=n.user_id
   WHERE n.dedupe_key='admin-push:'||c.id::text`;
 const campaignSelect=`SELECT c.*, COALESCE(NULLIF(u.full_name,''),'Администратор') AS created_by_name, s.*
   FROM admin_push_campaigns c LEFT JOIN app_users u ON u.id=c.created_by
@@ -50,7 +53,10 @@ const pushHistory=`
     CASE WHEN p.is_campaign THEN s.unread_count WHEN n.user_id IS NOT NULL
       THEN CASE WHEN n.read_at IS NULL THEN 1 ELSE 0 END END AS unread_count,
     CASE WHEN p.is_campaign THEN s.push_accepted ELSE accepted.count END AS push_accepted,
-    CASE WHEN p.is_campaign THEN s.push_unconfirmed WHEN accepted.count=0 THEN 1 ELSE 0 END AS push_unconfirmed,
+    CASE WHEN p.is_campaign THEN s.push_sent ELSE accepted.count+failed.attempted END AS push_sent,
+    CASE WHEN p.is_campaign THEN s.push_failed ELSE failed.count END AS push_failed,
+    CASE WHEN p.is_campaign THEN s.push_unconfirmed
+      WHEN accepted.count=0 AND failed.count=0 THEN 1 ELSE 0 END AS push_unconfirmed,
     CASE WHEN p.is_campaign THEN s.pending WHEN d.notification_id IS NOT NULL AND d.delivered_at IS NULL THEN 1 ELSE 0 END AS pending,
     CASE WHEN p.is_campaign THEN s.retrying WHEN d.delivered_at IS NULL AND d.last_error IS NOT NULL THEN 1 ELSE 0 END AS retrying
   FROM page p
@@ -61,6 +67,13 @@ const pushHistory=`
   LEFT JOIN LATERAL (${campaignMetrics}) s ON p.is_campaign
   CROSS JOIN LATERAL (SELECT COUNT(*)::int AS count FROM notification_reads WHERE notification_id=n.id) reads
   CROSS JOIN LATERAL (SELECT COUNT(*)::int AS count FROM notification_push_acceptances WHERE notification_id=n.id) accepted
+  CROSS JOIN LATERAL (
+    SELECT COUNT(*) FILTER(WHERE f.failed)::int AS count,COUNT(*) FILTER(WHERE f.attempted)::int AS attempted
+    FROM notification_push_attempts f
+    WHERE f.notification_id=n.id AND NOT EXISTS (
+      SELECT 1 FROM notification_push_acceptances a WHERE a.notification_id=f.notification_id AND a.user_id=f.user_id
+    )
+  ) failed
   ORDER BY p.created_at DESC,p.id DESC`;
 export async function previewPushCampaign(db:Database,input:any){
  const value=draft(input);

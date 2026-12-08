@@ -36,6 +36,8 @@ export async function sendLocalizedPush(db:Queryable,fcm:{send:Function},input:{
   groups.set(key,group);
  }
  const usersByToken=new Map(tokens.map(device=>[device.token,device.user_id]));
+ const invalidDeviceTokens=new Set<string>();
+ const attemptedUsers=new Set<string>();
  let deliveryFailed=false;
  for(const {locale,badge,backoffice,tokens:group} of groups.values()){
   const title=locale==='kk'?(input.titleKk||translateKazakh(input.titleRu)):input.titleRu;
@@ -44,6 +46,12 @@ export async function sendLocalizedPush(db:Queryable,fcm:{send:Function},input:{
   for(let start=0;start<group.length;start+=500){
    const batch=group.slice(start,start+500);
    const result=badge===undefined?await fcm.send(batch,title,body,pushData):await fcm.send(batch,title,body,pushData,badge);
+   if(result?.skipped===false){
+    for(const token of batch){
+     const user=usersByToken.get(token);
+     if(user)attemptedUsers.add(user);
+    }
+   }
    if(data.notificationId && Array.isArray(result?.acceptedTokens)){
     const acceptedUsers=[...new Set(result.acceptedTokens.map((token:string)=>usersByToken.get(token)).filter(Boolean))];
     if(acceptedUsers.length)await db.query(
@@ -54,9 +62,28 @@ export async function sendLocalizedPush(db:Queryable,fcm:{send:Function},input:{
      [data.notificationId,acceptedUsers]);
    }
    const invalidTokens=Array.isArray(result?.invalidTokens)?result.invalidTokens:[];
+   for(const token of invalidTokens)invalidDeviceTokens.add(token);
    if(invalidTokens.length)await db.query('UPDATE device_tokens SET enabled=FALSE,updated_at=NOW() WHERE token=ANY($1::text[])',[invalidTokens]);
    if((result?.retryableFailed??result?.failed??0)>0 || result?.skipped===true || result?.error)deliveryFailed=true;
   }
+ }
+ if(data.notificationId){
+  const invalidUsers=new Set(tokens.map(device=>device.user_id));
+  for(const device of tokens){
+   if(!invalidDeviceTokens.has(device.token))invalidUsers.delete(device.user_id);
+  }
+  const noDevices=input.userId && tokens.length===0 ? input.userId : null;
+  const failedUsers=noDevices?new Set([noDevices]):invalidUsers;
+  const trackedUsers=[...new Set([...attemptedUsers,...failedUsers])];
+  if(trackedUsers.length)await db.query(
+   `INSERT INTO notification_push_attempts(notification_id,user_id,attempted,failed)
+    SELECT n.id,u.id,u.id=ANY($3::uuid[]),u.id=ANY($4::uuid[])
+    FROM notifications n JOIN app_users u ON u.id=ANY($2::uuid[])
+    WHERE n.id=$1
+    ON CONFLICT (notification_id,user_id) DO UPDATE SET
+      attempted=notification_push_attempts.attempted OR EXCLUDED.attempted,
+      failed=notification_push_attempts.failed OR EXCLUDED.failed`,
+   [data.notificationId,trackedUsers,[...attemptedUsers],[...failedUsers]]);
  }
  if(options.requireDelivery && deliveryFailed)throw new Error('PushDeliveryFailed');
 }
