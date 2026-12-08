@@ -101,7 +101,8 @@ export async function notifyMoonInvoiceFailures(db:Database,notifications:Pick<N
 export async function processMoonOutbox(db: Database, send: typeof fetch=fetch, outboxId?:string) {
   if(!moonAiReady()) return {sent:0};
   const url=new URL(env.moonAiChannelUrl);
-  if(url.username || url.password || !(url.href===moonV11ChannelUrl || url.origin==='https://core.mooonai.com')) throw new Error('invalid_moon_ai_channel_url');
+  const legacyUrl=url.protocol==='https:' && (url.hostname==='mooonai.com' || url.hostname.endsWith('.mooonai.com'));
+  if(url.username || url.password || !(url.href===moonV11ChannelUrl || legacyUrl)) throw new Error('invalid_moon_ai_channel_url');
   // Only a recorded pre-dispatch crash is safe to retry. Legacy/HTTP-started
   // attempts remain uncertain: the receiver may already have created an invoice.
   await db.query(`UPDATE moon_ai_outbox SET

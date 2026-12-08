@@ -95,6 +95,23 @@ test('Moon invoice recovery with real PostgreSQL',{skip:!process.env.DOMLY_INTEG
     await processMoonOutbox(db,accept,id);release();await old;assert.equal(calls-before,1);assert.equal((await row(id)).state,'sent');
    }finally{release();await old;db.query=query;}
   });
+  await t.test('MoonAI 1.1 rate limits postpone a send without losing the invoice',async()=>{
+    const old=env.moonAiChannelUrl;
+    env.moonAiChannelUrl='https://app.moonai.kz/api/v1/channels/api/messages';
+    try {
+      const id=await fixture();
+      await processMoonOutbox(db,(async(url,init)=>{
+        assert.equal(String(url),env.moonAiChannelUrl);
+        assert.equal(init?.redirect,'error');
+        assert.equal((init?.headers as Record<string,string>)['X-API-Key'],'fixture');
+        return new Response(null,{status:429,headers:{'Retry-After':'120'}});
+      }) as typeof fetch,id);
+      const pending=await row(id);
+      assert.equal(pending.state,'pending');
+      assert.equal(pending.failure_code,'http_429');
+      assert.ok(new Date(pending.run_after).getTime()>Date.now()+90000);
+    }finally{env.moonAiChannelUrl=old;}
+  });
   await t.test('concurrent processors send an invoice only once',async()=>{
    const id=await fixture(),before=calls;await Promise.all(Array.from({length:4},()=>processMoonOutbox(db,accept,id)));assert.equal(calls-before,1);assert.equal((await row(id)).state,'sent');
   });
