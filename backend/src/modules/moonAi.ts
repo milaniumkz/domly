@@ -1,6 +1,6 @@
 import {packageRenewalStillEligible} from './packageRenewal';
 import {applyKaspiCancellation} from './kaspiCancellation';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { env } from '../common/env';
 import { ApiError } from '../common/api';
 import { FcmService } from './integrations';
@@ -18,6 +18,25 @@ export function verifyMoonToken(headers: Record<string, any>) {
   const a=Buffer.from(token), b=Buffer.from(env.moonAiWebhookToken);
   if(a.length!==b.length || !timingSafeEqual(a,b)) throw new ApiError(401,'unauthorized','Неверный токен Moon AI.');
 }
+export const moonV11ChannelUrl = 'https://app.moonai.kz/api/v1/channels/api/messages';
+
+export function verifyMoonChatWebhook(headers: Record<string, any>, rawBody?: Buffer) {
+  const signature = headers['x-moonai-signature'];
+  if (signature === undefined && env.moonAiChannelUrl !== moonV11ChannelUrl) {
+    return verifyMoonToken(headers);
+  }
+  if (!env.moonAiChannelApiKey) {
+    throw new ApiError(503,'integration_not_configured','Ключ API-канала MoonAI не настроен.');
+  }
+  if (!rawBody || typeof signature !== 'string' || !/^sha256=[0-9a-f]{64}$/i.test(signature)) {
+    throw new ApiError(401,'invalid_moon_signature','Неверная подпись вебхука MoonAI.');
+  }
+  const expected = createHmac('sha256',env.moonAiChannelApiKey).update(rawBody).digest();
+  if (!timingSafeEqual(expected,Buffer.from(signature.slice(7),'hex'))) {
+    throw new ApiError(401,'invalid_moon_signature','Неверная подпись вебхука MoonAI.');
+  }
+}
+
 export async function ensureAssistantChat(db: Database, customerId: string) {
   return db.transaction(async tx=>{
     const chat=(await tx.query(`INSERT INTO chats(type,customer_id) VALUES('assistant',$1)
@@ -82,7 +101,7 @@ export async function notifyMoonInvoiceFailures(db:Database,notifications:Pick<N
 export async function processMoonOutbox(db: Database, send: typeof fetch=fetch, outboxId?:string) {
   if(!moonAiReady()) return {sent:0};
   const url=new URL(env.moonAiChannelUrl);
-  if(url.protocol!=='https:' || !(url.hostname==='mooonai.com' || url.hostname.endsWith('.mooonai.com'))) throw new Error('invalid_moon_ai_channel_url');
+  if(url.username || url.password || !(url.href===moonV11ChannelUrl || url.origin==='https://core.mooonai.com')) throw new Error('invalid_moon_ai_channel_url');
   // Only a recorded pre-dispatch crash is safe to retry. Legacy/HTTP-started
   // attempts remain uncertain: the receiver may already have created an invoice.
   await db.query(`UPDATE moon_ai_outbox SET
@@ -184,7 +203,16 @@ export async function processMoonOutbox(db: Database, send: typeof fetch=fetch, 
       const lease=await db.query(`UPDATE moon_ai_outbox SET payload=jsonb_set(payload,'{apiDelivery,phase}','"http_started"'::jsonb)
         WHERE id=$1 AND state='processing' AND (payload->'apiDelivery'->>'attempt')::int=$2 RETURNING id`,[row.id,row.apiAttempt]);
       if(!lease.rows.length)continue; // A suspended previous worker no longer owns this attempt.
-      const response=await send(url,{method:'POST',headers:{'X-API-Key':env.moonAiChannelApiKey,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)}).catch(error=>{apiTransportFailure=true;throw error;});
+      const response=await send(url,{method:'POST',headers:{'X-API-Key':env.moonAiChannelApiKey,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(15000)}).catch(error=>{apiTransportFailure=true;throw error;});
+      if (url.href===moonV11ChannelUrl && response.status===429 && row.apiAttempt<3) {
+        const retryAfter=response.headers.get('retry-after');
+        const seconds=Number(retryAfter);
+        const delay=Math.max(1, Math.min(3600, retryAfter && Number.isFinite(seconds) ? seconds
+          : Math.ceil((Date.parse(retryAfter ?? '')-Date.now())/1000) || 30));
+        await db.query(`UPDATE moon_ai_outbox SET state='pending',failure_code='http_429',
+          finished_at=NULL,run_after=NOW()+$2*INTERVAL '1 second' WHERE id=$1`,[row.id,delay]);
+        continue;
+      }
       const result:any=await response.json().catch(()=>null);
       if(!response.ok || result?.accepted!==true || result.external_thread_id!==externalThread) {
         await db.query("UPDATE moon_ai_outbox SET state=$2,failure_code=$3,finished_at=NOW() WHERE id=$1",[row.id,response.ok||response.status>=500?'uncertain':'failed',response.ok?'invalid_acceptance':`http_${response.status}`]);continue;
@@ -210,6 +238,7 @@ export async function processMoonOutbox(db: Database, send: typeof fetch=fetch, 
   return {sent};
 }
 export async function acceptMoonChatEvent(db: Database, notifications: Pick<NotificationService,'create'>, event: any) {
+  if(event?.event_type==='test')return {accepted:true};
   const id=String(event.event_id ?? ''),externalThread=String(event.external_thread_id ?? '');
   if(event.source===`${env.moonAiSource}_invoice`) return {accepted:true,ignored:true};
   if(event.source!==env.moonAiSource)throw new ApiError(400,'invalid_source','Неверный источник диалога.');

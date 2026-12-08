@@ -54,7 +54,11 @@ app.disable('x-powered-by');
 app.set('trust proxy',['loopback','linklocal','uniquelocal']);
 app.use(cors());
 app.use(collectRequests(db));
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '10mb', verify(req, _res, body) {
+  if (req.url?.split('?')[0]==='/api/v1/integrations/moon-ai/messages') {
+    (req as express.Request).moonWebhookBody=body;
+  }
+} }));
 app.use(appLinksRouter());
 
 const wapi = new WapiOtpService();

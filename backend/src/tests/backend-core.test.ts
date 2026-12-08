@@ -1396,3 +1396,44 @@ test('dispatch accepts half hours and rejects invalid and rolled-over dates',()=
  for(const [date,time] of [['2030-02-30','10:00'],['no date','10:00'],['2030-12-01','10:15'],['2030-12-01','24:00']])assert.throws(()=>dispatchInput({date,time}));
  assert.throws(()=>dispatchInput({date:'2030-12-01',time:'10:00',reason:'a'.repeat(2001)}));
 });
+
+test('MoonAI 1.1 webhook authenticates the original body and refuses the legacy token', async () => {
+ const {createHmac}=await import('node:crypto');
+ const {moonV11ChannelUrl,verifyMoonChatWebhook}=await import('../modules/moonAi');
+ const previous={moonAiChannelUrl:env.moonAiChannelUrl,moonAiChannelApiKey:env.moonAiChannelApiKey,moonAiWebhookToken:env.moonAiWebhookToken};
+ const body=Buffer.from('{ "event_type": "test" }');
+ const signature='sha256='+createHmac('sha256','channel-fixture').update(body).digest('hex');
+ try {
+  Object.assign(env,{moonAiChannelUrl:moonV11ChannelUrl,moonAiChannelApiKey:'channel-fixture',moonAiWebhookToken:'legacy-fixture'});
+  assert.doesNotThrow(()=>verifyMoonChatWebhook({'x-moonai-signature':signature},body));
+  assert.throws(()=>verifyMoonChatWebhook({'x-moonai-signature':signature},Buffer.from('{"event_type":"test"}')));
+  assert.throws(()=>verifyMoonChatWebhook({'x-moonai-token':'legacy-fixture'},body));
+  env.moonAiChannelUrl='https://core.mooonai.com/api/v1/channels/api/messages';
+  assert.doesNotThrow(()=>verifyMoonChatWebhook({'x-moonai-token':'legacy-fixture'},body));
+ }finally{Object.assign(env,previous);}
+});
+
+test('MoonAI 1.1 WhatsApp uses new REST host and string template identifiers',async()=>{
+ const {sendMessengerFollowup}=await import('../modules/moonMessenger');
+ const keys=['moonAiEnabled','moonAiRestApiKey','moonAiOrganizationId','moonAiAgentId','moonAiWabaChannelId','moonAiWabaTemplateId'] as const;
+ const previous=Object.fromEntries(keys.map(k=>[k,env[k]]));
+ const id='98765432-8765-4321-8765-0123456789ab';
+ Object.assign(env,{moonAiEnabled:true,moonAiRestApiKey:'mai_fixture',moonAiOrganizationId:'1126-0042',moonAiAgentId:id,moonAiWabaChannelId:id,moonAiWabaTemplateId:id});
+ const called:string[]=[];
+ try {
+  await sendMessengerFollowup({id:'fixture',kind:'package_renewal',text:'Тест',phone:'77010000000'},(async(url,options)=>{
+   const {origin,pathname}=new URL(String(url));
+   assert.equal(origin,'https://app.moonai.kz');
+   assert.match(pathname,/\/organizations\/1126-0042\/agents\//);
+   called.push(pathname);
+   if(pathname.endsWith('/threads'))return Response.json({results:[]});
+   if(pathname.endsWith('/whatsapp-templates'))return Response.json({templates:[{id,status:'APPROVED'}]});
+   if(pathname.endsWith('/whatsapp-chat/initiate')){
+    assert.equal(JSON.parse(String(options?.body)).template_id,id);
+    return Response.json({thread_id:id,delivery_status:'enqueued'});
+   }
+   return Response.json({status:'active'});
+  }) as typeof fetch);
+  assert.equal(called.length,4);
+ }finally{Object.assign(env,previous);}
+});

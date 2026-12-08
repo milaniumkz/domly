@@ -35,7 +35,7 @@ import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
 import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
 import {revokeRealtimeSessions} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
-import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueAssistantMessage, acceptMoonChatEvent, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
+import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueAssistantMessage, acceptMoonChatEvent, verifyMoonChatWebhook, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
 import {validatePromotionBody} from '../../modules/promotionValidation';
 import {saveOrderReview} from '../../modules/orderReviews';
 import {canonicalMediaUrl, httpsMediaUrl, mediaLinksMiddleware, verifyMediaLink, storageKey} from '../../modules/mediaLinks';
@@ -170,7 +170,7 @@ export function buildV1Router(deps: {
     ok(res,await ensureAssistantChat(deps.db,req.user!.id));
   }));
   router.post('/integrations/moon-ai/messages',asyncHandler(async(req,res)=>{
-    verifyMoonToken(req.headers);
+    verifyMoonChatWebhook(req.headers,req.moonWebhookBody);
     ok(res,await acceptMoonChatEvent(deps.db,deps.notifications,req.body));
   }));
 
