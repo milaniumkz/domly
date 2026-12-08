@@ -625,22 +625,26 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
             _packageDisplayVisits(package) *
             PackageCatalogUtils.billingPeriodMonths(package))
         .round();
+    final quarterly = PackageCatalogUtils.isQuarterlyPackage(package);
+    final firstQuarterly = quarterly && PackageCatalogUtils.discountRate(package) > 0;
     final afterPackageDiscount =
         subtotal -
         (subtotal * PackageCatalogUtils.discountRate(package)).round();
     final afterTierDiscount = afterPackageDiscount -
-        (afterPackageDiscount * _accountDiscount('tier_discount_percent') / 100)
+        (afterPackageDiscount * (firstQuarterly ? 0 : _accountDiscount('tier_discount_percent')) / 100)
             .round();
     return afterTierDiscount -
-        (afterTierDiscount * _accountDiscount('referralDiscountPercent') / 100)
+        (afterTierDiscount * (quarterly ? 0 : _accountDiscount('referralDiscountPercent')) / 100)
             .round();
   }
 
   String _packagePriceCaption(Map<String, dynamic> package) {
     final caption = _packageBasePriceCaption(package);
     if ((_area ?? 0) <= 0) return caption;
-    final tier = _accountDiscount('tier_discount_percent');
-    final referral = _accountDiscount('referralDiscountPercent');
+    final quarterly = PackageCatalogUtils.isQuarterlyPackage(package);
+    final tier = quarterly && PackageCatalogUtils.discountRate(package) > 0
+        ? 0 : _accountDiscount('tier_discount_percent');
+    final referral = quarterly ? 0 : _accountDiscount('referralDiscountPercent');
     return [
       caption,
       if (tier > 0) '−${tier.toStringAsFixed(tier % 1 == 0 ? 0 : 2)}%',
@@ -656,13 +660,14 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
     if (PackageCatalogUtils.isQuarterlyPackage(package)) {
       final discount =
           (PackageCatalogUtils.discountRate(package) * 100).round();
-      if (areaUnitPrice > 0) {
-        return '$areaUnitPrice ₸ за м² · ${_visitsLabel(_quarterlyVisitsPerMonth)}/мес · $billingMonths мес · -$discount%';
-      }
-      if (_baseCleaningPrice <= 0) {
+      if (areaUnitPrice <= 0 && _baseCleaningPrice <= 0) {
         return 'Заполните площадь квартиры';
       }
-      return '${_visitsLabel(_quarterlyVisitsPerMonth)}/мес · $billingMonths мес · -$discount%';
+      final frequency = _visitsLabel(_quarterlyVisitsPerMonth);
+      final caption = (areaUnitPrice > 0
+          ? '$areaUnitPrice ₸ за м² · $frequency/мес · $billingMonths мес'
+          : '$frequency/мес · $billingMonths мес').tr();
+      return discount > 0 ? '$caption · −$discount%' : caption;
     }
     if (PackageCatalogUtils.isSpecialPackage(package)) {
       final rate = PackageCatalogUtils.numValue(package['pricePerM2']) ?? 0;

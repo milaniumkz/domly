@@ -693,8 +693,8 @@
     ]
   },
   {
-    "key": "t_2ad13b557dc9d3e6",
-    "source": "{p0} ₸ за м² · {p1}/мес · {p2} мес · -{p3}%",
+    "key": "t_a7888edd152bc872",
+    "source": "{p0} ₸ за м² · {p1}/мес · {p2} мес",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
     ]
@@ -743,8 +743,8 @@
     ]
   },
   {
-    "key": "t_2773a5fc5f5a7f12",
-    "source": "{p0}/мес · {p1} мес · -{p2}%",
+    "key": "t_a91cb6ac334ff4a4",
+    "source": "{p0}/мес · {p1} мес",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
     ]
