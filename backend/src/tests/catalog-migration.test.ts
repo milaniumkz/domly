@@ -105,3 +105,26 @@ test('schema reapplication preserves queued package renewal jobs', {skip:!proces
   await db.query('DELETE FROM moon_ai_outbox WHERE id=$1',[job]);await db.query('DELETE FROM chats WHERE id=$1',[chat]);await db.query('DELETE FROM app_users WHERE id=$1',[user]);await db.close();
  }
 });
+
+test('first quarterly purchase gets 10 percent instead of the accumulated discount', async () => {
+  const pkg = {id: randomUUID(), cleaning_count: 2, months: 3, base_price: 0,
+    price_per_m2: 100, features: {isQuarterly: true, discountPercent: 5}};
+  let purchased = false;
+  const db = {query: async (sql:string) => {
+    if (sql.includes('FROM catalog_packages')) return {rows:[pkg]};
+    if (sql.includes('FROM customer_packages')) return {rows:[{purchased}]};
+    if (sql.includes('customerTierRules')) return {rows:[]};
+    if (sql.includes('FROM payments')) return {rows:[{total:500000}]};
+    throw new Error('Unexpected query: '+sql);
+  }} as any;
+  const input = {packageId:pkg.id, area:100, customerId:randomUUID()};
+  const first = await packageQuote(db,input);
+  assert.equal(first.packageDiscountAmount,6000);
+  assert.equal(first.tierDiscountAmount,0);
+  assert.equal(first.monthlyPrice,54000);
+  purchased = true;
+  const repeat = await packageQuote(db,input);
+  assert.equal(repeat.packageDiscountAmount,0);
+  assert.equal(repeat.tierDiscountAmount,6000);
+  assert.equal(repeat.monthlyPrice,54000);
+});

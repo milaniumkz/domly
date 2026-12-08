@@ -5,6 +5,33 @@ import { ApiError } from '../common/api';
 import { first } from '../common/sql';
 import { Queryable } from '../domain/repositories/UnitOfWork';
 
+export const firstQuarterlyDiscountPercent = 10;
+
+export async function hasPurchasedQuarterly(db: Queryable, customerId: string) {
+  const {rows} = await db.query(`
+    SELECT EXISTS (
+      SELECT 1 FROM customer_packages cp
+      WHERE cp.customer_id=$1 AND cp.months=3 AND (
+        cp.status IN ('active','expired') OR EXISTS (
+          SELECT 1 FROM payments p WHERE p.customer_package_id=cp.id
+            AND (p.status IN ('paid','refunded') OR p.paid_at IS NOT NULL)
+        )
+      )
+    ) AS purchased`, [customerId]);
+  return rows[0]?.purchased === true;
+}
+
+export async function lockQuarterlyCheckout(db: Queryable, customerId: string) {
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['quarterly-checkout:'+customerId]);
+  const {rows} = await db.query(`
+    SELECT 1 FROM payments p JOIN customer_packages cp ON cp.id=p.customer_package_id
+    WHERE cp.customer_id=$1 AND cp.months=3
+      AND p.status IN ('draft','pending','invoice_requested')
+      AND cp.purchase_config->'pricingSnapshot'->>'firstQuarterlyPurchase'='true'
+    LIMIT 1`, [customerId]);
+  if (rows.length) throw new ApiError(409,'quarterly_invoice_pending','У вас уже есть счёт на первый квартальный пакет. Оплатите или отмените его перед новой покупкой.');
+}
+
 export async function packageQuote(db: Queryable, input: Record<string, any>) {
   const pkg = first<any>((await db.query('SELECT * FROM catalog_packages WHERE id=$1 AND active=TRUE', [input.packageId])).rows);
   if (!pkg) throw new ApiError(404, 'package_not_found', 'Пакет не найден.');
@@ -40,13 +67,19 @@ export async function packageQuote(db: Queryable, input: Record<string, any>) {
   }
   const addonTotal = addons.filter(item=>!item.separate).reduce((sum, item) => sum + item.total, 0);
   const separateAddons=addons.filter(item=>item.separate);
-  const discountRate = Math.max(0, Math.min(100, Number(pkg.features?.discountPercent ?? 0))) / 100;
+  const quarterly = pkg.features?.isQuarterly === true;
+  const firstQuarterlyPurchase = quarterly &&
+    (!input.customerId || !await hasPurchasedQuarterly(db,input.customerId));
+  const discountPercent = quarterly
+    ? (firstQuarterlyPurchase ? firstQuarterlyDiscountPercent : 0)
+    : Math.max(0, Math.min(100, Number(pkg.features?.discountPercent ?? 0)));
+  const discountRate = discountPercent / 100;
   const discountAmount = Math.round(base * discountRate);
-  const tierDiscountPercent=input.customerId?await customerTierDiscount(db,input.customerId):0;
+  const tierDiscountPercent=input.customerId&&!firstQuarterlyPurchase?await customerTierDiscount(db,input.customerId):0;
   const tierDiscountAmount=Math.round((base+addonTotal-discountAmount)*tierDiscountPercent/100);
-  const referralPercent = input.customerId ? await referralDiscount(db, input.customerId) : 0;
+  const referralPercent = input.customerId && !quarterly ? await referralDiscount(db, input.customerId) : 0;
   const referralAmount = Math.round((base + addonTotal - discountAmount-tierDiscountAmount) * referralPercent / 100);
-  return {area, ...(isPostRenovation(pkg)?{estimatedDurationMinutes:Math.max(1,Math.round(area*25)),minimumBookingLeadHours:24}:{}), ...(isManuallyDispatchedCleaning(pkg)?{minimumBookingLeadDays:2}:{}), packageSnapshot:pkg, packageSnapshotSource:'purchase', pricingSnapshot:{basePrice:Number(pkg.base_price),pricePerM2:rate,cleaningCount,discountRate,tierDiscountPercent,tierDiscountAmount,referralDiscountPercent:referralPercent,addons},referralDiscountPercent: referralPercent, referralDiscountAmount: referralAmount, packageId: pkg.id, perCleaningPrice: Math.round(base / cleaningCount), cleaningCount,
+  return {area, ...(isPostRenovation(pkg)?{estimatedDurationMinutes:Math.max(1,Math.round(area*25)),minimumBookingLeadHours:24}:{}), ...(isManuallyDispatchedCleaning(pkg)?{minimumBookingLeadDays:2}:{}), packageSnapshot:pkg, packageSnapshotSource:'purchase', pricingSnapshot:{basePrice:Number(pkg.base_price),pricePerM2:rate,cleaningCount,discountRate,firstQuarterlyPurchase,tierDiscountPercent,tierDiscountAmount,referralDiscountPercent:referralPercent,addons},referralDiscountPercent: referralPercent, referralDiscountAmount: referralAmount, packageId: pkg.id, perCleaningPrice: Math.round(base / cleaningCount), cleaningCount,
     cleaningsPerMonth: visits, billingPeriodMonths: Number(pkg.months), subtotal: base + addonTotal, monthlyPrice: base + addonTotal - discountAmount - tierDiscountAmount - referralAmount,
     discountRate, packageDiscountAmount:discountAmount,tierDiscountPercent,tierDiscountAmount, discountAmount:discountAmount+tierDiscountAmount, addonTotalPrice: addonTotal, addonsBillableTotal: addonTotal,
     addonsSeparatePaymentTotal: separateAddons.reduce((sum,item)=>sum+item.total,0), separatePaymentAddons: separateAddons, addons};

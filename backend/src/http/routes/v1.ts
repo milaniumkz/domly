@@ -43,7 +43,7 @@ import { transitionOrder, releaseCleanerAssignment } from '../../modules/orderLi
 import {confirmArea,explainAreaReviewError} from '../../modules/areaVerification';
 import { verifyCleaner } from '../../modules/cleanerVerification';
 import { qualifyReferral, referralDiscount } from '../../modules/referrals';
-import { packageQuote } from '../../modules/packageQuote';
+import { firstQuarterlyDiscountPercent, hasPurchasedQuarterly, lockQuarterlyCheckout, packageQuote } from '../../modules/packageQuote';
 import { mobileRouter } from './mobile';
 import {botRouter} from './bot';
 import {botOrderingRouter} from './botOrdering';
@@ -1182,7 +1182,7 @@ export function buildV1Router(deps: {
     ok(res, { ok: true, cleanerId: req.user!.id, status: 'pending', ...submitted }, 201);
   }));
 
-  router.get('/catalog/packages', asyncHandler(async (req, res) => {
+  router.get('/catalog/packages', (req,res,next)=>req.header('authorization')?auth()(req,res,next):next(), asyncHandler(async (req, res) => {
     const {rows} = await deps.db.query(`
       SELECT pkg.*, COALESCE(gifts.offers, '[]'::jsonb) AS gift_offers
       FROM catalog_packages pkg
@@ -1202,9 +1202,14 @@ export function buildV1Router(deps: {
     res.set('Cache-Control', 'no-store');
     const nativeClient = /^Dart\//i.test(req.get('user-agent') ?? '');
     res.vary('User-Agent');
-    ok(res, rows.map(row => nativeClient
-      ? withNativeQuarterlyGift(publicCatalogPackage(row))
-      : publicCatalogPackage(row)));
+    const first = req.user?.role === 'customer' && !await hasPurchasedQuarterly(deps.db,req.user.id);
+    ok(res, rows.map(row => {
+      const pkg=publicCatalogPackage(row);
+      if (row.features?.isQuarterly === true) {
+        pkg.features.discountPercent=first ? firstQuarterlyDiscountPercent : 0;
+      }
+      return nativeClient ? withNativeQuarterlyGift(pkg) : pkg;
+    }));
   }));
 
   router.get('/catalog/addons', asyncHandler(async (_req, res) => {
@@ -1654,10 +1659,12 @@ export function buildV1Router(deps: {
       [req.body.addressId, req.user!.id],
     )).rows);
     if (!address?.area) throw new ApiError(400, 'area_required', 'Заполните площадь квартиры в профиле.');
-    const quote = await packageQuote(deps.db, {...req.body, area: Number(address.area), customerId: req.user!.id});
-    const termsAcceptance = acceptPackageTerms(quote.packageSnapshot, req.body.acceptedTermsVersion);
-    const total = quote.monthlyPrice;
+    const quarterly = pkg.features?.isQuarterly === true;
     const persistPurchase=async()=>{
+      if (quarterly) await lockQuarterlyCheckout(deps.db,req.user!.id);
+      const quote = await packageQuote(deps.db, {...req.body, area: Number(address.area), customerId: req.user!.id});
+      const termsAcceptance = acceptPackageTerms(quote.packageSnapshot, req.body.acceptedTermsVersion);
+      const total = quote.monthlyPrice;
       if(reserveBeforePayment){
         await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[req.user!.id]);
         await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
@@ -1684,9 +1691,9 @@ export function buildV1Router(deps: {
         invoicePhone:req.body.invoicePhone,
         payload:{kind:'package_purchase',mInfo:formatPaymentAddress(address),quote},
       });
-      return {customerPackage,payment};
+      return {customerPackage,payment,total};
     };
-    const {customerPackage,payment}=reserveBeforePayment?await deps.db.atomic(persistPurchase):await persistPurchase();
+    const {customerPackage,payment,total}=(reserveBeforePayment||quarterly)?await deps.db.atomic(persistPurchase):await persistPurchase();
     await deps.notifications.createAdminEvent({
       event: 'new_payment',
       titleRu: 'Новая заявка на оплату',
@@ -4361,7 +4368,7 @@ export function buildV1Router(deps: {
       throw new ApiError(400, 'invalid_preorder_status', 'Эту предварительную запись уже нельзя оплатить.');
     }
     if (!preorder.package_id) throw new ApiError(400, 'package_required', 'Выберите пакет для предварительной записи.');
-    const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number }>((await deps.db.query(
+    const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number }; features?: { isQuarterly?: boolean }>((await deps.db.query(
       `SELECT * FROM catalog_packages WHERE id=$1 AND active=TRUE`,
       [preorder.package_id],
     )).rows);
@@ -4383,23 +4390,30 @@ export function buildV1Router(deps: {
       : null;
     const area = Number(address?.verified_area ?? address?.area ?? preorder.area ?? 0);
     if (!area || area <= 0) throw new ApiError(400, 'area_required', 'Укажите площадь квартиры.');
-    const total = deps.pricing.calculatePackage(Number(pkg.base_price), Number(pkg.price_per_m2), area, pkg.cleaning_count, pkg.months);
-    const customerPackage = first<{ id: string }>((await deps.db.query(
-      `INSERT INTO customer_packages (customer_id, package_id, address_id, total_cleanings, available_cleanings, months, status, purchase_config)
-       VALUES ($1,$2,$3,$4,$4,$5,'pending_payment',$6) RETURNING *`,
-      [req.user!.id, pkg.id, preorder.address_id, pkg.cleaning_count, pkg.months,{packageSnapshot:pkg,addressSnapshot:address,area,monthlyPrice:total}],
-    )).rows);
-    const payment = await deps.payments.createPayment({
-      customerId: req.user!.id,
-      customerPackageId: customerPackage!.id,
-      provider: req.body.provider ?? 'kaspi',
-      applyReferralDiscount: false,
-      amount: total,
-      useBonus: req.body.useBonus === true,
-      requestedBonus: Number(req.body.requestedBonus ?? 0),
-      invoicePhone: req.body.invoicePhone,
-      payload: { kind: 'preorder_package_purchase', preorderId: preorder.id, mInfo: formatPaymentAddress(address) },
-    });
+    const quarterly = pkg.features?.isQuarterly === true;
+    const createPreorderPayment=async()=>{
+      if (quarterly) await lockQuarterlyCheckout(deps.db,req.user!.id);
+      const quote = quarterly ? await packageQuote(deps.db,{packageId:pkg.id,area,customerId:req.user!.id}) : null;
+      const total = quote?.monthlyPrice ?? deps.pricing.calculatePackage(Number(pkg.base_price), Number(pkg.price_per_m2), area, pkg.cleaning_count, pkg.months);
+      const customerPackage = first<{ id: string }>((await deps.db.query(
+        `INSERT INTO customer_packages (customer_id, package_id, address_id, total_cleanings, available_cleanings, months, status, purchase_config)
+         VALUES ($1,$2,$3,$4,$4,$5,'pending_payment',$6) RETURNING *`,
+        [req.user!.id, pkg.id, preorder.address_id, quote?.cleaningCount ?? pkg.cleaning_count, pkg.months,{...quote,packageSnapshot:pkg,addressSnapshot:address,area,monthlyPrice:total}],
+      )).rows);
+      const payment = await deps.payments.createPayment({
+        customerId: req.user!.id,
+        customerPackageId: customerPackage!.id,
+        provider: req.body.provider ?? 'kaspi',
+        applyReferralDiscount: false,
+        amount: total,
+        useBonus: req.body.useBonus === true,
+        requestedBonus: Number(req.body.requestedBonus ?? 0),
+        invoicePhone: req.body.invoicePhone,
+        payload: { kind: 'preorder_package_purchase', preorderId: preorder.id, mInfo: formatPaymentAddress(address) },
+      });
+      return {total,customerPackage,payment};
+    };
+    const {total,customerPackage,payment}=quarterly?await deps.db.atomic(createPreorderPayment):await createPreorderPayment();
     await deps.notifications.createAdminEvent({
       event: 'new_payment',
       titleRu: 'Новая заявка на оплату',
