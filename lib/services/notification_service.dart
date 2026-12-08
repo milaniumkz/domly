@@ -10,6 +10,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../app/app_env.dart';
 import '../utils/app_logger.dart';
 import 'backend_api_service.dart';
+import 'ios_notification_badge.dart';
 
 class NotificationService {
   NotificationService({required this.userId, this.adminSurface = false});
@@ -60,6 +61,10 @@ class NotificationService {
   }
 
   static const int _androidFlagInsistent = 4;
+  static const _promotionChannel = 'domly_promotion_v1';
+  static const _promotionChannelName = 'DomLY Акции';
+  static const _promotionSound = RawResourceAndroidNotificationSound('domly_promo_f_092');
+
   static const _orderAlarmSound = RawResourceAndroidNotificationSound(
     'domly_order_alarm',
   );
@@ -155,6 +160,7 @@ class NotificationService {
     }
 
     FirebaseMessaging.onMessage.listen((message) async {
+      unawaited(IosNotificationBadge.refresh());
       final notification = message.notification;
       if (notification == null) {
         return;
@@ -168,12 +174,13 @@ class NotificationService {
           type != 'scheduled_order_offer';
       final isScheduledOrderOffer = type == 'scheduled_order_offer';
       final isOrderOffer = isUrgentOrderOffer || isScheduledOrderOffer;
-      final channelId = isUrgentOrderOffer
+      final isPromotion = !isOrderOffer && message.data['soundProfile'] == 'promo_f_092';
+      final channelId = isPromotion ? _promotionChannel : isUrgentOrderOffer
           ? 'domly_order_offer_alarm_v2'
           : isScheduledOrderOffer
               ? 'domly_schedule_offer_alarm_v2'
               : 'domly_main';
-      final channelName = isUrgentOrderOffer
+      final channelName = isPromotion ? _promotionChannelName : isUrgentOrderOffer
           ? 'Order Offers Alarm'
           : isScheduledOrderOffer
               ? 'Scheduled Offers Alarm'
@@ -191,7 +198,7 @@ class NotificationService {
         onlyAlertOnce: false,
         playSound: true,
         enableVibration: true,
-        sound: isOrderOffer ? _orderAlarmSound : null,
+        sound: isPromotion ? _promotionSound : isOrderOffer ? _orderAlarmSound : null,
         vibrationPattern: isOrderOffer ? _orderAlarmVibrationPattern : null,
         additionalFlags: isOrderOffer
             ? Int32List.fromList(const <int>[_androidFlagInsistent])
@@ -202,7 +209,11 @@ class NotificationService {
       );
       final details = NotificationDetails(
         android: androidDetails,
-        iOS: const DarwinNotificationDetails(presentSound: true),
+        iOS: DarwinNotificationDetails(
+          presentSound: true,
+          presentBadge: false,
+          sound: isPromotion ? 'domly_promo_f_092.wav' : null,
+        ),
       );
 
       await _localNotifications.show(
@@ -291,6 +302,14 @@ class NotificationService {
         'domly_main',
         'DomLY Notifications',
         importance: Importance.high,
+      ),
+    );
+    await androidPlatform?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        _promotionChannel,
+        _promotionChannelName,
+        importance: Importance.high,
+        sound: _promotionSound,
       ),
     );
     await androidPlatform?.createNotificationChannel(

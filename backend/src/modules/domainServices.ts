@@ -147,6 +147,7 @@ export class AuthService {
 }
 
 export interface NotificationInput {
+  promotionSound?: boolean;
     userId?: string;
     role?: AuthUser['role'];
     titleRu: string;
@@ -245,6 +246,7 @@ export class NotificationService {
       if (!isCleanerOrderOffer) {
         await sendLocalizedPush(this.db,this.fcm,input,{
           targetType: input.targetType ?? '',targetId: input.targetId ?? '',notificationId: row?.id ?? '',
+          ...(input.promotionSound===true && input.dedupeKey===`admin-push:${input.targetId}` ? {soundProfile:'promo_f_092'} : {}),
         },{requireDelivery:options.throwOnError});
       }
       if (input.userId && input.targetType === 'order_offer') {

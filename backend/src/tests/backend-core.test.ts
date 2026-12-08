@@ -1142,6 +1142,10 @@ test('cleaner offer pushes request background priority, audible channels and ret
     assert.deepEqual(message.notification,{title:'Заказ',body:'Подтвердите заказ'});
   }
   assert.equal(buildFcmMessage(['device'],'Сообщение','Текст',{targetType:'chat'}).android,undefined);
+  const promotional=buildFcmMessage(['device'],'Акция','Текст',{targetType:'info',soundProfile:'promo_f_092'},3);
+  assert.equal(promotional.android?.notification?.channelId,'domly_promotion_v1');
+  assert.equal(promotional.apns?.payload?.aps.sound,'domly_promo_f_092.wav');
+  assert.equal(promotional.apns?.payload?.aps.badge,3);
   const ordinary=buildFcmMessage(['ios-device'],'Сообщение','Текст',{targetType:'chat'},4);
   assert.deepEqual(ordinary.apns?.headers,{'apns-push-type':'alert','apns-priority':'10'});
   assert.deepEqual(ordinary.apns?.payload?.aps,{sound:'default',badge:4});

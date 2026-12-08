@@ -24,6 +24,22 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   final _data = FirestoreDataService.instance;
   int _visibleLimit = 50;
+  bool _markingAll = false;
+
+  Future<void> _markAllRead() async {
+    setState(() => _markingAll = true);
+    try {
+      await _data.markAllNotificationsRead();
+    } catch (_) {
+      if (mounted) {
+        showDomlySnackBar(context, title: 'Не удалось отметить уведомления'.tr(),
+            subtitle: 'Попробуйте ещё раз.'.tr(), type: DomlySnackBarType.error);
+      }
+    } finally {
+      if (mounted) setState(() => _markingAll = false);
+    }
+  }
+
   Stream<NotificationHistoryPage> _history(int limit) =>
       widget.historySource?.call(limit) ??
       _data.userNotificationsPageStream(limit: limit);
@@ -113,6 +129,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           ],
                         ),
                       ),
+                      if (widget.historySource == null &&
+                          notifications.any((item) => item['read'] != true))
+                        IconButton(
+                          tooltip: 'Прочитать все'.tr(),
+                          color: DomlyPalette.foreground(Colors.white),
+                          onPressed: _markingAll ? null : _markAllRead,
+                          icon: const Icon(Icons.done_all),
+                        ),
                     ],
                   ),
                 ),

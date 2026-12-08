@@ -293,6 +293,8 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const campaign=replies[0].json.data;
         assert.equal(campaign.id,replies[1].json.data.id);assert.equal(campaign.recipient_count,expected);
         const rows=(await db.query("SELECT n.*,u.role FROM notifications n JOIN app_users u ON u.id=n.user_id WHERE n.dedupe_key=$1",['admin-push:'+campaign.id])).rows;
+        assert.equal(campaign.is_promotion,false);
+        assert.equal((await request('/admin/push-campaigns','POST',{...body,isPromotion:true})).status,409);
         assert.equal(rows.length,expected);assert.ok(rows.every(r=>r.role==='customer'&&r.title_ru===text.title&&r.body_ru===text.body&&r.target_type==='info'));
         assert.ok(rows.some(r=>r.user_id===users[3]));assert.ok(!rows.some(r=>r.user_id===users[2]));
         assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM notification_deliveries WHERE notification_id=ANY($1::uuid[])',[rows.map(r=>r.id)])).rows[0].n),expected);
@@ -303,8 +305,13 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM admin_push_campaigns WHERE request_key=$1',[prefix+'-stale'])).rows[0].n),0);
         for(const audience of ['cleaner','all']){
           const checked=await request('/admin/push-campaigns/preview','POST',{...text,audience});
-          const sent=await request('/admin/push-campaigns','POST',{...text,audience,requestKey:prefix+'-'+audience,expectedRecipients:checked.json.data.recipients});
+          const sent=await request('/admin/push-campaigns','POST',{...text,audience,requestKey:prefix+'-'+audience,expectedRecipients:checked.json.data.recipients,isPromotion:audience==='all'});
           assert.equal(sent.status,201,JSON.stringify(sent.json));
+          assert.equal(sent.json.data.is_promotion,audience==='all');
+          const queuedPromo=(await db.query(`SELECT d.payload->'promotionSound' AS flag
+            FROM notification_deliveries d JOIN notifications n ON n.id=d.notification_id
+            WHERE n.dedupe_key=$1 LIMIT 1`,['admin-push:'+sent.json.data.id])).rows[0];
+          assert.equal(queuedPromo.flag,audience==='all');
           const targets=(await db.query("SELECT u.role,u.deleted_at FROM notifications n JOIN app_users u ON u.id=n.user_id WHERE n.dedupe_key=$1",['admin-push:'+sent.json.data.id])).rows;
           assert.ok(targets.every(r=>!r.deleted_at));
           if(audience==='cleaner')assert.ok(targets.every(r=>r.role==='cleaner'));
