@@ -8,7 +8,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
+        options: [new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure, moon-version-check]
       report_public_key_b64:
         description: Public RSA key for the encrypted reconciliation report
         required: false
@@ -48,6 +48,11 @@ jobs:
           REPORT_PUBLIC_KEY: ${{ inputs.report_public_key_b64 }}
           EXPECTED_PLAN: ${{ inputs.expected_plan }}
         run: |
+          if [ "$ACTION" = "moon-version-check" ]; then
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node" < scripts/server/moon_version_check.cjs
+            exit 0
+          fi
           if [ "$ACTION" = "package-expiry-promotion-start" ] || [ "$ACTION" = "package-expiry-promotion-stop" ]; then
             PROMOTION_ACTION=start
             if [ "$ACTION" = "package-expiry-promotion-stop" ]; then PROMOTION_ACTION=stop; fi
