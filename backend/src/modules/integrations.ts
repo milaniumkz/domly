@@ -51,15 +51,19 @@ export function buildFcmMessage(tokens: string[], title: string, body: string, d
     notificationTargetId: data.targetId || '',
   });
   const offer = !backoffice && ['order_offer','new_order_offer','scheduled_order_offer'].includes(data.targetType || data.type);
+  const promotion = !offer && data.soundProfile === 'promo_f_092';
   return {
     tokens, notification: {title, body}, data,
     apns: {
       headers: {'apns-push-type': 'alert', 'apns-priority': '10'},
-      payload: {aps: {sound: 'default', badge}},
+      payload: {aps: {sound: promotion ? 'domly_promo_f_092.wav' : 'default', badge}},
     },
     ...(backoffice ? {webpush: {
       fcmOptions: {link: `${env.publicApiUrl.replace(/\/$/, '')}/admin/#/admin/web?${adminParams}`},
     }} : {}),
+    ...(promotion ? {android: {notification: {
+      channelId: 'domly_promotion_v1', sound: 'domly_promo_f_092',
+    }}} : {}),
     ...(offer ? {
       android: {priority: 'high' as const, notification: {
         channelId: 'domly_order_offer_alarm_v2', sound: 'domly_order_alarm',
@@ -106,7 +110,7 @@ export class FcmService {
 
   async sendIosBadge(tokens: string[], badge: number) {
     return this.sendMessage({tokens, apns: {
-      headers: {'apns-push-type': 'alert', 'apns-priority': '10'},
+      headers: {'apns-push-type': 'alert', 'apns-priority': '10', 'apns-collapse-id': 'domly-unread-badge'},
       payload: {aps: {badge}},
     }});
   }

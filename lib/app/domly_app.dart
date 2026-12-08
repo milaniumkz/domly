@@ -200,6 +200,14 @@ class _DomlyAppState extends State<DomlyApp> {
         if (config.adminSurface) _pendingAdminPush = payload;
         return;
       }
+      final notificationId = payload['notificationId']?.toString();
+      if (notificationId != null &&
+          RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$', caseSensitive: false)
+              .hasMatch(notificationId)) {
+        unawaited(FirestoreDataService.instance
+            .markNotificationRead(notificationId)
+            .catchError((Object _) {}));
+      }
       final type = (payload['targetType'] ?? payload['target_type'] ?? payload['type'] ?? '').toString();
       if (config.adminSurface) {
         final targetRoute = adminNotificationRoute(payload);

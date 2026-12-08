@@ -1,5 +1,9 @@
 // Bundled Kazakh UI catalog; source strings and parameter names stay stable.
 const Map<String,String> kKazakhTranslations = {
+  'Прочитать все': 'Барлығын оқу',
+  'DomLY Акции': 'DomLY акциялары',
+  'Не удалось отметить уведомления': 'Хабарландыруларды белгілеу мүмкін болмады',
+
   '{count} уборка в подарок': 'Сыйлыққа {count} тазалау',
   '{count} уборки в подарок': 'Сыйлыққа {count} тазалау',
   '{count} уборок в подарок': 'Сыйлыққа {count} тазалау',

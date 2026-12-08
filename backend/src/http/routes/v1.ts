@@ -3916,6 +3916,7 @@ export function buildV1Router(deps: {
   }));
 
   router.get('/notifications/unread-count', auth(), asyncHandler(async (req, res) => {
+    res.set('Cache-Control','no-store');
     const row = first<{ count: string }>((await deps.db.query(
       `SELECT COUNT(*)::text AS count
        FROM notifications n

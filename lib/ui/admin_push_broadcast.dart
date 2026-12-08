@@ -30,6 +30,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
   final _api = BackendApiService.instance;
   String? _audience, _error, _historyError;
   late String _requestKey;
+  bool _isPromotion = false;
   bool _checking = false,
       _reviewing = false,
       _sending = false,
@@ -101,7 +102,8 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
     final draft = <String, dynamic>{
       'audience': _audience,
       'title': _title.text.trim(),
-      'body': _body.text.trim()
+      'body': _body.text.trim(),
+      'isPromotion': _isPromotion
     };
     setState(() {
       _checking = true;
@@ -138,6 +140,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                                     fontWeight: FontWeight.w700)),
                             if (_audience == 'all')
                               const Text('Клиенты, уборщицы и администраторы.'),
+                            if (_isPromotion) const Text('Акция · специальный звук'),
                             const SizedBox(height: 20),
                             Text(draft['title'] as String,
                                 style: const TextStyle(
@@ -212,6 +215,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
   }
 
   void _newDraft() => setState(() {
+        _isPromotion = false;
         _title.clear();
         _body.clear();
         _audience = null;
@@ -299,6 +303,15 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                                               (v ?? '').trim().isEmpty
                                                   ? 'Введите текст'
                                                   : null),
+                                      CheckboxListTile(
+                                        key: const ValueKey('broadcast-promotion'),
+                                        value: _isPromotion,
+                                        contentPadding: EdgeInsets.zero,
+                                        title: const Text('Акция'),
+                                        subtitle: const Text('Звук «В DomLY новая акция!»'),
+                                        onChanged: _locked ? null : (value) =>
+                                            setState(() => _isPromotion = value ?? false),
+                                      ),
                                       if (_error != null)
                                         Padding(
                                             padding: const EdgeInsets.symmetric(
@@ -404,7 +417,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
       for (final row in _history)
         Card(
           child: ExpansionTile(
-            title: Text('${row['title']}'),
+            title: Text(row['is_promotion'] == true ? '${row['title']} · Акция' : '${row['title']}'),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

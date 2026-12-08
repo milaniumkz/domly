@@ -287,6 +287,13 @@
     ]
   },
   {
+    "key": "t_8db005e518539e31",
+    "source": "DomLY Акции",
+    "locations": [
+      "lib/services/notification_service.dart"
+    ]
+  },
+  {
     "key": "t_e1d9e0b9c731b106",
     "source": "DomLY принимает оплату за пакеты уборки и дополнительные услуги банковской картой через интернет-эквайринг и через Kaspi.kz.",
     "locations": [
@@ -6964,6 +6971,13 @@
     ]
   },
   {
+    "key": "t_ff389b6b060dbd7c",
+    "source": "Не удалось отметить уведомления",
+    "locations": [
+      "lib/screens/common/notifications_screen.dart"
+    ]
+  },
+  {
     "key": "t_77911dcbbe7ffcd1",
     "source": "Не удалось отправить данные. Закройте клавиатуру и нажмите кнопку ещё раз.",
     "locations": [
@@ -9902,6 +9916,7 @@
     "key": "t_c096faba602ce37b",
     "source": "Попробуйте ещё раз.",
     "locations": [
+      "lib/screens/common/notifications_screen.dart",
       "lib/ui/domly_ui.dart",
       "lib/utils/user_error_message.dart"
     ]
@@ -10616,6 +10631,13 @@
     "source": "Прочитано",
     "locations": [
       "lib/screens/common/chat_screen.dart"
+    ]
+  },
+  {
+    "key": "t_d9aa2d74e0e9cc27",
+    "source": "Прочитать все",
+    "locations": [
+      "lib/screens/common/notifications_screen.dart"
     ]
   },
   {
