@@ -86,11 +86,12 @@ app.get('/ready', async (_req, res) => {
 app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
 app.use('/api/tech', technicalRouter(db,storage,readinessRedis));
-app.use('/api/v1', telemetryRouter(db));
+const notifications = new NotificationService(db, fcm, queues);
+app.use('/api/v1', telemetryRouter(db, notifications));
 app.use('/api/v1', buildV1Router({
   db,
   authService: new AuthService(db, wapi),
-  notifications: new NotificationService(db, fcm, queues),
+  notifications,
   bonuses,
   payments: new PaymentService(db, bonuses),
   pricing: new PricingService(),
