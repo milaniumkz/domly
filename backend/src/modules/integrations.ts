@@ -56,6 +56,8 @@ export function buildFcmMessage(tokens: string[], title: string, body: string, d
   const promotion = !offer && data.soundProfile === 'promo_f_092';
   return {
     tokens, notification: {title, body}, data,
+    // These messages display an alert: deliver promptly during Android Doze.
+    android: {priority: 'high' as const},
     apns: {
       headers: {'apns-push-type': 'alert', 'apns-priority': '10', ...(remaining===undefined?{}:{'apns-expiration':String(Math.floor(expiry/1000))})},
       payload: {aps: {sound: promotion ? 'domly_promo_f_092.wav' : 'default', badge}},
@@ -63,7 +65,7 @@ export function buildFcmMessage(tokens: string[], title: string, body: string, d
     ...(backoffice ? {webpush: {
       fcmOptions: {link: `${env.publicApiUrl.replace(/\/$/, '')}/admin/#/admin/web?${adminParams}`},
     }} : {}),
-    ...(promotion ? {android: {notification: {
+    ...(promotion ? {android: {priority: 'high' as const, notification: {
       channelId: 'domly_promotion_v1', sound: 'domly_promo_f_092',
     }}} : {}),
     ...(offer ? {
