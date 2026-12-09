@@ -144,6 +144,21 @@ export const openApiSpec = {
         requestBody: jsonBody({ language: 'kk', trainingCompleted: true, notificationsEnabled: true }),
       },
     },
+    '/push/device-token/refresh': {
+      post: {
+        summary: 'Фоновая синхронизация FCM token без обновления сеанса входа',
+        description: 'Требует registrationId/registrationSecret, выдаваемые при регистрации устройства. Для первоначального перехода допустимы действующий refreshToken и userId. Разрешение ограничено одним устройством и отзывается при выходе.',
+        requestBody: jsonBody({ platform: 'ios', token: 'fcm-token', registrationId: 'device-uuid', registrationSecret: 'push-only-secret' }),
+        responses: okError(),
+      },
+    },
+    '/push/device-token/revoke': {
+      post: {
+        summary: 'Отозвать фоновую регистрацию устройства после выхода',
+        requestBody: jsonBody({ registrationId: 'device-uuid', registrationSecret: 'push-only-secret' }),
+        responses: okError(),
+      },
+    },
     '/me/device-tokens': {
       post: {
         ...secured('Сохранить FCM token устройства'),
