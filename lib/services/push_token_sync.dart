@@ -62,12 +62,18 @@ Future<bool> syncPushRegistration({
   } else {
     final messaging = FirebaseMessaging.instance;
     final settings = await messaging.getNotificationSettings();
-    if (settings.authorizationStatus == AuthorizationStatus.denied) return true;
+    if (settings.authorizationStatus == AuthorizationStatus.denied ||
+        settings.authorizationStatus == AuthorizationStatus.notDetermined) {
+      return true;
+    }
     if (defaultTargetPlatform == TargetPlatform.iOS) {
-      if (!background) {
-        await const MethodChannel('domly/ios_push')
-            .invokeMethod<void>('registerForRemoteNotifications')
-            .timeout(const Duration(seconds: 5));
+      await const MethodChannel('domly/ios_push')
+          .invokeMethod<void>('registerForRemoteNotifications')
+          .timeout(const Duration(seconds: 5));
+      for (var attempt = 0;
+          attempt < 6 && await messaging.getAPNSToken() == null;
+          attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
       }
       if (await messaging.getAPNSToken() == null) {
         return false;

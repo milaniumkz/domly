@@ -12,8 +12,11 @@ import workmanager_apple
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    WorkmanagerPlugin.setPluginRegistrantCallback { registry in
+    WorkmanagerPlugin.setPluginRegistrantCallback { [weak self] registry in
       GeneratedPluginRegistrant.register(with: registry)
+      if let registrar = registry.registrar(forPlugin: "DomlyBackgroundPush") {
+        self?.configurePushChannel(registrar.messenger())
+      }
     }
     WorkmanagerPlugin.registerLaunchHandlers()
     if let mapsKey = Bundle.main.object(forInfoDictionaryKey: "GMSApiKey") as? String,
@@ -37,9 +40,13 @@ import workmanager_apple
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    configurePushChannel(engineBridge.applicationRegistrar.messenger())
+  }
+
+  private func configurePushChannel(_ messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
       name: "domly/ios_push",
-      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+      binaryMessenger: messenger
     )
     channel.setMethodCallHandler { call, result in
       DispatchQueue.main.async {
