@@ -61,4 +61,4 @@ jobs:
           gh release create "$APK_TAG" apk-release/*.apk apk-release/*.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "DomLY Admin $APK_VERSION ($APK_BUILD) — APK" \
-            --notes 'APK админки для ручной установки. Исправлено сохранение настроек допуслуг. Подпись Android Debug; поверх APK с другим ключом не установится. Данные аккаунта хранятся на сервере. Не выпуск для магазинов.'
+            --notes 'APK админки для ручной установки. Добавлена галочка «Акция» со специальным звуком и уточнён статус доставки пушей. Подпись Android Debug; поверх APK с другим ключом не установится. Данные аккаунта хранятся на сервере. Не выпуск для магазинов.'
