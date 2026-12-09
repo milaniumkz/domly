@@ -5,7 +5,7 @@ on:
       mode:
         type: choice
         default: preflight
-        options: [preflight, chat-probe]
+        options: [preflight, chat-probe, chat-history]
 permissions:
   contents: read
 jobs:

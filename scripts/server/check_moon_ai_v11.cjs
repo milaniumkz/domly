@@ -65,9 +65,26 @@ async function probeChat() {
   assert.fail('No agent reply was visible in the REST history within the test window.');
 }
 
+async function readProbeHistory() {
+  const query = new URLSearchParams({message_text:'Мой номер не нужен, заказ и счёт не оформляйте.', limit:'5'});
+  const matches = await read(`threads?${query}`);
+  const histories = [];
+  for (const thread of matches.results ?? []) {
+    if (typeof thread.id !== 'string') continue;
+    const data = await read(`threads/${encodeURIComponent(thread.id)}/messages`);
+    histories.push({
+      state: data.thread_status ?? thread.status ?? 'unknown',
+      authors: (data.results ?? []).map(message => message.from_type).filter(type => ['user', 'agent', 'assistant', 'manager', 'system', 'template'].includes(type)),
+    });
+  }
+  console.log(JSON.stringify({found:matches.count ?? histories.length,histories}));
+  assert(histories.some(history=>history.authors.includes('agent')), 'The staged agent reply could not be verified.');
+}
+
 async function main() {
   assert(/^mai_[A-Za-z0-9_-]+$/.test(restKey), 'The staged REST secret is missing or has an unexpected format.');
   assert(/^mk_[A-Za-z0-9_-]+$/.test(channelKey), 'The staged API channel secret is missing or has an unexpected format.');
+  if (process.env.MOON_PROBE_MODE === 'chat-history') return readProbeHistory();
   if (process.env.MOON_PROBE_MODE === 'chat-probe') return probeChat();
   const [functions, result] = await Promise.all([
     read('functions'),
