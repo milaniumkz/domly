@@ -33,7 +33,7 @@ void pushRegistrationDispatcher() {
         await Firebase.initializeApp(
             options: DefaultFirebaseOptions.forFlavor(flavor));
       }
-      return await syncPushRegistration(flavor: flavor, background: true);
+      return await syncPushRegistration(flavor: flavor);
     } catch (_) {
       return false; // Android retries; iOS schedules the next permitted run.
     }
@@ -43,9 +43,9 @@ void pushRegistrationDispatcher() {
 /// No login refresh or session writes: safe to run beside the UI isolate.
 Future<bool> syncPushRegistration({
   required AppFlavor flavor,
-  bool background = false,
   http.Client? client,
   Future<String?> Function()? tokenSource,
+  Future<String> Function()? installationSource,
 }) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
@@ -53,7 +53,10 @@ Future<bool> syncPushRegistration({
       surface: flavor == AppFlavor.pro
           ? SessionSurface.pro
           : SessionSurface.customer);
-  if (!await flushPushRevocation(store, client: client)) return false;
+  final installationId =
+      await (installationSource?.call() ?? currentPushInstallationId());
+  if (!await flushPushRevocation(store,
+      client: client, installationId: installationId)) return false;
   await prefs.reload();
   String? read(String key) => prefs.getString(store.storageKey(key));
   final userId = read('domly_backend_user_id');
@@ -62,7 +65,9 @@ Future<bool> syncPushRegistration({
   if (read('domly_backend_user_role') != expectedRole) return true;
   if (userId == null) return true;
   final grant = readPushGrant(prefs, store);
-  final validGrant = grant != null && grant['userId'] == userId;
+  final validGrant = grant != null &&
+      grant['userId'] == userId &&
+      grant['installationId'] == installationId;
   if (!validGrant && refresh == null) return true;
   String? token;
   if (tokenSource != null) {
@@ -123,7 +128,8 @@ Future<bool> syncPushRegistration({
         final decoded = jsonDecode(response.body);
         if (decoded is Map && decoded['data'] is Map) {
           await savePushGrant(
-              Map<String, dynamic>.from(decoded['data']), store, userId);
+              Map<String, dynamic>.from(decoded['data']), store, userId,
+              installationId: installationId);
         }
       } catch (_) {}
     }
@@ -144,11 +150,14 @@ class PushTokenSync with WidgetsBindingObserver {
   Future<void>? _scheduling;
 
   void start(AppFlavor flavor) {
-    if (kIsWeb || _flavor != null) return;
+    if (kIsWeb || _flavor != null || Firebase.apps.isEmpty) return;
     _flavor = flavor;
     WidgetsBinding.instance.addObserver(this);
-    FirebaseMessaging.instance.onTokenRefresh.listen((_) => sync());
-    Connectivity().onConnectivityChanged.listen((_) => sync());
+    FirebaseMessaging.instance.onTokenRefresh
+        .listen((_) => sync(), onError: (Object _) => unawaited(sync()));
+    Connectivity()
+        .onConnectivityChanged
+        .listen((_) => sync(), onError: (Object _) {});
     unawaited(_schedule());
     unawaited(sync());
   }

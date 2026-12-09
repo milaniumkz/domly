@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:firebase_app_installations/firebase_app_installations.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../app/app_env.dart';
@@ -6,6 +7,8 @@ import 'session_store.dart';
 
 const pushGrantKey = 'domly_push_registration';
 const pushRevocationKey = 'domly_push_registration_revoke';
+Future<String> currentPushInstallationId() =>
+    FirebaseInstallations.instance.getId().timeout(const Duration(seconds: 5));
 
 Map<String, dynamic>? readPushGrant(
     SharedPreferences prefs, SessionStore store) {
@@ -13,18 +16,27 @@ Map<String, dynamic>? readPushGrant(
     final value = prefs.getString(store.storageKey(pushGrantKey));
     if (value == null) return null;
     final data = Map<String, dynamic>.from(jsonDecode(value));
-    return data['userId'] is String && data['registrationId'] is String &&
-        data['registrationSecret'] is String ? data : null;
+    return data['userId'] is String &&
+            data['installationId'] is String &&
+            data['registrationId'] is String &&
+            data['registrationSecret'] is String
+        ? data
+        : null;
   } catch (_) {
     return null;
   }
 }
 
 Future<void> savePushGrant(
-    Map<String, dynamic> data, SessionStore store, String userId) async {
+    Map<String, dynamic> data, SessionStore store, String userId,
+    {String? installationId}) async {
   if (data['registrationId'] is! String ||
       data['registrationSecret'] is! String) return;
   final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  if (prefs.getString(store.storageKey('domly_backend_user_id')) != userId)
+    return;
+  final identity = installationId ?? await currentPushInstallationId();
   await prefs.reload();
   if (prefs.getString(store.storageKey('domly_backend_user_id')) != userId)
     return;
@@ -32,6 +44,7 @@ Future<void> savePushGrant(
       store.storageKey(pushGrantKey),
       jsonEncode({
         'userId': userId,
+        'installationId': identity,
         'registrationId': data['registrationId'],
         'registrationSecret': data['registrationSecret'],
       }));
@@ -50,7 +63,7 @@ Future<void> queuePushRevocation(SessionStore store) async {
 /// The revoke permission is push-only, so logout works even after login expiry.
 /// Keep an offline revoke queued across logout for the next background/network run.
 Future<bool> flushPushRevocation(SessionStore store,
-    {http.Client? client}) async {
+    {http.Client? client, String? installationId}) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   final key = store.storageKey(pushRevocationKey);
@@ -58,6 +71,12 @@ Future<bool> flushPushRevocation(SessionStore store,
   if (pending == null) return true;
   final transport = client ?? http.Client();
   try {
+    final identity = installationId ?? await currentPushInstallationId();
+    if (jsonDecode(pending)['installationId'] != identity) {
+      // A restored backup must not revoke the original phone's registration.
+      await prefs.remove(key);
+      return true;
+    }
     final base = AppEnv.backendBaseUrl.replaceFirst(RegExp(r'/+$'), '');
     final response = await transport
         .post(
