@@ -1,3 +1,4 @@
+import {refreshPushRegistration} from '../../modules/pushRegistration';
 import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
 import {adminFinanceRouter} from './adminFinance';
@@ -592,6 +593,10 @@ export function buildV1Router(deps: {
       language=COALESCE($3,language),updated_at=NOW() WHERE id=$1 RETURNING language,settings`,
       [req.user!.id,values,language])).rows[0];
     ok(res, {userId:req.user!.id,...user?.settings,language:user?.language ?? 'ru'});
+  }));
+
+  router.post('/push/device-token/refresh', asyncHandler(async (req,res)=>{
+    ok(res,await refreshPushRegistration(deps.db,req.body));
   }));
 
   router.post('/me/device-tokens', auth(), asyncHandler(async (req, res) => {
