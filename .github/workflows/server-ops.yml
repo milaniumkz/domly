@@ -1,143 +1,28 @@
-name: Server operations
-
-on:
-  workflow_dispatch:
-    inputs:
-      action:
-        description: status, logs, restart, redeploy, rollback
-        required: true
-        default: status
-        type: choice
-        options: [new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
-      report_public_key_b64:
-        description: Public RSA key for the encrypted reconciliation report
-        required: false
-        type: string
-      expected_plan:
-        description: SHA-256 plan from the preceding bonus audit
-        required: false
-        type: string
-
+name: Isolated MoonAI 1.1 Kaspi acceptance check
+on: workflow_dispatch
 permissions:
   contents: read
-  actions: write
-
-concurrency:
-  group: production-ops
-  cancel-in-progress: false
-
 jobs:
-  operation:
+  audit:
     runs-on: ubuntu-latest
     environment: production
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare SSH
-        run: |
-          mkdir -p ~/.ssh
-          install -m 600 /dev/null ~/.ssh/deploy_key
-          printf '%s' "${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}" | base64 -d > ~/.ssh/deploy_key
-          printf '%s\n' "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-      - name: Run operation
-        env:
+      - env:
+          STAGED_CHANNEL_KEY: ${{ secrets.MOON_AI_V11_CHANNEL_API_KEY }}
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
-          ACTION: ${{ inputs.action }}
-          GH_TOKEN: ${{ github.token }}
-          REPORT_PUBLIC_KEY: ${{ inputs.report_public_key_b64 }}
-          EXPECTED_PLAN: ${{ inputs.expected_plan }}
         run: |
-          if [ "$ACTION" = "package-expiry-promotion-start" ] || [ "$ACTION" = "package-expiry-promotion-stop" ]; then
-            PROMOTION_ACTION=start
-            if [ "$ACTION" = "package-expiry-promotion-stop" ]; then PROMOTION_ACTION=stop; fi
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/package_expiry_promotion.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/package_expiry_promotion.cjs"
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e EXPECTED_RELEASE='$GITHUB_SHA' -e EXPIRY_PROMOTION_ACTION='$PROMOTION_ACTION' api node < '$DEPLOY_PATH/shared/package_expiry_promotion.cjs'"
-            exit 0
-          fi
-          if [ "$ACTION" = "new-year-theme-on" ] || [ "$ACTION" = "new-year-theme-off" ]; then
-            enabled=false
-            if [ "$ACTION" = "new-year-theme-on" ]; then enabled=true; fi
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e NEW_YEAR_THEME_ENABLED='$enabled' api node" < scripts/server/set_customer_new_year.cjs
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; cd '$DEPLOY_PATH/current'; python3 scripts/server/sync_customer_launcher.py frontend/releases/current/customer"
-            curl -fsS "https://domly.kz/customer/manifest.json" |
-              python3 -c 'import json,sys; icons=json.load(sys.stdin)["icons"]; assert icons and all(("Icon-NewYear-" in icon["src"]) == (sys.argv[1]=="true") for icon in icons)' "$enabled"
-            exit 0
-          fi
-          if [ "$ACTION" = "kaspi-callback-configure" ]; then
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/configure_kaspi_callback.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/configure_kaspi_callback.cjs"
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; umask 077; mkdir -p '$DEPLOY_PATH/backups/kaspi-config'; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend cp '$DEPLOY_PATH/shared/configure_kaspi_callback.cjs' api:/tmp/configure_kaspi_callback.cjs; result=0; docker compose -p domly-backend exec -T -e GITHUB_RUN_ID='${{ github.run_id }}' api node /tmp/configure_kaspi_callback.cjs || result=1; docker compose -p domly-backend cp api:/tmp/domly-kaspi-config-backup/${{ github.run_id }}.json '$DEPLOY_PATH/backups/kaspi-config/${{ github.run_id }}.json'; exit \$result"
-            exit 0
-          fi
-          if [ "$ACTION" = "kaspi-status-audit" ]; then
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/audit_kaspi_status.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/audit_kaspi_status.cjs"
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node < '$DEPLOY_PATH/shared/audit_kaspi_status.cjs'"
-            exit 0
-          fi
-          if [ "$ACTION" = "whatsapp-welcome-template" ]; then
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/create_whatsapp_welcome.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/create_whatsapp_welcome.cjs"
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node < '$DEPLOY_PATH/shared/create_whatsapp_welcome.cjs'"
-            exit 0
-          fi
-          if [ "$ACTION" = "whatsapp-template-inspect" ]; then
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/inspect_whatsapp_template.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/inspect_whatsapp_template.cjs"
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node < '$DEPLOY_PATH/shared/inspect_whatsapp_template.cjs'"
-            exit 0
-          fi
-          if [ "$ACTION" = "quarterly-rate-95" ]; then
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/set_quarterly_rate.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/set_quarterly_rate.cjs"
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; umask 077; mkdir -p '$DEPLOY_PATH/backups/catalog'; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e RATE_OPERATION_ID='${{ github.run_id }}' api node < '$DEPLOY_PATH/shared/set_quarterly_rate.cjs' > '$DEPLOY_PATH/backups/catalog/${{ github.run_id }}.json'"
-            exit 0
-          fi
-          if [ "$ACTION" = "publish-offer" ]; then
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/publish_offer.cjs docs/legal/public-offer-20261024.json "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/"
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; umask 077; mkdir -p '$DEPLOY_PATH/backups/legal'; cd '$DEPLOY_PATH/current'; { printf 'const offerPayload = '; cat '$DEPLOY_PATH/shared/public-offer-20261024.json'; printf ';\\n'; cat '$DEPLOY_PATH/shared/publish_offer.cjs'; } | docker compose -p domly-backend exec -T -e OFFER_OPERATION_ID='${{ github.run_id }}' api node > '$DEPLOY_PATH/backups/legal/${{ github.run_id }}.json'"
-            exit 0
-          fi
-          if [ "$ACTION" = "bonus-audit" ] || [ "$ACTION" = "bonus-refund" ]; then
-            [[ "$REPORT_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]+$ ]]
-            test "${#REPORT_PUBLIC_KEY}" -le 12000
-            [[ -z "$EXPECTED_PLAN" || "$EXPECTED_PLAN" =~ ^[a-f0-9]{64}$ ]]
-            RECOVERY_MODE=audit
-            if [ "$ACTION" = "bonus-refund" ]; then
-              [[ "$EXPECTED_PLAN" =~ ^[a-f0-9]{64}$ ]]
-              RECOVERY_MODE=apply
-            fi
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/reconcile_cancelled_bonuses.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/reconcile_cancelled_bonuses.cjs"
-            set +e
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "set -eu; umask 077; mkdir -p '$DEPLOY_PATH/backups/bonus-recovery'; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e RECOVERY_MODE='$RECOVERY_MODE' -e RECOVERY_EXPECTED_PLAN='$EXPECTED_PLAN' -e RECOVERY_OPERATION_ID='${{ github.run_id }}' -e RECOVERY_REPORT_PUBLIC_KEY_B64='$REPORT_PUBLIC_KEY' api node < '$DEPLOY_PATH/shared/reconcile_cancelled_bonuses.cjs' > '$DEPLOY_PATH/backups/bonus-recovery/${{ github.run_id }}.enc.json'"
-            RESULT=$?
-            set -e
-            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/backups/bonus-recovery/${{ github.run_id }}.enc.json" bonus-recovery.enc.json
-            exit "$RESULT"
-          fi
-          if [ "$ACTION" = "redeploy" ]; then
-            gh workflow run deploy.yml --ref main
-            exit 0
-          fi
-          if [ "$ACTION" = "status" ]; then
-            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-              "APP_DIR='$DEPLOY_PATH/current' bash '$DEPLOY_PATH/current/scripts/server/ops.sh' status; df -h '$DEPLOY_PATH'; ps -C rsync -o comm,etime,pcpu,pmem || true"
-            exit 0
-          fi
+          install -m 700 -d ~/.ssh
+          install -m 600 /dev/null ~/.ssh/deploy_key
+          printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          test -n "$STAGED_CHANNEL_KEY"
+          set -o pipefail
+          { node -e 'console.log("const channelKey = " + JSON.stringify(process.env.STAGED_CHANNEL_KEY) + ";")'; cat scripts/server/moon_v11_kaspi_probe.cjs; } |
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "APP_DIR='$DEPLOY_PATH' bash '$DEPLOY_PATH/scripts/server/ops.sh' '$ACTION'"
-
-      - name: Preserve encrypted bonus reconciliation evidence
-        if: always() && (inputs.action == 'bonus-audit' || inputs.action == 'bonus-refund')
-        uses: actions/upload-artifact@v4
-        with:
-          name: bonus-recovery-${{ github.run_id }}
-          path: bonus-recovery.enc.json
-          if-no-files-found: error
-          retention-days: 90
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node"
