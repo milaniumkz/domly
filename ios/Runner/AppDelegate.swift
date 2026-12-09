@@ -12,10 +12,10 @@ import workmanager_apple
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    WorkmanagerPlugin.setPluginRegistrantCallback { [weak self] registry in
+    WorkmanagerPlugin.setPluginRegistrantCallback { registry in
       GeneratedPluginRegistrant.register(with: registry)
       if let registrar = registry.registrar(forPlugin: "DomlyBackgroundPush") {
-        self?.configurePushChannel(registrar.messenger())
+        AppDelegate.configurePushChannel(registrar.messenger())
       }
     }
     WorkmanagerPlugin.registerLaunchHandlers()
@@ -40,10 +40,10 @@ import workmanager_apple
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    configurePushChannel(engineBridge.applicationRegistrar.messenger())
+    Self.configurePushChannel(engineBridge.applicationRegistrar.messenger())
   }
 
-  private func configurePushChannel(_ messenger: FlutterBinaryMessenger) {
+  private static func configurePushChannel(_ messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
       name: "domly/ios_push",
       binaryMessenger: messenger

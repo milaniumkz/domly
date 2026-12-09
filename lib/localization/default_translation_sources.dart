@@ -36,7 +36,6 @@ const kDefaultTranslationSources = <String>[
   "Callback для уведомлений платежной системы: {p0}",
   "DOMLY-XXXX",
   "DomLY",
-  "DomLY 1.0.0",
   "DomLY Акции",
   "DomLY принимает оплату за пакеты уборки и дополнительные услуги банковской картой через интернет-эквайринг и через Kaspi.kz.",
   "Firestore отключён: данные идут через backend.",

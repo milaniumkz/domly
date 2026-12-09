@@ -77,7 +77,6 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_d54bab09e29de626','Callback для уведомлений платежной системы: {p0}','Төлем жүйесінің хабарландыруларына арналған callback: {p0}','Callback для уведомлений платежной системы: {p0}','["lib/screens/client/payment_terms_screen.dart"]'::jsonb),
 ('t_06aa19436b141029','DOMLY-XXXX','','DOMLY-XXXX','["lib/screens/client/bonus_screen.dart"]'::jsonb),
 ('t_30aa67d6b590dc6a','DomLY','','DomLY','["lib/screens/client/payment_terms_screen.dart","lib/screens/welcome_screen.dart"]'::jsonb),
-('t_ae79691bdf053777','DomLY 1.0.0','','DomLY 1.0.0','["lib/screens/client/settings_screen.dart"]'::jsonb),
 ('t_8db005e518539e31','DomLY Акции','DomLY акциялары','DomLY Акции','["lib/services/notification_service.dart"]'::jsonb),
 ('t_e1d9e0b9c731b106','DomLY принимает оплату за пакеты уборки и дополнительные услуги банковской картой через интернет-эквайринг и через Kaspi.kz.','DomLY интернет-эквайринг және Kaspi.kz арқылы банк картасымен тазалау пакеттері мен қосымша қызметтер үшін төлемді қабылдайды.','DomLY принимает оплату за пакеты уборки и дополнительные услуги банковской картой через интернет-эквайринг и через Kaspi.kz.','["lib/screens/client/payment_terms_screen.dart"]'::jsonb),
 ('t_6d28521d589df802','Firestore отключён: данные идут через backend.','Firestore өшірілген: деректер сервер арқылы өтеді.','Firestore отключён: данные идут через backend.','["lib/services/app_config_service.dart","lib/services/firestore_data_service.dart"]'::jsonb),
