@@ -46,10 +46,12 @@ async function probeChat() {
   assert(accepted.accepted === true && accepted.external_thread_id === thread &&
     accepted.thread_id === `api:${source}:${thread}`, 'The channel acceptance does not match the test conversation.');
   console.log('MoonAI API channel accepted the isolated test message.');
-  for (let attempt = 0; attempt < 8; attempt++) {
+  let evidence = {state: 'not_visible', authors: []};
+  for (let attempt = 0; attempt < 14; attempt++) {
     try {
       const history = await read(`threads/${encodeURIComponent(accepted.thread_id)}/messages`);
       const messages = Array.isArray(history) ? history : history.results ?? history.messages ?? [];
+      evidence = {state: history.thread_status ?? 'unknown', authors: messages.map(message => message.from_type).filter(type => ['user', 'agent', 'assistant', 'manager', 'system', 'template'].includes(type))};
       if (messages.some(message => ['agent', 'assistant'].includes(message.from_type))) {
         console.log('MoonAI agent reply confirmed via the REST history.');
         return;
@@ -59,6 +61,7 @@ async function probeChat() {
     }
     await pause(4000);
   }
+  console.log(JSON.stringify(evidence));
   assert.fail('No agent reply was visible in the REST history within the test window.');
 }
 
