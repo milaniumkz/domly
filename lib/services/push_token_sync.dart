@@ -22,7 +22,9 @@ const pushRegistrationTask = 'com.domly.push.registration';
 @pragma('vm:entry-point')
 void pushRegistrationDispatcher() {
   Workmanager().executeTask((task, input) async {
-    if (task != pushRegistrationTask) return true;
+    if (task != pushRegistrationTask && task != '$pushRegistrationTask.retry') {
+      return true;
+    }
     final flavor =
         input?['flavor'] == 'pro' ? AppFlavor.pro : AppFlavor.customer;
     try {
