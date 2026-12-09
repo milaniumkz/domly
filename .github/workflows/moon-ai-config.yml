@@ -5,7 +5,7 @@ on:
       mode:
         type: choice
         default: preflight
-        options: [preflight, chat-probe, chat-history, kaspi-history]
+        options: [preflight, chat-probe, chat-history, kaspi-history, payment-functions]
 permissions:
   contents: read
 jobs:

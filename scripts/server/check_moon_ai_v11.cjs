@@ -83,9 +83,21 @@ async function readProbeHistory() {
   assert(histories.some(history=>history.authors.includes('agent')), 'The staged agent reply could not be verified.');
 }
 
+async function readPaymentFunctions() {
+  const result = await read('functions');
+  const matched = (result.results ?? []).filter(item=>['create_order','domly_check_payment','domly_buy','payment_status','kaspi_status','domly_catalog','domly_catalog_quote','domly_book','domly_slots'].includes(item.name));
+  console.log(JSON.stringify(matched.map(item=>({
+    name:item.name,active:item.is_active,
+    callback:item.url ? (()=>{try {return new URL(item.url).pathname==='/api/v1/payments/moon-ai/kaspi-status';} catch {return false;}})() : false,
+    actionCount:Array.isArray(item.actions)?item.actions.length:null,
+    parameters:Array.isArray(item.parameters)?item.parameters.map(p=>p.name).filter(n=>typeof n==='string'&&/^[a-zA-Z0-9_]+$/.test(n)):[],
+  }))));
+}
+
 async function main() {
   assert(/^mai_[A-Za-z0-9_-]+$/.test(restKey), 'The staged REST secret is missing or has an unexpected format.');
   assert(/^mk_[A-Za-z0-9_-]+$/.test(channelKey), 'The staged API channel secret is missing or has an unexpected format.');
+  if (process.env.MOON_PROBE_MODE === 'payment-functions') return readPaymentFunctions();
   if (['chat-history','kaspi-history'].includes(process.env.MOON_PROBE_MODE)) return readProbeHistory();
   if (process.env.MOON_PROBE_MODE === 'chat-probe') return probeChat();
   const [functions, result] = await Promise.all([
