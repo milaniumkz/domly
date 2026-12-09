@@ -137,10 +137,13 @@ export class AuthService {
     }
     if (input.deviceToken) {
       await this.db.query(
-        `UPDATE device_tokens SET enabled=FALSE, updated_at=NOW()
+        `UPDATE device_tokens SET enabled=FALSE, registration_revoked_at=NOW(),registration_version=registration_version+1, updated_at=NOW()
          WHERE user_id=$1 AND token=$2`,
         [input.userId, input.deviceToken],
       );
+    }
+    if (input.allDevices === true) {
+      await this.db.query('UPDATE device_tokens SET enabled=FALSE,registration_revoked_at=NOW(),registration_version=registration_version+1,updated_at=NOW() WHERE user_id=$1',[input.userId]);
     }
     return { loggedOut: true };
   }

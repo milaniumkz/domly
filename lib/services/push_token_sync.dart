@@ -16,6 +16,7 @@ import '../app/app_flavor.dart';
 import '../firebase_options.dart';
 import '../utils/app_logger.dart';
 import 'session_store.dart';
+import 'push_registration_store.dart';
 
 const pushRegistrationTask = 'com.domly.push.registration';
 
@@ -52,12 +53,17 @@ Future<bool> syncPushRegistration({
       surface: flavor == AppFlavor.pro
           ? SessionSurface.pro
           : SessionSurface.customer);
+  if (!await flushPushRevocation(store, client: client)) return false;
+  await prefs.reload();
   String? read(String key) => prefs.getString(store.storageKey(key));
   final userId = read('domly_backend_user_id');
   final refresh = read('domly_backend_refresh_token');
   final expectedRole = flavor == AppFlavor.pro ? 'cleaner' : 'customer';
   if (read('domly_backend_user_role') != expectedRole) return true;
-  if (userId == null || refresh == null) return true;
+  if (userId == null) return true;
+  final grant = readPushGrant(prefs, store);
+  final validGrant = grant != null && grant['userId'] == userId;
+  if (!validGrant && refresh == null) return true;
   String? token;
   if (tokenSource != null) {
     token = await tokenSource();
@@ -98,7 +104,11 @@ Future<bool> syncPushRegistration({
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({
             'userId': userId,
-            'refreshToken': refresh,
+            if (validGrant) ...{
+              'registrationId': grant['registrationId'],
+              'registrationSecret': grant['registrationSecret'],
+            } else
+              'refreshToken': refresh,
             'token': token,
             'platform':
                 defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'
@@ -108,6 +118,15 @@ Future<bool> syncPushRegistration({
     // Never clear a login on background 401/409: it may belong to a session
     // that the foreground just rotated or replaced with another account.
     if ([401, 403, 409].contains(response.statusCode)) return true;
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['data'] is Map) {
+          await savePushGrant(
+              Map<String, dynamic>.from(decoded['data']), store, userId);
+        }
+      } catch (_) {}
+    }
     return response.statusCode >= 200 && response.statusCode < 300;
   } finally {
     if (client == null) transport.close();
