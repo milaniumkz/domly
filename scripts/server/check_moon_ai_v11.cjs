@@ -66,7 +66,8 @@ async function probeChat() {
 }
 
 async function readProbeHistory() {
-  const query = new URLSearchParams({message_text:'Мой номер не нужен, заказ и счёт не оформляйте.', limit:'5'});
+  const invoice = process.env.MOON_PROBE_MODE === 'kaspi-history';
+  const query = new URLSearchParams({message_text:invoice ? 'Контрольный счёт DomLY 1.1' : 'Мой номер не нужен, заказ и счёт не оформляйте.', limit:'5'});
   const matches = await read(`threads?${query}`);
   const histories = [];
   for (const thread of matches.results ?? []) {
@@ -74,6 +75,7 @@ async function readProbeHistory() {
     const data = await read(`threads/${encodeURIComponent(thread.id)}/messages`);
     histories.push({
       state: data.thread_status ?? thread.status ?? 'unknown',
+      ...(invoice ? {agentOutcome:(data.results ?? []).filter(message=>message.from_type==='agent').map(message=>{const text=String(message.data?.text ?? ''); return {error:/не удалось|ошибк|не могу|недоступ/i.test(text),invoiceMentioned:/сч[её]т/i.test(text),paymentRequested:/оплат/i.test(text)}})} : {}),
       authors: (data.results ?? []).map(message => message.from_type).filter(type => ['user', 'agent', 'assistant', 'manager', 'system', 'template'].includes(type)),
     });
   }
@@ -84,7 +86,7 @@ async function readProbeHistory() {
 async function main() {
   assert(/^mai_[A-Za-z0-9_-]+$/.test(restKey), 'The staged REST secret is missing or has an unexpected format.');
   assert(/^mk_[A-Za-z0-9_-]+$/.test(channelKey), 'The staged API channel secret is missing or has an unexpected format.');
-  if (process.env.MOON_PROBE_MODE === 'chat-history') return readProbeHistory();
+  if (['chat-history','kaspi-history'].includes(process.env.MOON_PROBE_MODE)) return readProbeHistory();
   if (process.env.MOON_PROBE_MODE === 'chat-probe') return probeChat();
   const [functions, result] = await Promise.all([
     read('functions'),
