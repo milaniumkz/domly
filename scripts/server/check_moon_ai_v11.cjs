@@ -30,18 +30,21 @@ async function main() {
     read('functions'),
     read(`channels/${profile.wabaChannel}/whatsapp-templates?status=APPROVED`),
   ]);
-  assert(Array.isArray(functions.results) && functions.results.some(item => item.name === 'domly_book'), 'The agent booking function is missing.');
+  assert(Array.isArray(functions.results), 'The agent functions response has an unexpected format.');
+  const functionNames = functions.results.map(item => item.name).filter(name => typeof name === 'string' && /^[a-z0-9_]+$/i.test(name));
   assert(Array.isArray(result.templates), 'The WABA template response has an unexpected format.');
   const welcome = result.templates.find(item =>
     item.name === profile.welcomeTemplate && item.status === 'APPROVED' && item.language === 'ru');
-  assert(welcome, 'The approved Russian welcome template is missing.');
   console.log(JSON.stringify({
     rest: 'verified',
     apiChannelSecret: 'present_format_checked_only',
     functions: functions.count ?? functions.results.length,
-    welcomeTemplate: welcome.name,
+    functionNames,
+    welcomeTemplate: welcome?.name ?? null,
     approvedRussianTemplates: result.templates.filter(item => item.status === 'APPROVED' && item.language === 'ru').map(item => item.name),
   }));
+  assert(functionNames.includes('domly_book'), 'The agent booking function is missing.');
+  assert(welcome, 'The approved Russian welcome template is missing.');
 }
 
 main().catch(error => {
