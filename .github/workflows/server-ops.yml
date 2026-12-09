@@ -10,7 +10,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - env:
-          STAGED_CHANNEL_KEY: ${{ secrets.MOON_AI_V11_CHANNEL_API_KEY }}
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -21,8 +20,5 @@ jobs:
           install -m 600 /dev/null ~/.ssh/deploy_key
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          test -n "$STAGED_CHANNEL_KEY"
-          set -o pipefail
-          { node -e 'console.log("const channelKey = " + JSON.stringify(process.env.STAGED_CHANNEL_KEY) + ";")'; cat scripts/server/moon_v11_kaspi_probe.cjs; } |
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node"
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/moon_v11_kaspi_probe.cjs
