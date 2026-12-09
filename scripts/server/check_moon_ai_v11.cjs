@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const {setTimeout: pause} = require('node:timers/promises');
 
 const profile = {
   organization: '1126-0077',
@@ -23,9 +25,47 @@ async function read(path) {
   return response.json();
 }
 
+async function probeChat() {
+  const thread = randomUUID();
+  const source = 'domly_preflight';
+  const response = await fetch('https://app.moonai.kz/api/v1/channels/api/messages', {
+    method: 'POST',
+    headers: {'X-API-Key': channelKey, 'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      thread_id: thread,
+      source,
+      from_type: 'user',
+      message_type: 'text',
+      data: {text: 'Здравствуйте! Как называется ваш сервис? Это только проверка ответа. Мой номер не нужен, заказ и счёт не оформляйте.'},
+    }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  });
+  assert(response.ok, `MoonAI API channel returned HTTP ${response.status}`);
+  const accepted = await response.json();
+  assert(accepted.accepted === true && accepted.external_thread_id === thread &&
+    accepted.thread_id === `api:${source}:${thread}`, 'The channel acceptance does not match the test conversation.');
+  console.log('MoonAI API channel accepted the isolated test message.');
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      const history = await read(`threads/${encodeURIComponent(accepted.thread_id)}/messages`);
+      const messages = Array.isArray(history) ? history : history.results ?? history.messages ?? [];
+      if (messages.some(message => ['agent', 'assistant'].includes(message.from_type))) {
+        console.log('MoonAI agent reply confirmed via the REST history.');
+        return;
+      }
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError) || !error.message.endsWith('HTTP 404')) throw error;
+    }
+    await pause(4000);
+  }
+  assert.fail('No agent reply was visible in the REST history within the test window.');
+}
+
 async function main() {
   assert(/^mai_[A-Za-z0-9_-]+$/.test(restKey), 'The staged REST secret is missing or has an unexpected format.');
   assert(/^mk_[A-Za-z0-9_-]+$/.test(channelKey), 'The staged API channel secret is missing or has an unexpected format.');
+  if (process.env.MOON_PROBE_MODE === 'chat-probe') return probeChat();
   const [functions, result] = await Promise.all([
     read('functions'),
     read(`channels/${profile.wabaChannel}/whatsapp-templates?status=APPROVED`),
