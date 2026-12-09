@@ -8,6 +8,7 @@ import '../app/debug_url_sync.dart';
 import '../app/app_flavor.dart';
 import 'backend_api_service.dart';
 import 'session_store.dart';
+import 'push_token_sync.dart';
 
 class OtpRequestResult {
   const OtpRequestResult({
@@ -295,6 +296,7 @@ class AuthService {
     await _persistAuthenticatedSession(false);
     AuthService._setRestoredSessionUid(null);
     await BackendApiService.instance.logout().catchError((_) {});
+    unawaited(PushTokenSync.instance.sync());
     if (currentUserId != null) {
       // FCM remains Firebase transport, but token ownership is stored by backend.
     }

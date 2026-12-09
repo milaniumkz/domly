@@ -1,3 +1,4 @@
+import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
 import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
 import {adminFinanceRouter} from './adminFinance';
@@ -594,24 +595,33 @@ export function buildV1Router(deps: {
     ok(res, {userId:req.user!.id,...user?.settings,language:user?.language ?? 'ru'});
   }));
 
+  router.post('/push/device-token/refresh', asyncHandler(async (req,res)=>{
+    ok(res,await refreshPushRegistration(deps.db,req.body));
+  }));
+  router.post('/push/device-token/revoke', asyncHandler(async (req,res)=>{
+    ok(res,await revokePushRegistration(deps.db,req.body));
+  }));
+
   router.post('/me/device-tokens', auth(), asyncHandler(async (req, res) => {
     const row = await deps.db.transaction(async tx => {
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`push:${req.body.token}`]);
       await tx.query('DELETE FROM assistant_installation_tokens WHERE token=$1', [req.body.token]);
       return first((await tx.query(
       `INSERT INTO device_tokens (user_id, platform, token) VALUES ($1,$2,$3)
-       ON CONFLICT (token) DO UPDATE SET user_id=$1, platform=$2, enabled=TRUE, updated_at=NOW()
-       RETURNING id`,
+       ON CONFLICT (token) DO UPDATE SET user_id=$1, platform=$2, enabled=TRUE, registration_revoked_at=NULL, updated_at=NOW()
+       RETURNING id,registration_version`,
       [req.user!.id, req.body.platform, req.body.token],
       )).rows);
     });
-    ok(res, row, 201);
+    const grant=['customer','cleaner'].includes(req.user!.role)
+      ?pushRegistrationGrant((row as any).id,req.user!.id,req.user!.authVersion??0,(row as any).registration_version):{};
+    ok(res, {...row,...grant}, 201);
   }));
 
   router.delete('/me/device-tokens/:token', auth(), asyncHandler(async (req, res) => {
     const decodedToken = decodeURIComponent(String(req.params.token));
     const row = first((await deps.db.query(
-      `UPDATE device_tokens SET enabled=FALSE, updated_at=NOW()
+      `UPDATE device_tokens SET enabled=FALSE, registration_revoked_at=NOW(),registration_version=registration_version+1, updated_at=NOW()
        WHERE user_id=$1 AND token=$2
        RETURNING id`,
       [req.user!.id, decodedToken],

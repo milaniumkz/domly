@@ -4,6 +4,7 @@ import Flutter
 import GoogleMaps
 import UIKit
 import UserNotifications
+import workmanager_apple
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -11,6 +12,13 @@ import UserNotifications
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    WorkmanagerPlugin.setPluginRegistrantCallback { registry in
+      GeneratedPluginRegistrant.register(with: registry)
+      if let registrar = registry.registrar(forPlugin: "DomlyBackgroundPush") {
+        AppDelegate.configurePushChannel(registrar.messenger())
+      }
+    }
+    WorkmanagerPlugin.registerLaunchHandlers()
     if let mapsKey = Bundle.main.object(forInfoDictionaryKey: "GMSApiKey") as? String,
       !mapsKey.isEmpty
     {
@@ -32,9 +40,13 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    Self.configurePushChannel(engineBridge.applicationRegistrar.messenger())
+  }
+
+  private static func configurePushChannel(_ messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
       name: "domly/ios_push",
-      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+      binaryMessenger: messenger
     )
     channel.setMethodCallHandler { call, result in
       DispatchQueue.main.async {

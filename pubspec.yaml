@@ -3,7 +3,7 @@ description: Премиальное приложение для регулярн
 
 publish_to: 'none'
 
-version: 1.0.30+42
+version: 1.0.31+43
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -30,6 +30,8 @@ dependencies:
   share_plus: ^10.0.0
   upgrader: ^13.7.0
   connectivity_plus: ^6.1.5
+  workmanager: ^0.10.10
+  firebase_app_installations: ^0.3.3
 
 dev_dependencies:
   package_info_plus: ^8.3.1

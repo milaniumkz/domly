@@ -122,6 +122,7 @@ class SessionStore {
         _userIdKey,
         _userRoleKey,
         _userPhoneKey,
+        'domly_push_registration',
         'domly_authenticated_session',
         'domly_authenticated_session_uid',
         'domly_authenticated_session_secret'

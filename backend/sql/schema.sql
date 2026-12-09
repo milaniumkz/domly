@@ -347,6 +347,10 @@ CREATE TABLE IF NOT EXISTS device_tokens (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Push-only installation permission outlives login expiry but is revoked on logout.
+ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS registration_revoked_at TIMESTAMPTZ;
+ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS registration_version INTEGER NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS customer_addresses (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,

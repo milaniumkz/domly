@@ -12,6 +12,7 @@ import '../utils/app_logger.dart';
 import 'backend_api_service.dart';
 import 'cleaner_order_history.dart';
 import 'ios_notification_badge.dart';
+import 'push_token_sync.dart';
 
 class NotificationService {
   NotificationService({required this.userId, this.adminSurface = false});
@@ -154,7 +155,11 @@ class NotificationService {
     final platform =
         defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
     FirebaseMessaging.instance.onTokenRefresh.listen((nextToken) async {
-      await _saveBackendDeviceToken(platform: platform, token: nextToken);
+      if (adminSurface) {
+        await _saveBackendDeviceToken(platform: platform, token: nextToken);
+      } else {
+        await PushTokenSync.instance.sync();
+      }
     });
 
     if (settings.authorizationStatus != AuthorizationStatus.denied) {

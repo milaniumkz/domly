@@ -9,6 +9,7 @@ import 'package:http_parser/http_parser.dart';
 
 import '../app/app_env.dart';
 import 'session_store.dart';
+import 'push_registration_store.dart';
 
 class BackendApiException implements Exception {
   const BackendApiException({
@@ -388,6 +389,8 @@ class BackendApiService {
   Future<Map<String, dynamic>> me() => getMap('/me');
 
   Future<void> logout({String? deviceToken}) async {
+    await queuePushRevocation(_sessionStore);
+    await flushPushRevocation(_sessionStore);
     final refreshToken = await _sessionStore.refreshToken();
     try {
       if (refreshToken != null && refreshToken.isNotEmpty) {
@@ -410,10 +413,12 @@ class BackendApiService {
     required String token,
     required String role,
   }) async {
-    await postMap(
+    final userId = (await _sessionStore.backendSession())?.userId;
+    final result = await postMap(
       '/me/device-tokens',
       body: {'platform': platform, 'token': token, 'role': role},
     );
+    if (userId != null) await savePushGrant(result, _sessionStore, userId);
   }
 
   Future<void> _saveAuthData(Map<String, dynamic> data) async {

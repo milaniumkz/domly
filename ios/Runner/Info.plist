@@ -33,6 +33,11 @@
 		<string>fetch</string>
 		<string>remote-notification</string>
 	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.domly.push.registration</string>
+		<string>com.domly.push.registration.retry</string>
+	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>DomLY использует геолокацию для показа ближайших кластеров ЖК.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
