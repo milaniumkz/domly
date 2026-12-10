@@ -17,6 +17,13 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,max:1});
       FROM tech_events e WHERE e.user_id=u.id AND e.source='server'
        AND e.started_at>NOW()-INTERVAL '2 days' ORDER BY e.started_at DESC LIMIT 15
      ) q) recent,
+     (SELECT json_agg(q) FROM (
+      SELECT e.started_at,e.app_version,e.fields->>'label' AS error_class
+      FROM tech_events e WHERE e.user_id=u.id AND e.source='client' AND e.action='client.error'
+       AND e.started_at>NOW()-INTERVAL '2 days'
+       AND COALESCE(e.fields->>'label','') ~ '^[A-Za-z][A-Za-z0-9_]{0,60}$'
+      ORDER BY e.started_at DESC LIMIT 10
+     ) q) client_errors,
      (SELECT COUNT(*)::int FROM service_orders o WHERE o.scheduled_date=(NOW() AT TIME ZONE 'Asia/Almaty')::date AND domly_order_has_cleaner(o.id,u.id) AND o.status NOT IN ('cancelled','completed')) today_orders
    FROM app_users u LEFT JOIN cleaner_profiles p ON p.user_id=u.id
    WHERE u.role='cleaner' AND u.deleted_at IS NULL AND lower(u.full_name) LIKE '%татьян%'
