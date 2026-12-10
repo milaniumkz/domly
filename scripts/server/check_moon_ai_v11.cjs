@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {randomUUID} = require('node:crypto');
+const {createHmac,randomUUID} = require('node:crypto');
 const {setTimeout: pause} = require('node:timers/promises');
 
 const profile = {
@@ -107,9 +107,24 @@ async function readPaymentFunctions() {
   }))));
 }
 
+async function verifyEndpoint() {
+  const body=JSON.stringify({event_type:'test',event_id:randomUUID()});
+  const signature='sha256='+createHmac('sha256',channelKey).update(body).digest('hex');
+  const post=(json)=>fetch('https://domly.kz/api/v1/integrations/moon-ai/messages',{
+    method:'POST',headers:{'Content-Type':'application/json','X-MoonAI-Signature':signature},
+    body:json,signal:AbortSignal.timeout(12000),redirect:'error',
+  });
+  const accepted=await post(body);
+  const result=await accepted.json();
+  const altered=await post(body+' ');
+  console.log(JSON.stringify({signedHttp:accepted.status,staged:result.data?.staged===true,alteredHttp:altered.status}));
+  assert(accepted.ok && result.data?.staged===true && altered.status===401,'The public webhook did not pass staged verification.');
+}
+
 async function main() {
   assert(/^mai_[A-Za-z0-9_-]+$/.test(restKey), 'The staged REST secret is missing or has an unexpected format.');
   assert(/^mk_[A-Za-z0-9_-]+$/.test(channelKey), 'The staged API channel secret is missing or has an unexpected format.');
+  if (process.env.MOON_PROBE_MODE === 'verify-endpoint') return verifyEndpoint();
   if (process.env.MOON_PROBE_MODE === 'payment-functions') return readPaymentFunctions();
   if (['chat-history','kaspi-history'].includes(process.env.MOON_PROBE_MODE)) return readProbeHistory();
   if (process.env.MOON_PROBE_MODE === 'chat-probe') return probeChat();
