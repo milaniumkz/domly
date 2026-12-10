@@ -18,6 +18,12 @@ import workmanager_apple
         AppDelegate.configurePushChannel(registrar.messenger())
       }
     }
+    // Register on first launch too, before UIKit finishes launching. Waiting
+    // for Dart to schedule a new identifier can terminate the app on iOS.
+    WorkmanagerPlugin.registerPeriodicTask(
+      withIdentifier: "com.domly.push.registration",
+      earliestBeginInSeconds: NSNumber(value: 6 * 60 * 60)
+    )
     WorkmanagerPlugin.registerLaunchHandlers()
     if let mapsKey = Bundle.main.object(forInfoDictionaryKey: "GMSApiKey") as? String,
       !mapsKey.isEmpty
