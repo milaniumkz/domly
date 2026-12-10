@@ -21,3 +21,5 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
             "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/pro_health_dec10.cjs
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend ps -a --format '{{.Service}} {{.State}} {{.Health}}'"
