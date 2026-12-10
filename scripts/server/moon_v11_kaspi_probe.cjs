@@ -1,20 +1,16 @@
-const { Pool } = require('pg');
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const marker = 'moonai-v11-kaspi-probe-20261210-cancel';
-
-async function main() {
-  const report = await pool.query(`
-    SELECT p.numeric_id,p.status,p.paid_at,p.applied_at,p.created_at,
-      COALESCE((SELECT json_agg(json_build_object('status',c.status,'resolution',c.resolution,'samePayment',c.payment_id=p.id,'time',c.received_at) ORDER BY c.received_at)
-       FROM moon_ai_payment_callbacks c WHERE c.phone=regexp_replace(p.invoice_phone,'[^0-9]','','g') AND c.amount=p.amount
-       AND c.received_at>=p.created_at), '[]'::json) callbacks,
-      COALESCE((SELECT json_agg(json_build_object('status',e.status,'type',e.event_type,'time',e.created_at))
-       FROM payment_events e WHERE e.payment_id=p.id), '[]'::json) events,
-      (SELECT MAX(c.received_at) FROM moon_ai_payment_callbacks c WHERE c.received_at>=p.created_at AND c.resolution='matched') last_other_matched,
-      COALESCE((SELECT json_agg(json_build_object('http',t.http_status,'code',t.error_code,'time',t.started_at) ORDER BY t.started_at)
-       FROM tech_events t WHERE t.started_at>=p.created_at AND t.source='server' AND t.action LIKE '%kaspi-status%'), '[]'::json) requests_in_window
-    FROM payments p WHERE p.payload->>'integrationProbe'=$1
-  `,[marker]);
-  console.log(JSON.stringify(report.rows));
-}
-main().catch(error=>{console.error(error.code || 'Kaspi probe inspection failed.');process.exitCode=1;}).finally(()=>pool.end());
+const {Pool}=require('pg');
+const pool=new Pool({connectionString:process.env.DATABASE_URL,max:1});
+(async()=>{
+ const windows=(await pool.query(`SELECT p.numeric_id,p.provider,p.status,p.created_at,p.paid_at,p.invoice_requested_at,
+   COALESCE((SELECT json_agg(json_build_object('kind',e.event_type,'status',e.status,'time',e.created_at,'providerStatus',e.payload->>'status',
+     'reasonCode',CASE WHEN e.payload->>'reasonCode' ~ '^[A-Za-z0-9_-]{1,60}$' THEN e.payload->>'reasonCode' END) ORDER BY e.created_at)
+    FROM payment_events e WHERE e.payment_id=p.id),'[]'::json) AS events,
+   COALESCE((SELECT json_agg(json_build_object('state',o.state,'failure',o.failure_code,'finishedAt',o.finished_at) ORDER BY o.created_at)
+    FROM moon_ai_outbox o WHERE o.payment_id=p.id),'[]'::json) AS outbox,
+   COALESCE((SELECT json_agg(json_build_object('status',c.status,'resolution',c.resolution,'time',c.received_at) ORDER BY c.received_at)
+    FROM moon_ai_payment_callbacks c WHERE c.payment_id=p.id),'[]'::json) AS callbacks
+  FROM payments p JOIN app_users u ON u.id=p.customer_id
+  WHERE p.amount=64125 AND p.created_at BETWEEN '2026-12-10T07:09Z' AND '2026-12-10T07:16Z'
+    AND lower(trim(u.full_name))='альмира'`)).rows;
+ console.log(JSON.stringify({paymentAudit:windows}));
+})().catch(e=>{console.error(e.code||e.name);process.exitCode=1;}).finally(()=>pool.end());
