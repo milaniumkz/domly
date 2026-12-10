@@ -89,7 +89,13 @@ async function readPaymentFunctions() {
   console.log(JSON.stringify(matched.map(item=>({
     name:item.name,active:item.is_active,
     callback:item.url ? (()=>{try {return new URL(item.url).pathname==='/api/v1/payments/moon-ai/kaspi-status';} catch {return false;}})() : false,
-    actionCount:Array.isArray(item.actions)?item.actions.length:null,
+    actions:Array.isArray(item.actions)?item.actions.map(action=>{
+      const raw=JSON.stringify(action);
+      return {type:[action.type,action.integration_type,action.action_type].find(value=>typeof value==='string'&&/^[a-z0-9_]+$/i.test(value))??null,
+        hasDomlyCallback:raw.includes('/api/v1/payments/moon-ai/kaspi-status'),
+        hasStatusField:/"status"\s*:/.test(raw),
+        hasInvoiceSent:raw.includes('invoice_sent')};
+    }):[],
     parameters:Array.isArray(item.parameters)?item.parameters.map(p=>p.name).filter(n=>typeof n==='string'&&/^[a-zA-Z0-9_]+$/.test(n)):[],
   }))));
 }
