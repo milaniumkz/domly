@@ -1,97 +1,44 @@
-name: Configure Moon AI
-on:
-  workflow_dispatch:
-    inputs:
-      mode:
-        type: choice
-        default: prepare
-        options: [prepare, apply, inspect, bot-inspect, bot-configure, bot-token-export]
-      otp_phone_sha256:
-        description: Optional SHA-256 of normalized phone for read-only OTP eligibility diagnosis
-        type: string
-        required: false
-      recipient_public_key:
-        description: Base64 RSA public key for encrypted delivery of the existing bot token
-        type: string
-        required: false
-      encrypted_payload:
-        description: RSA/AES envelope; never plaintext credentials
-        type: string
-        required: false
+name: Activate MoonAI 1.1 after authorization
+on: workflow_dispatch
 permissions:
   contents: read
 concurrency:
   group: production-deploy
   cancel-in-progress: false
 jobs:
-  configure:
-    if: github.ref == 'refs/heads/main'
+  cutover:
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare SSH
-        env:
+      - env:
+          CHANNEL_KEY: ${{ secrets.MOON_AI_V11_CHANNEL_API_KEY }}
+          REST_KEY: ${{ secrets.MOON_AI_V11_REST_API_KEY }}
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
         run: |
-          mkdir -p ~/.ssh
+          set -euo pipefail
+          node <<'NODE'
+          const url='https://app.moonai.kz/api/v1/organizations/1126-0077/agents/e9861526-c3e4-427b-8593-6deb402ae1a4/channels/7ec21cbd-60c9-46d0-bad6-358231da79ac/whatsapp-templates?status=APPROVED';
+          (async()=>{
+            if(!/^mai_[a-z0-9_-]+$/i.test(process.env.REST_KEY??''))throw Error();
+            const r=await fetch(url,{headers:{Authorization:'Bearer '+process.env.REST_KEY},redirect:'error',signal:AbortSignal.timeout(12000)});
+            if(!r.ok)throw Error();
+            const {templates}=await r.json();
+            for(const name of ['moonai_universal_ru','domly_welcome_anara_formal_20261126']){
+              if(!templates.some(t=>t.name===name&&t.status==='APPROVED'&&t.language==='ru'))throw Error();
+            }
+            console.log('MoonAI REST and both approved WhatsApp templates verified');
+          })().catch(()=>{console.error('MoonAI REST or template preflight failed');process.exitCode=1});
+          NODE
+          install -m 700 -d ~/.ssh
+          install -m 600 /dev/null ~/.ssh/deploy_key
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-      - name: Prepare encryption
-        if: inputs.mode == 'prepare'
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
-        run: |
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out '$DEPLOY_PATH/shared/moon-config-key.pem' 2>/dev/null && openssl pkey -in '$DEPLOY_PATH/shared/moon-config-key.pem' -pubout"
-      - name: Apply encrypted settings
-        if: inputs.mode == 'apply'
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
-          ENCRYPTED_PAYLOAD: ${{ inputs.encrypted_payload }}
-        run: |
-          set -euo pipefail
-          test -n "$ENCRYPTED_PAYLOAD"
-          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/configure_moon_ai.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/configure_moon_ai.cjs"
-          printf '%s' "$ENCRYPTED_PAYLOAD" | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "set -euo pipefail; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend run -T --rm --no-deps --entrypoint node -v '$DEPLOY_PATH:$DEPLOY_PATH' api '$DEPLOY_PATH/shared/configure_moon_ai.cjs' '$DEPLOY_PATH'; docker compose -p domly-backend up -d --no-build --force-recreate api worker; rm -f '$DEPLOY_PATH/shared/configure_moon_ai.cjs'; for attempt in \$(seq 1 30); do if curl -fsS http://localhost:8080/ready >/dev/null; then echo 'Backend ready after Moon AI configuration'; exit 0; fi; sleep 2; done; exit 1"
-      - name: Inspect integration without secrets
-        if: inputs.mode == 'inspect'
-        env:
-          OTP_PHONE_SHA256: ${{ inputs.otp_phone_sha256 }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
-        run: |
-          if [ -n "$OTP_PHONE_SHA256" ] && ! [[ "$OTP_PHONE_SHA256" =~ ^[a-f0-9]{64}$ ]]; then exit 1; fi
-          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/inspect_moon_ai.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/inspect_moon_ai.cjs"
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "set -e; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e OTP_PHONE_SHA256='$OTP_PHONE_SHA256' api node < '$DEPLOY_PATH/shared/inspect_moon_ai.cjs'; rm -f '$DEPLOY_PATH/shared/inspect_moon_ai.cjs'"
-          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/inspect_payment_config.py "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/inspect_payment_config.py"
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "python3 '$DEPLOY_PATH/shared/inspect_payment_config.py' '$DEPLOY_PATH'; rm -f '$DEPLOY_PATH/shared/inspect_payment_config.py'"
-      - name: Configure or inspect bot tools
-        if: inputs.mode == 'bot-inspect' || inputs.mode == 'bot-configure' || inputs.mode == 'bot-token-export'
-        env:
-          BOT_MODE: ${{ inputs.mode }}
-          BOT_PUBLIC_KEY: ${{ inputs.recipient_public_key }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
-        run: |
-          set -euo pipefail
-          if [ "$BOT_MODE" = 'bot-token-export' ]; then
-            [[ "$BOT_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]+$ ]] || exit 1
-          else
-            BOT_PUBLIC_KEY=''
-          fi
-          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/bot_tools.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/bot_tools.cjs"
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "set -e; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e BOT_MODE='$BOT_MODE' -e BOT_PUBLIC_KEY='$BOT_PUBLIC_KEY' api node < '$DEPLOY_PATH/shared/bot_tools.cjs'; rm -f '$DEPLOY_PATH/shared/bot_tools.cjs'"
+          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/moon_v11_cutover.sh "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/moon_v11_cutover_${GITHUB_RUN_ID}.sh"
+          printf '%s\n%s\n' "$CHANNEL_KEY" "$REST_KEY" | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+            "bash '$DEPLOY_PATH/shared/moon_v11_cutover_${GITHUB_RUN_ID}.sh' '$DEPLOY_PATH' '2027e0217ef159af492e9bec4c7b5be2179d2d8f'"
