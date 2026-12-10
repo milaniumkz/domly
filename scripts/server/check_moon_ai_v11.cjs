@@ -28,6 +28,7 @@ async function read(path) {
 async function probeChat() {
   const thread = randomUUID();
   const source = 'domly_preflight';
+  const messageText = `Здравствуйте! Как называется ваш сервис? Только проверка ответа, заказ и счёт не оформляйте. Метка ${thread}.`;
   const response = await fetch('https://app.moonai.kz/api/v1/channels/api/messages', {
     method: 'POST',
     headers: {'X-API-Key': channelKey, 'Content-Type': 'application/json'},
@@ -36,7 +37,7 @@ async function probeChat() {
       source,
       from_type: 'user',
       message_type: 'text',
-      data: {text: 'Здравствуйте! Как называется ваш сервис? Это только проверка ответа. Мой номер не нужен, заказ и счёт не оформляйте.'},
+      data: {text: messageText},
     }),
     redirect: 'error',
     signal: AbortSignal.timeout(15000),
@@ -49,11 +50,17 @@ async function probeChat() {
   let evidence = {state: 'not_visible', authors: []};
   for (let attempt = 0; attempt < 14; attempt++) {
     try {
-      const history = await read(`threads/${encodeURIComponent(accepted.thread_id)}/messages`);
+      const matches = await read(`threads?${new URLSearchParams({message_text:thread,limit:'2'})}`);
+      const conversation = matches.results?.[0];
+      if (!conversation?.id) {
+        await pause(4000);
+        continue;
+      }
+      const history = await read(`threads/${encodeURIComponent(conversation.id)}/messages`);
       const messages = Array.isArray(history) ? history : history.results ?? history.messages ?? [];
       evidence = {state: history.thread_status ?? 'unknown', authors: messages.map(message => message.from_type).filter(type => ['user', 'agent', 'assistant', 'manager', 'system', 'template'].includes(type))};
       if (messages.some(message => ['agent', 'assistant'].includes(message.from_type))) {
-        console.log('MoonAI agent reply confirmed via the REST history.');
+        console.log(JSON.stringify({agentReply:true,threadStatus:evidence.state}));
         return;
       }
     } catch (error) {
