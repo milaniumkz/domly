@@ -25,16 +25,19 @@ export function verifyMoonChatWebhook(headers: Record<string, any>, rawBody?: Bu
   if (signature === undefined && env.moonAiChannelUrl !== moonV11ChannelUrl) {
     return verifyMoonToken(headers);
   }
-  if (!env.moonAiChannelApiKey) {
+  const stagedKey = env.moonAiChannelUrl === moonV11ChannelUrl ? '' : env.moonAiStagedWebhookKey;
+  if (!env.moonAiChannelApiKey && !stagedKey) {
     throw new ApiError(503,'integration_not_configured','Ключ API-канала MoonAI не настроен.');
   }
   if (!rawBody || typeof signature !== 'string' || !/^sha256=[0-9a-f]{64}$/i.test(signature)) {
     throw new ApiError(401,'invalid_moon_signature','Неверная подпись вебхука MoonAI.');
   }
-  const expected = createHmac('sha256',env.moonAiChannelApiKey).update(rawBody).digest();
-  if (!timingSafeEqual(expected,Buffer.from(signature.slice(7),'hex'))) {
-    throw new ApiError(401,'invalid_moon_signature','Неверная подпись вебхука MoonAI.');
-  }
+  const supplied = Buffer.from(signature.slice(7),'hex');
+  const matches = (key: string) => key && timingSafeEqual(
+    createHmac('sha256',key).update(rawBody).digest(), supplied);
+  if (matches(env.moonAiChannelApiKey)) return;
+  if (matches(stagedKey)) return 'staged' as const;
+  throw new ApiError(401,'invalid_moon_signature','Неверная подпись вебхука MoonAI.');
 }
 
 export async function ensureAssistantChat(db: Database, customerId: string) {

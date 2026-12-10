@@ -171,7 +171,18 @@ export function buildV1Router(deps: {
     ok(res,await ensureAssistantChat(deps.db,req.user!.id));
   }));
   router.post('/integrations/moon-ai/messages',asyncHandler(async(req,res)=>{
-    verifyMoonChatWebhook(req.headers,req.moonWebhookBody);
+    if (verifyMoonChatWebhook(req.headers,req.moonWebhookBody)==='staged') {
+      const event=req.body;
+      const isProbe=event?.source==='domly_preflight' && event.event_type==='agent_message'
+        && typeof event.external_thread_id==='string'
+        && /^[0-9a-f-]{36}$/i.test(event.external_thread_id)
+        && event.thread_id===`api:domly_preflight:${event.external_thread_id}`;
+      if (event?.event_type==='test' || isProbe) {
+        ok(res,{accepted:true,staged:true});
+        return;
+      }
+      throw new ApiError(403,'moon_staged_probe_only','Ключ MoonAI 1.1 принимает только тестовые события.');
+    }
     ok(res,await acceptMoonChatEvent(deps.db,deps.notifications,req.body));
   }));
 
@@ -239,7 +250,7 @@ export function buildV1Router(deps: {
   };
 
   const normalizeMoonAiKaspiStatus = (payload: Record<string, unknown>) => {
-    const received = String(payload.status ?? '').toLowerCase().trim();
+    const received = String(payload?.status ?? '').toLowerCase().trim();
     const raw = received==='cancel'?'cancelled':received;
     if (!['invoice_sent','paid','rejected','cancelled'].includes(raw)) throw new ApiError(400,'invalid_payment_status','Неизвестный статус Moon AI.');
     return raw as 'invoice_sent'|'paid'|'rejected'|'cancelled';
@@ -3125,7 +3136,19 @@ export function buildV1Router(deps: {
 
   router.post('/payments/moon-ai/kaspi-status', asyncHandler(async (req, res) => {
     verifyMoonToken(req.headers);
-    const status = normalizeMoonAiKaspiStatus(req.body);
+    let status: ReturnType<typeof normalizeMoonAiKaspiStatus>;
+    try {
+      status = normalizeMoonAiKaspiStatus(req.body);
+    } catch (error) {
+      const value=req.body?.status;
+      const knownFields=['status','paymentStatus','data','payload','phone','amount','dateTime','paymentId'];
+      await recordAudit('payment.webhook.moon_ai_invalid_status','payment',null,{
+        fields:knownFields.filter(field=>Object.hasOwn(req.body??{},field)),
+        statusType:value===null?'null':Array.isArray(value)?'array':typeof value,
+        statusLength:typeof value==='string'?value.length:undefined,
+      });
+      throw error;
+    }
     const result = await matchMoonPaymentStatus(deps.db, {
       phone: String(req.body.phone ?? ''), amount: Number(req.body.amount), status,
       dateTime: String(req.body.dateTime ?? ''),

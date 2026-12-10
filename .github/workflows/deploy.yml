@@ -165,6 +165,7 @@ jobs:
             ./ "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/releases/${GITHUB_SHA}/"
       - name: Deploy checked commit
         env:
+          STAGED_MOON_WEBHOOK_KEY: ${{ secrets.MOON_AI_V11_CHANNEL_API_KEY }}
           OTP_SHOW_CODE: "false"
           OTP_FAILURE_FALLBACK: "true"
           PUBLIC_API_URL: "https://domly.kz"
@@ -172,8 +173,8 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
         run: |
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$DEPLOY_PATH/releases/${GITHUB_SHA}' && GITHUB_SHA='${GITHUB_SHA}' APP_DIR='$DEPLOY_PATH' OTP_SHOW_CODE='$OTP_SHOW_CODE' OTP_FAILURE_FALLBACK='$OTP_FAILURE_FALLBACK' PUBLIC_API_URL='$PUBLIC_API_URL' bash scripts/server/deploy_backend.sh"
+          printf "%s\n" "$STAGED_MOON_WEBHOOK_KEY" | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+            "cd '$DEPLOY_PATH/releases/${GITHUB_SHA}' && GITHUB_SHA='${GITHUB_SHA}' APP_DIR='$DEPLOY_PATH' OTP_SHOW_CODE='$OTP_SHOW_CODE' OTP_FAILURE_FALLBACK='$OTP_FAILURE_FALLBACK' PUBLIC_API_URL='$PUBLIC_API_URL' STAGE_MOON_WEBHOOK_FROM_STDIN=1 bash scripts/server/deploy_backend.sh"
       - name: Public smoke
         run: |
           curl -fsS "${{ secrets.API_HEALTH_URL }}"

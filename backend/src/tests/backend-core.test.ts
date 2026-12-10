@@ -1405,7 +1405,7 @@ test('dispatch accepts half hours and rejects invalid and rolled-over dates',()=
 test('MoonAI 1.1 webhook authenticates the original body and refuses the legacy token', async () => {
  const {createHmac}=await import('node:crypto');
  const {moonV11ChannelUrl,verifyMoonChatWebhook}=await import('../modules/moonAi');
- const previous={moonAiChannelUrl:env.moonAiChannelUrl,moonAiChannelApiKey:env.moonAiChannelApiKey,moonAiWebhookToken:env.moonAiWebhookToken};
+ const previous={moonAiChannelUrl:env.moonAiChannelUrl,moonAiChannelApiKey:env.moonAiChannelApiKey,moonAiWebhookToken:env.moonAiWebhookToken,moonAiStagedWebhookKey:env.moonAiStagedWebhookKey};
  const body=Buffer.from('{ "event_type": "test" }');
  const signature='sha256='+createHmac('sha256','channel-fixture').update(body).digest('hex');
  try {
@@ -1413,8 +1413,12 @@ test('MoonAI 1.1 webhook authenticates the original body and refuses the legacy 
   assert.doesNotThrow(()=>verifyMoonChatWebhook({'x-moonai-signature':signature},body));
   assert.throws(()=>verifyMoonChatWebhook({'x-moonai-signature':signature},Buffer.from('{"event_type":"test"}')));
   assert.throws(()=>verifyMoonChatWebhook({'x-moonai-token':'legacy-fixture'},body));
+  env.moonAiStagedWebhookKey='staged-fixture';
+  const staged='sha256='+createHmac('sha256','staged-fixture').update(body).digest('hex');
+  assert.throws(()=>verifyMoonChatWebhook({'x-moonai-signature':staged},body));
   env.moonAiChannelUrl='https://core.mooonai.com/api/v1/channels/api/messages';
   assert.doesNotThrow(()=>verifyMoonChatWebhook({'x-moonai-token':'legacy-fixture'},body));
+  assert.equal(verifyMoonChatWebhook({'x-moonai-signature':staged},body),'staged');
  }finally{Object.assign(env,previous);}
 });
 
