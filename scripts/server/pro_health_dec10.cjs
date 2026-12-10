@@ -5,25 +5,22 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,max:1});
  try{
   await c.query('BEGIN READ ONLY');
   await c.query("SET LOCAL statement_timeout='12s'");
-  const recent=(await c.query(`
-   SELECT COUNT(*)::int total,
-    COUNT(*) FILTER(WHERE http_status BETWEEN 200 AND 299)::int ok,
-    COUNT(*) FILTER(WHERE http_status>=500)::int server_errors,
-    COUNT(*) FILTER(WHERE http_status BETWEEN 400 AND 499)::int client_errors,
-    ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms))::int p95_ms
-   FROM tech_events WHERE started_at>NOW()-INTERVAL '1 hour' AND source='server'
-   AND (user_role='cleaner' OR action ~ '/cleaner/')`)).rows[0];
-  const issues=(await c.query(`
-   SELECT CASE WHEN http_status>=500 THEN 'server' ELSE 'client' END AS kind,http_status,
-    CASE WHEN error_code ~ '^[a-z0-9_]{1,60}$' THEN error_code ELSE NULL END AS code,
-    COUNT(*)::int count,MAX(started_at) last_seen
-   FROM tech_events WHERE started_at>NOW()-INTERVAL '1 hour' AND source='server'
-    AND (user_role='cleaner' OR action ~ '/cleaner/') AND http_status>=400
-   GROUP BY 1,2,3 ORDER BY count DESC LIMIT 12`)).rows;
-  const auth=(await c.query(`
-   SELECT http_status,COUNT(*)::int count FROM tech_events
-   WHERE started_at>NOW()-INTERVAL '1 hour' AND source='server' AND action ~ '/auth/(otp|request-otp|verify-otp|refresh)'
-   GROUP BY http_status ORDER BY count DESC LIMIT 15`)).rows;
-  console.log(JSON.stringify({recent,issues,auth}));
+  const rows=(await c.query(`
+   SELECT u.status,p.verification_status,u.is_phone_verified,u.last_login_at,
+     (SELECT COUNT(*)::int FROM device_tokens d WHERE d.user_id=u.id AND d.enabled) active_devices,
+     (SELECT MAX(e.started_at) FROM tech_events e WHERE e.user_id=u.id AND e.source='server') last_api,
+     (SELECT COALESCE(json_agg(q),'[]'::json) FROM (
+      SELECT e.started_at,e.http_status,
+       CASE WHEN e.action ~ '^(GET|POST|PATCH) /[a-zA-Z_:/-]{1,100}$' THEN e.action END AS route,
+       CASE WHEN e.error_code ~ '^[a-z0-9_]{1,60}$' THEN e.error_code END AS code,
+       e.platform
+      FROM tech_events e WHERE e.user_id=u.id AND e.source='server'
+       AND e.started_at>NOW()-INTERVAL '2 days' ORDER BY e.started_at DESC LIMIT 15
+     ) q) recent,
+     (SELECT COUNT(*)::int FROM service_orders o WHERE o.scheduled_date=(NOW() AT TIME ZONE 'Asia/Almaty')::date AND domly_order_has_cleaner(o.id,u.id) AND o.status NOT IN ('cancelled','completed')) today_orders
+   FROM app_users u LEFT JOIN cleaner_profiles p ON p.user_id=u.id
+   WHERE u.role='cleaner' AND u.deleted_at IS NULL AND lower(u.full_name) LIKE '%татьян%'
+  `)).rows;
+  console.log(JSON.stringify({matches:rows.length,profiles:rows.length===1?rows:[]}));
  }finally{await c.query('ROLLBACK');c.release();await pool.end();}
 })().catch(error=>{console.error(error.code || error.name);process.exitCode=1;});
