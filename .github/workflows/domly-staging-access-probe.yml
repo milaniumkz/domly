@@ -1,0 +1,53 @@
+name: DomLY dedicated AI Lab access preflight
+on:
+  push:
+    branches: [support/domly-ai-lab-staging-access]
+    paths: [.github/workflows/domly-staging-access-probe.yml]
+permissions:
+  contents: read
+concurrency:
+  group: domly-dedicated-ai-lab-access
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'milaniumkz/domly' && github.ref == 'refs/heads/support/domly-ai-lab-staging-access'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Observe only prerequisites for a separate staging account
+        shell: bash
+        env:
+          STAGE_BRIDGE_HOST: ${{ secrets.VPS_HOST }}
+          STAGE_BRIDGE_USER: ${{ secrets.VPS_USER }}
+          STAGE_BRIDGE_SSH: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          STAGE_BRIDGE_HOSTKEYS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          creds="$(mktemp -d)"
+          trap 'rm -rf -- "$creds"' EXIT
+          test -n "$STAGE_BRIDGE_SSH"; test -n "$STAGE_BRIDGE_HOSTKEYS"
+          printf '%s' "$STAGE_BRIDGE_SSH" | base64 -d >"$creds/id"
+          printf '%s\n' "$STAGE_BRIDGE_HOSTKEYS" >"$creds/hosts"
+          ssh -o BatchMode=yes -o ConnectTimeout=12 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$creds/hosts" -i "$creds/id" \
+            "$STAGE_BRIDGE_USER@$STAGE_BRIDGE_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          printf 'arch='; uname -m
+          printf 'ram_available_mib='; awk '/^MemAvailable:/{printf "%d\n",$2/1024}' /proc/meminfo
+          printf 'disk_available_mib='; df -Pm /opt | awk 'END {print $4}'
+          printf 'logical_cpus='; getconf _NPROCESSORS_ONLN
+          printf 'cgroups_v2='; if test -f /sys/fs/cgroup/cgroup.controllers; then echo yes; else echo no; fi
+          printf 'privileged_bootstrap_available='; if test "$(id -u)" = 0 || sudo -n true >/dev/null 2>&1; then echo yes; else echo no; fi
+          for capability in dockerd-rootless-setuptool.sh newuidmap newgidmap useradd loginctl docker ssh-keygen; do
+            if command -v "$capability" >/dev/null 2>&1; then printf '%s=present\n' "$capability"; else printf '%s=absent\n' "$capability"; fi
+          done
+          for spec in /opt/domly-ai-lab-staging /usr/local/libexec/domly-ai-lab-staging; do
+            if test -e "$spec" || test -L "$spec"; then printf '%s=present\n' "$spec"; else printf '%s=absent\n' "$spec"; fi
+          done
+          if getent passwd domlylab >/dev/null; then echo dedicated_account=present; else echo dedicated_account=absent; fi
+          if ss -ltnH 'sport = :18473' | grep -q .; then echo staging_port=occupied; else echo staging_port=available; fi
+          test "$(curl -fsS --max-time 10 https://domly.kz/ready | python3 -c 'import json,sys;print(json.load(sys.stdin).get("ok") is True)')" = True
+          echo production-readiness-ok
+          REMOTE
