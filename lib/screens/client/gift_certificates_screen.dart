@@ -443,9 +443,13 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                                   ? null
                                   : box.localToGlobal(Offset.zero) & box.size;
                               await Share.share(
-                                'Вам подарили сертификат DomLY на ${_amount(gift['amount'])}. '
-                                'Войдите по номеру ${gift['recipient_phone']} и подтвердите площадь. '
-                                'https://domly.kz/api/v1/gifts/open/$id',
+                                'Вам подарили сертификат DomLY на ${_amount(gift['amount'])}!\n\n'
+                                '1. Установите DomLY или откройте приложение, если оно уже установлено.\n'
+                                '2. Зарегистрируйтесь или войдите по номеру ${gift['recipient_phone']}.\n'
+                                '3. Добавьте адрес и подтвердите площадь. Подарочный баланс можно использовать на уборку и допуслуги.\n\n'
+                                'Открыть подарок\nhttps://domly.kz/api/v1/gifts/open/$id\n\n'
+                                'App Store (iPhone)\nhttps://apps.apple.com/kz/app/domly-kz/id6789061543\n\n'
+                                'Google Play (Android)\nhttps://play.google.com/store/apps/details?id=com.domly.customer',
                                 sharePositionOrigin: origin,
                               );
                             }),
