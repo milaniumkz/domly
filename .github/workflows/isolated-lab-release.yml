@@ -5,6 +5,7 @@ on:
     paths: [.github/workflows/isolated-lab-release.yml]
 permissions:
   contents: read
+  checks: write
 concurrency:
   group: domly-isolated-ai-lab
   cancel-in-progress: false
@@ -64,9 +65,15 @@ jobs:
           scp -i ~/.ssh/lab-key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST:/opt/domly-ai-lab/deployment-20261211/server.pem" lab-server-public.pem
           openssl x509 -in lab-server-public.pem -noout -fingerprint -sha256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: domly-ai-lab-server-public-certificate
-          path: lab-server-public.pem
-          retention-days: 1
-          if-no-files-found: error
+      - name: Record the public encryption certificate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY_CERT' | gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --silent
+          import json, os, pathlib
+          print(json.dumps({'name':'AI Lab public release certificate','head_sha':os.environ['GITHUB_SHA'],
+              'status':'completed','conclusion':'success','output':{
+              'title':'Public encryption certificate for the isolated server',
+              'summary':pathlib.Path('lab-server-public.pem').read_text()}}))
+          PY_CERT
