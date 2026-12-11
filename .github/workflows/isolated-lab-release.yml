@@ -1,0 +1,72 @@
+name: Verify isolated AI Lab and issue a deployment certificate
+on:
+  push:
+    branches: [deploy/isolated-ai-lab-20261211]
+    paths: [.github/workflows/isolated-lab-release.yml]
+permissions:
+  contents: read
+concurrency:
+  group: domly-isolated-ai-lab
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Verify the isolated target and export only the public certificate
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          install -d -m 700 ~/.ssh
+          printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/lab-key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/lab-key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          lab=/opt/domly-ai-lab
+          test "$(realpath "$lab")" = "$lab"
+          test "$(realpath "$lab/data")" = "$lab/data"
+          test -f "$lab/config.env"
+          container=domly-ai-lab
+          test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
+          docker inspect "$container" | python3 -c '
+          import json,sys
+          c=json.load(sys.stdin)[0]
+          assert c["Name"]=="/domly-ai-lab"
+          assert c["HostConfig"]["PortBindings"]=={"18090/tcp":[{"HostIp":"127.0.0.1","HostPort":"18090"}]}
+          assert sorted((m["Source"],m["Destination"],m["RW"]) for m in c["Mounts"])==[
+              ("/opt/domly-ai-lab/data","/data",True),
+              ("/opt/domly-ai-lab/models","/models",False),
+              ("/opt/domly-ai-lab/runtime","/runtime",False)]
+          assert set(c["NetworkSettings"]["Networks"])=={"domly-ai-lab-web"}
+          print("isolated container, local port, network and mounts verified")
+          print("previous_image_id="+c["Image"])
+          '
+          test "$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' domly-ai-lab-web | sed '/^$/d')" = "$container"
+          curl -fsS --max-time 12 http://127.0.0.1:18090/health | python3 -c 'import sys,json;x=json.load(sys.stdin);assert x.get("ok") and x.get("isolated") is True'
+          curl -fsS --max-time 12 https://domly.kz/ready | python3 -c 'import sys,json;assert json.load(sys.stdin).get("ok") is True'
+          install -d -m 700 "$lab/deployment-20261211"
+          dest="$lab/deployment-20261211"
+          test "$(realpath "$dest")" = "$dest"
+          if ! test -f "$dest/server.pem"; then
+            openssl req -x509 -newkey rsa:3072 -nodes -days 2 -subj /CN=DomLY-AI-Lab-Deployment \
+              -keyout "$dest/server.key" -out "$dest/server.pem" >/dev/null 2>&1
+          fi
+          chmod 600 "$dest/server.key"
+          echo prior_lab_and_production_ready
+          REMOTE
+          scp -i ~/.ssh/lab-key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST:/opt/domly-ai-lab/deployment-20261211/server.pem" lab-server-public.pem
+          openssl x509 -in lab-server-public.pem -noout -fingerprint -sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: domly-ai-lab-server-public-certificate
+          path: lab-server-public.pem
+          retention-days: 1
+          if-no-files-found: error
