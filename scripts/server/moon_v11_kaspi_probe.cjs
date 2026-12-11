@@ -5,7 +5,7 @@ const marker = 'moonai-v11-live-test-20261211-cancel';
 async function main() {
   const report = await pool.query(`
     SELECT p.numeric_id,p.status,p.paid_at,p.applied_at,p.created_at,
-      COALESCE((SELECT json_agg(json_build_object('status',c.status,'resolution',c.resolution,'samePayment',c.payment_id=p.id,'time',c.received_at) ORDER BY c.received_at)
+      COALESCE((SELECT json_agg(json_build_object('status',c.status,'resolution',c.resolution,'samePayment',c.payment_id=p.id,'time',c.received_at,'eventTime',c.event_time,'reason',c.payload->>'reviewReason','hasPaymentId',c.payload ? 'paymentId','paymentIdMatches',c.payload->>'paymentId'=p.id::text,'reportedPaymentNumber',(SELECT s.numeric_id FROM payments s WHERE s.id::text=c.payload->>'paymentId')) ORDER BY c.received_at)
        FROM moon_ai_payment_callbacks c WHERE c.phone=regexp_replace(p.invoice_phone,'[^0-9]','','g') AND c.amount=p.amount
        AND c.received_at>=p.created_at), '[]'::json) callbacks,
       COALESCE((SELECT json_agg(json_build_object('status',e.status,'type',e.event_type,'time',e.created_at))
