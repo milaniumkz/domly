@@ -1,0 +1,129 @@
+name: Bootstrap restricted DomLY AI Lab access
+on:
+  push:
+    branches: [support/domly-ai-lab-staging-access]
+    paths: [.github/workflows/domly-staging-access-bootstrap.yml]
+permissions:
+  contents: read
+concurrency:
+  group: domly-dedicated-ai-lab-access
+  cancel-in-progress: false
+jobs:
+  add-staging-access:
+    if: github.repository == 'milaniumkz/domly' && github.ref == 'refs/heads/support/domly-ai-lab-staging-access'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Create an isolated inbox without starting any service
+        shell: bash
+        env:
+          STAGE_BRIDGE_HOST: ${{ secrets.VPS_HOST }}
+          STAGE_BRIDGE_USER: ${{ secrets.VPS_USER }}
+          STAGE_BRIDGE_SSH: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          STAGE_BRIDGE_HOSTKEYS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          creds="$(mktemp -d)"
+          trap 'rm -rf -- "$creds"' EXIT
+          test -n "$STAGE_BRIDGE_SSH"; test -n "$STAGE_BRIDGE_HOSTKEYS"
+          printf '%s' "$STAGE_BRIDGE_SSH" | base64 -d >"$creds/id"
+          printf '%s\n' "$STAGE_BRIDGE_HOSTKEYS" >"$creds/hosts"
+          python3 - "$STAGE_BRIDGE_HOST" <<'VERIFY_HOST'
+          import socket,sys
+          def ips(host): return {r[4][0] for r in socket.getaddrinfo(host,22,socket.AF_INET,socket.SOCK_STREAM)}
+          relay=ips(sys.argv[1])
+          if len(relay)!=1 or relay!=ips('domly.kz'):
+              raise SystemExit('The existing trusted SSH target is not the single public DomLY host')
+          print('existing SSH target matches DomLY hostname')
+          VERIFY_HOST
+          ssh -o BatchMode=yes -o ConnectTimeout=12 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$creds/hosts" -i "$creds/id" "$STAGE_BRIDGE_USER@$STAGE_BRIDGE_HOST" \
+            'if [ "$(id -u)" = 0 ]; then exec /bin/bash -se; else exec sudo -n /bin/bash -se; fi' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          root=/opt/domly-ai-lab-staging
+          bin=/usr/local/libexec/domly-ai-lab-staging
+          acct=domlylab
+          [[ "$(readlink -f /opt)" == /opt ]]
+          [[ "$(readlink -f /usr/local)" == /usr/local ]]
+          [[ "$(readlink -f /usr/local/libexec)" == /usr/local/libexec ]]
+          ! getent passwd "$acct" >/dev/null
+          ! getent group "$acct" >/dev/null
+          [[ ! -e "$root" && ! -L "$root" && ! -e "$bin" && ! -L "$bin" ]]
+          if ss -ltnH 'sport = :18473' | grep -q .; then exit 21; fi
+          test -r /etc/ssh/ssh_host_ed25519_key.pub
+          test -x /usr/bin/python3
+          test "$(curl -fsS --max-time 10 https://domly.kz/ready | python3 -c 'import json,sys; print(json.load(sys.stdin).get("ok") is True)')" = True
+          useradd -M -U -d "$root/home" -s /bin/bash "$acct"
+          install -d -m 0755 -o root -g root "$root" "$root/home" "$root/home/.ssh" "$bin"
+          install -d -m 0700 -o "$acct" -g "$acct" "$root/inbox"
+          cat >"$bin/ssh-stage" <<'GATE'
+          #!/bin/bash
+          set -euo pipefail
+          exec /usr/bin/timeout --signal=TERM 120s /usr/bin/python3 -I /usr/local/libexec/domly-ai-lab-staging/inbox.py
+          GATE
+          cat >"$bin/inbox.py" <<'PYTHON'
+          import fcntl, hashlib, json, os, pathlib, re, shutil, stat, sys
+          os.umask(0o077)
+          root = pathlib.Path('/opt/domly-ai-lab-staging/inbox')
+          if root.resolve() != root or root.stat().st_uid != os.getuid():
+              raise SystemExit('unexpected inbox ownership')
+          command = os.environ.get('SSH_ORIGINAL_COMMAND', '')
+          if command == 'check-stage':
+              print(json.dumps({'ok': True, 'scope': 'domly-ai-lab-staging',
+                                'inbox': True, 'deployment': False}))
+              sys.exit(0)
+          m = re.fullmatch(r'put-bundle ([a-f0-9]{40}) ([a-f0-9]{64}) ([1-9][0-9]{0,8})', command)
+          if not m:
+              raise SystemExit('command not permitted')
+          revision, checksum, size_text = m.groups()
+          size = int(size_text)
+          if size > 268435456 or shutil.disk_usage(root).free < size + 4294967296:
+              raise SystemExit('staging upload exceeds limits')
+          with (root / '.lock').open('a') as lock:
+              fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+              target = root / (revision + '.tar.gz')
+              if target.exists() or target.is_symlink():
+                  raise SystemExit('immutable release already exists')
+              if len(list(root.glob('*.tar.gz'))) >= 2:
+                  raise SystemExit('staging inbox is full')
+              part = root / '.incoming.part'
+              if part.exists() or part.is_symlink():
+                  if not stat.S_ISREG(part.lstat().st_mode):
+                      raise SystemExit('invalid staging temporary file')
+                  part.unlink()
+              digest = hashlib.sha256()
+              try:
+                  remaining = size
+                  with part.open('xb') as out:
+                      while remaining:
+                          data = sys.stdin.buffer.read(min(1048576, remaining))
+                          if not data:
+                              raise SystemExit('truncated release')
+                          out.write(data)
+                          digest.update(data)
+                          remaining -= len(data)
+                  if sys.stdin.buffer.read(1) or digest.hexdigest() != checksum:
+                      raise SystemExit('staging release signature mismatch')
+                  part.rename(target)
+              finally:
+                  if part.exists():
+                      part.unlink()
+              print(json.dumps({'stored': True, 'revision': revision,
+                                'sha256': checksum, 'bytes': size,
+                                'activated': False}))
+          PYTHON
+          chmod 0755 "$bin/ssh-stage"
+          chmod 0644 "$bin/inbox.py"
+          cat >"$root/home/.ssh/authorized_keys" <<'PUBLIC_KEY_ONLY'
+          restrict,command="/usr/local/libexec/domly-ai-lab-staging/ssh-stage" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDnrYZ68Kb633fpeomruMtLBsUJE453XGk2RKYCDSr2m domly-ai-lab-staging-github
+          PUBLIC_KEY_ONLY
+          chmod 0644 "$root/home/.ssh/authorized_keys"
+          sudo -u "$acct" SSH_ORIGINAL_COMMAND=check-stage "$bin/ssh-stage"
+          if sudo -u "$acct" SSH_ORIGINAL_COMMAND='id' "$bin/ssh-stage" >/dev/null 2>&1; then exit 22; fi
+          printf 'NEW_LAB_ED25519_FINGERPRINT='; ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 | awk '{print $2}'
+          test "$(curl -fsS --max-time 10 https://domly.kz/ready | python3 -c 'import json,sys; print(json.load(sys.stdin).get("ok") is True)')" = True
+          echo working-domly-readiness-ok
+          REMOTE
