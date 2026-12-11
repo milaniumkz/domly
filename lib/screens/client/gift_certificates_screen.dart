@@ -1,0 +1,662 @@
+import 'dart:math';
+
+import 'package:file_saver/file_saver.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../../services/backend_api_service.dart';
+import '../../ui/domly_ui.dart';
+import '../common/kaspi_invoice_request_dialog.dart';
+import 'online_payment_view.dart';
+
+String _amount(Object? value) {
+  final digits = '${value ?? 0}';
+  return '${digits.replaceAllMapped(RegExp(r'(?<=\d)(?=(\d{3})+$)'), (_) => ' ')} ₸';
+}
+
+Future<bool> giftPurchasesAvailable() => BackendApiService.instance
+    .getMap('/gifts/config', authenticated: false)
+    .then((data) => data['enabled'] == true)
+    .catchError((Object _) => false);
+
+class GiftEntryButton extends StatelessWidget {
+  const GiftEntryButton(
+      {super.key, required this.available, this.banner = false});
+
+  final Future<bool> available;
+  final bool banner;
+
+  @override
+  Widget build(BuildContext context) {
+    void open() => Navigator.pushNamed(context, '/client/gifts');
+    return FutureBuilder<bool>(
+      future: available,
+      builder: (context, snapshot) {
+        if (snapshot.data != true) return const SizedBox.shrink();
+        if (!banner)
+          return Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: DomlyPrimaryButton(
+                icon: Icons.card_giftcard,
+                label: 'Подарить уборку',
+                onPressed: open),
+          );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Material(
+            color: const Color(0xff286049),
+            borderRadius: BorderRadius.circular(20),
+            child: InkWell(
+              onTap: open,
+              borderRadius: BorderRadius.circular(20),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(children: [
+                  const Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text('Подарите близким уборку',
+                            style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white)),
+                        SizedBox(height: 6),
+                        Text('Сертификат от 1 ₸ до 1 000 000 ₸',
+                            style: TextStyle(color: Colors.white)),
+                        SizedBox(height: 10),
+                        Text('Как это работает  ›',
+                            style: TextStyle(color: Color(0xffffd5a9))),
+                      ])),
+                  const SizedBox(width: 12),
+                  Image.asset('assets/seasonal/gift_purchase_qr.png',
+                      width: 61,
+                      semanticLabel: 'QR-код страницы подарочного сертификата'),
+                ]),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class GiftCertificatesScreen extends StatefulWidget {
+  const GiftCertificatesScreen({super.key, this.openGift});
+
+  final String? openGift;
+
+  @override
+  State<GiftCertificatesScreen> createState() => _GiftCertificatesScreenState();
+}
+
+class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
+  final _api = BackendApiService.instance;
+  final _amountInput = TextEditingController();
+  final _phoneInput = TextEditingController();
+  Map<String, dynamic> _gifts = {};
+  bool _enabled = false;
+  bool _onlineAvailable = false;
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+  String? _fingerprint;
+  String? _requestKey;
+
+  List<Map<String, dynamic>> _items(String key) =>
+      (_gifts[key] as List? ?? []).whereType<Map<String, dynamic>>().toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    try {
+      await _reload();
+      final matches =
+          _items('received').where((gift) => gift['id'] == widget.openGift);
+      if (mounted && matches.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _showGift(matches.first);
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _reload() async {
+    final config = await _api.getMap('/gifts/config', authenticated: false);
+    final gifts = await _api.getMap('/gifts/my');
+    if (!mounted) return;
+    setState(() {
+      _enabled = config['enabled'] == true;
+      _onlineAvailable = config['online'] == true;
+      _gifts = gifts;
+      _error = null;
+    });
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _purchase() async {
+    final amount = int.tryParse(_amountInput.text);
+    final phone = _phoneInput.text.trim();
+    final digits = phone.replaceAll(RegExp(r'\D'), '');
+    if (amount == null ||
+        amount < 1 ||
+        amount > 1000000 ||
+        !RegExp(r'^(?:[78])?\d{10}$').hasMatch(digits)) {
+      throw const FormatException(
+          'Проверьте номер получателя и сумму от 1 до 1 000 000 ₸.');
+    }
+    final fingerprint = '$amount:$phone';
+    if (_fingerprint != fingerprint) {
+      _fingerprint = fingerprint;
+      _requestKey = List.generate(
+          20,
+          (_) => Random.secure()
+              .nextInt(256)
+              .toRadixString(16)
+              .padLeft(2, '0')).join();
+    }
+    await _api.postMap('/gifts', body: {
+      'amount': amount,
+      'recipientPhone': phone,
+      'idempotencyKey': _requestKey,
+    });
+    _fingerprint = null;
+    _amountInput.clear();
+    _phoneInput.clear();
+    await _reload();
+  }
+
+  Future<void> _pay(Map<String, dynamic> gift, {required bool online}) async {
+    final paymentId = gift['payment_id'];
+    if (online) {
+      final payment = await _api.postMap('/payments/$paymentId/bcc-session');
+      final html = payment['paymentHtml']?.toString() ?? '';
+      if (html.isNotEmpty && mounted) {
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (context) => Scaffold(
+            appBar: AppBar(title: const Text('Оплата сертификата')),
+            body: OnlinePaymentView(
+                html: html,
+                baseUrl: payment['actionUrl']?.toString(),
+                onReturned: () {
+                  if (context.mounted) Navigator.of(context).pop();
+                }),
+          ),
+        ));
+      }
+    } else {
+      final phone = await showKaspiInvoiceRequestDialog(context);
+      if (phone == null) return;
+      await _api.postMap('/payments/$paymentId/kaspi-invoice',
+          body: {'invoicePhone': phone});
+    }
+    await _refreshGift(gift['id']);
+  }
+
+  Future<void> _refreshGift(Object? id) async {
+    await _api.postMap('/gifts/$id/refresh-payment');
+    await _reload();
+  }
+
+  Future<void> _download(Object? id) async {
+    final bytes = await _api.getBytes('/gifts/$id/pdf');
+    if (kIsWeb) {
+      await FileSaver.instance.saveFile(
+        name: 'DomLY-certificate',
+        bytes: bytes,
+        ext: 'pdf',
+        mimeType: MimeType.pdf,
+      );
+    } else {
+      final saved = await FileSaver.instance.saveAs(
+        name: 'DomLY-certificate',
+        bytes: bytes,
+        ext: 'pdf',
+        mimeType: MimeType.pdf,
+      );
+      if (saved == null) return;
+    }
+    if (mounted)
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Сертификат сохранён')));
+  }
+
+  Future<void> _showGift(Map<String, dynamic> gift) async {
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _GiftReveal(
+        amount: gift['amount'],
+        onContinue: () => Navigator.pop(dialogContext, true),
+      ),
+    );
+    if (open != true || !mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Подарочный сертификат'),
+        content: SizedBox(
+            width: 390,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              _GiftCover(amount: gift['amount']),
+              const SizedBox(height: 12),
+              Text(gift['redeemed_at'] == null
+                  ? 'Подтвердите площадь, чтобы использовать подарок на уборку и допуслуги.'
+                  : 'Подарок активирован. Остаток доступен при оплате уборки и допуслуг.'),
+            ])),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, 'pdf'),
+              child: const Text('Скачать PDF')),
+          if (gift['redeemed_at'] == null)
+            FilledButton(
+                onPressed: () => Navigator.pop(context, 'redeem'),
+                child: const Text('Активировать')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'pdf') await _run(() => _download(gift['id']));
+    if (action == 'redeem') await _run(() => _redeem(gift));
+  }
+
+  Future<void> _redeem(Map<String, dynamic> gift) async {
+    try {
+      await _api.postMap('/gifts/${gift['id']}/redeem');
+      await _reload();
+    } on BackendApiException catch (error) {
+      if (error.code != 'gift_area_required' || !mounted) rethrow;
+      final open = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+                title: const Text('Подтвердите площадь'),
+                content: Text(error.message),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Позже')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('Подтвердить')),
+                ],
+              ));
+      if (open == true && mounted)
+        await Navigator.pushNamed(context, '/client/area-confirmation');
+    }
+  }
+
+  @override
+  void dispose() {
+    _amountInput.dispose();
+    _phoneInput.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Подарочные сертификаты'), actions: [
+          IconButton(
+              onPressed: _busy ? null : () => _run(_reload),
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Обновить')
+        ]),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (_error != null) Text(_error!),
+                  if (_enabled) ...[
+                    TextField(
+                        controller: _phoneInput,
+                        keyboardType: TextInputType.phone,
+                        autofillHints: const [AutofillHints.telephoneNumber],
+                        decoration: const InputDecoration(
+                            labelText: 'Номер получателя')),
+                    const SizedBox(height: 8),
+                    TextField(
+                        controller: _amountInput,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(7)
+                        ],
+                        decoration: const InputDecoration(
+                            labelText: 'От 1 до 1 000 000 ₸')),
+                    const SizedBox(height: 8),
+                    const Text(
+                        'После оплаты отправьте сертификат получателю. Для активации ему нужно подтвердить площадь.'),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                        onPressed: _busy ? null : () => _run(_purchase),
+                        child: const Text('Создать сертификат')),
+                  ],
+                  if (_items('received').isNotEmpty ||
+                      (_gifts['balance'] as num? ?? 0) > 0)
+                    ListTile(
+                        title: const Text('Подарочный баланс'),
+                        trailing: Text(_amount(_gifts['balance'])),
+                        subtitle: const Text(
+                            'Применяется при оплате уборки и допуслуг')),
+                  for (final gift in _items('received'))
+                    Card(
+                        child: ListTile(
+                      title: Text('Вам подарили ${_amount(gift['amount'])}'),
+                      subtitle: Text(gift['redeemed_at'] == null
+                          ? 'Готов к активации'
+                          : 'Активирован'),
+                      onTap: () => _showGift(gift),
+                      trailing: gift['redeemed_at'] != null
+                          ? IconButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _run(() => _download(gift['id'])),
+                              icon: const Icon(Icons.download),
+                              tooltip: 'Скачать сертификат')
+                          : TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _run(() => _redeem(gift)),
+                              child: const Text('Активировать')),
+                    )),
+                  for (final gift in _items('sent')) _sentGift(gift),
+                ],
+              ),
+      );
+
+  Widget _sentGift(Map<String, dynamic> gift) {
+    final id = gift['id'];
+    final issued = gift['issued_at'] != null && gift['status'] == 'paid';
+    return Card(
+        child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${_amount(gift['amount'])} · ${gift['recipient_phone']}'),
+        Wrap(spacing: 8, children: [
+          if (!issued && gift['status'] == 'pending') ...[
+            if (gift['provider'] != 'bcc')
+              TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() => _pay(gift, online: false)),
+                  child: const Text('Выставить счёт Kaspi')),
+            if (_onlineAvailable)
+              TextButton(
+                  onPressed:
+                      _busy ? null : () => _run(() => _pay(gift, online: true)),
+                  child: const Text('Оплатить онлайн')),
+          ],
+          if (!issued &&
+              ['pending', 'invoice_requested', 'paid'].contains(gift['status']))
+            TextButton(
+                onPressed: _busy ? null : () => _run(() => _refreshGift(id)),
+                child: const Text('Проверить оплату')),
+          if (['cancelled', 'rejected', 'refunded'].contains(gift['status']))
+            const Text('Платёж закрыт'),
+          if (issued && gift['registered'] == true) ...[
+            if (gift['sent_at'] != null)
+              const Text('Сертификат отправлен')
+            else
+              FilledButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                            await _api.postMap('/gifts/$id/send');
+                            await _reload();
+                          }),
+                  child: const Text('Отправить сертификат')),
+          ] else if (issued) ...[
+            TextButton(
+                onPressed: _busy ? null : () => _run(() => _download(id)),
+                child: const Text('Скачать сертификат')),
+            Builder(
+                builder: (context) => TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() async {
+                              final box =
+                                  context.findRenderObject() as RenderBox?;
+                              final origin = box == null
+                                  ? null
+                                  : box.localToGlobal(Offset.zero) & box.size;
+                              await Share.share(
+                                'Вам подарили сертификат DomLY на ${_amount(gift['amount'])}. '
+                                'Войдите по номеру ${gift['recipient_phone']} и подтвердите площадь. '
+                                'https://domly.kz/api/v1/gifts/open/$id',
+                                sharePositionOrigin: origin,
+                              );
+                            }),
+                    child: const Text('Поделиться'))),
+          ],
+        ]),
+      ]),
+    ));
+  }
+}
+
+class _GiftReveal extends StatelessWidget {
+  const _GiftReveal({required this.amount, required this.onContinue});
+  final Object? amount;
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return Dialog.fullscreen(
+      backgroundColor: const Color(0xff0d2a22),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+            gradient: RadialGradient(
+          center: Alignment(0, -.2),
+          radius: .85,
+          colors: [Color(0xff245244), Color(0xff0a211b)],
+        )),
+        child: SafeArea(
+          child: Stack(children: [
+            Align(
+              alignment: Alignment.topRight,
+              child: IconButton(
+                tooltip: 'Закрыть',
+                icon: const Icon(Icons.close, color: Colors.white),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ),
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 52, 24, 32),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 470),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: reducedMotion ? 1 : 0, end: 1),
+                    duration: reducedMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 2900),
+                    builder: (context, time, _) {
+                      final reveal = Curves.easeOutCubic
+                          .transform(((time - .31) / .52).clamp(0, 1));
+                      final opened = Curves.easeOutCubic
+                          .transform((time / .48).clamp(0, 1));
+                      final details = Curves.easeOut
+                          .transform(((time - .62) / .30).clamp(0, 1));
+                      return Column(mainAxisSize: MainAxisSize.min, children: [
+                        const Text('ВАМ ПОДАРИЛИ',
+                            style: TextStyle(
+                                letterSpacing: 2,
+                                color: Color(0xffffd6a6),
+                                fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 9),
+                        const Text('Уют и чистоту',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: Color(0xfffff5e0), fontSize: 32)),
+                        const SizedBox(height: 10),
+                        AspectRatio(
+                            aspectRatio: 1.65,
+                            child:
+                                Stack(alignment: Alignment.center, children: [
+                              Positioned.fill(
+                                  child: CustomPaint(
+                                      painter: _GiftSparkles(reveal))),
+                              if (reveal < 1)
+                                Opacity(
+                                    opacity: 1 - reveal,
+                                    child: SizedBox(
+                                        width: 108,
+                                        height: 125,
+                                        child: Stack(
+                                          alignment: Alignment.center,
+                                          children: [
+                                            const Positioned(
+                                                bottom: 4,
+                                                child: _GiftBoxPiece(
+                                                    width: 91, height: 57)),
+                                            Positioned(
+                                                bottom: 56 + 38 * opened,
+                                                child: Transform.rotate(
+                                                    angle: -.22 * opened,
+                                                    child: const _GiftBoxPiece(
+                                                        width: 108,
+                                                        height: 18))),
+                                          ],
+                                        ))),
+                              if (reveal > 0)
+                                FractionallySizedBox(
+                                    widthFactor: .96,
+                                    child: Opacity(
+                                      opacity: reveal,
+                                      child: Transform.translate(
+                                        offset: Offset(0, 35 * (1 - reveal)),
+                                        child: Transform.scale(
+                                            scale: .76 + .24 * reveal,
+                                            child: _GiftCover(amount: amount)),
+                                      ),
+                                    )),
+                            ])),
+                        Opacity(
+                            opacity: details,
+                            child: Column(children: [
+                              Text(_amount(amount),
+                                  style: const TextStyle(
+                                      color: Color(0xffffd6a6),
+                                      fontSize: 37,
+                                      fontWeight: FontWeight.bold)),
+                              const SizedBox(height: 7),
+                              const Text('На уборку и дополнительные услуги',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: Color(0xfffff5e0))),
+                              const SizedBox(height: 25),
+                              SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton(
+                                    onPressed: details < 1 ? null : onContinue,
+                                    style: FilledButton.styleFrom(
+                                        backgroundColor:
+                                            const Color(0xffecc989),
+                                        foregroundColor:
+                                            const Color(0xff123b30),
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 16)),
+                                    child: const Text('Посмотреть сертификат'),
+                                  )),
+                            ])),
+                      ]);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _GiftCover extends StatelessWidget {
+  const _GiftCover({required this.amount});
+  final Object? amount;
+  @override
+  Widget build(BuildContext context) =>
+      LayoutBuilder(builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        return AspectRatio(
+            aspectRatio: 551 / 192,
+            child: Stack(children: [
+              Positioned.fill(
+                  child: Image.asset('assets/seasonal/gift_certificate.webp',
+                      fit: BoxFit.fill)),
+              Positioned(
+                  left: width * .06,
+                  top: width * .249,
+                  child: Text(_amount(amount),
+                      style: TextStyle(
+                          color: const Color(0xff813b26),
+                          fontSize: width * .038,
+                          fontWeight: FontWeight.bold,
+                          height: 1))),
+            ]));
+      });
+}
+
+class _GiftBoxPiece extends StatelessWidget {
+  const _GiftBoxPiece({required this.width, required this.height});
+  final double width;
+  final double height;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: width,
+        height: height,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+            color: const Color(0xff3b8b68),
+            borderRadius: BorderRadius.circular(5),
+            border: Border.all(color: const Color(0xffe1bd82))),
+        child: Container(width: 16, color: const Color(0xffe1bd82)),
+      );
+}
+
+class _GiftSparkles extends CustomPainter {
+  const _GiftSparkles(this.reveal);
+  final double reveal;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (reveal <= 0) return;
+    for (var i = 0; i < 24; i++) {
+      final angle = i * 2.39996;
+      final radius = (.26 + reveal * .70) * (65 + (i % 5) * 15);
+      final point = size.center(Offset.zero) +
+          Offset(cos(angle) * radius, sin(angle) * radius * .66);
+      final paint = Paint()
+        ..color = const Color(0xffffcf81).withValues(alpha: reveal * .85);
+      final arm = 1.5 + i % 3;
+      canvas.drawLine(point - Offset(arm, 0), point + Offset(arm, 0), paint);
+      canvas.drawLine(point - Offset(0, arm), point + Offset(0, arm), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GiftSparkles oldDelegate) => oldDelegate.reveal != reveal;
+}

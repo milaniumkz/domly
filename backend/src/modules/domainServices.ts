@@ -345,21 +345,22 @@ export class BonusService {
   async spend(userId: string, amount: number, reasonRu: string, orderId?: string, paymentId?: string, transaction?: Queryable) {
     if (amount <= 0) return null;
     const work = async (tx: Queryable) => {
-      const user = first<{ bonus_balance: string }>((await tx.query(
-        `SELECT bonus_balance FROM app_users WHERE id=$1 FOR UPDATE`,
+      const user = first<{ bonus_balance: string; gift_balance?: string }>((await tx.query(
+        `SELECT bonus_balance,gift_balance FROM app_users WHERE id=$1 FOR UPDATE`,
         [userId],
       )).rows);
       if (!user || Number(user.bonus_balance) < amount) {
         throw new ApiError(400, 'not_enough_bonuses', 'Недостаточно бонусов для оплаты.');
       }
+      const gift = Math.min(amount, Number(user.gift_balance ?? 0));
       const updated = first<{ bonus_balance: string }>((await tx.query(
-        `UPDATE app_users SET bonus_balance=bonus_balance-$2, updated_at=NOW() WHERE id=$1 RETURNING bonus_balance`,
-        [userId, amount],
+        `UPDATE app_users SET bonus_balance=bonus_balance-$2,gift_balance=gift_balance-$3, updated_at=NOW() WHERE id=$1 RETURNING bonus_balance`,
+        [userId, amount, gift],
       )).rows);
       return first((await tx.query(
-        `INSERT INTO bonus_transactions (user_id, order_id, payment_id, type, amount, balance_after, reason_ru)
-         VALUES ($1,$2,$3,'spend',$4,$5,$6) RETURNING *`,
-        [userId, orderId ?? null, paymentId ?? null, -Math.abs(amount), updated?.bonus_balance ?? 0, reasonRu],
+        `INSERT INTO bonus_transactions (user_id, order_id, payment_id, type, amount, balance_after, reason_ru,gift_amount)
+         VALUES ($1,$2,$3,'spend',$4,$5,$6,-$7::numeric) RETURNING *`,
+        [userId, orderId ?? null, paymentId ?? null, -Math.abs(amount), updated?.bonus_balance ?? 0, reasonRu,gift],
       )).rows);
     };
     return transaction ? work(transaction) : this.db.transaction(work);
@@ -368,14 +369,19 @@ export class BonusService {
   async refund(userId: string, amount: number, reasonRu: string, orderId?: string, paymentId?: string, transaction?: Queryable) {
     if (amount <= 0) return null;
     const work = async (tx: Queryable) => {
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[userId]);
+      const gift = paymentId ? Math.min(amount, Math.max(0, Number((await tx.query(
+        "SELECT COALESCE(-SUM(gift_amount),0) AS outstanding FROM bonus_transactions WHERE payment_id=$1 AND user_id=$2 AND type IN ('spend','refund')",
+        [paymentId,userId],
+      )).rows[0]?.outstanding ?? 0))) : 0;
       const updated = first<{ bonus_balance: string }>((await tx.query(
-        `UPDATE app_users SET bonus_balance=bonus_balance+$2, updated_at=NOW() WHERE id=$1 RETURNING bonus_balance`,
-        [userId, amount],
+        `UPDATE app_users SET bonus_balance=bonus_balance+$2,gift_balance=gift_balance+$3, updated_at=NOW() WHERE id=$1 RETURNING bonus_balance`,
+        [userId, amount, gift],
       )).rows);
       return first((await tx.query(
-        `INSERT INTO bonus_transactions (user_id, order_id, payment_id, type, amount, balance_after, reason_ru)
-         VALUES ($1,$2,$3,'refund',$4,$5,$6) RETURNING *`,
-        [userId, orderId ?? null, paymentId ?? null, amount, updated?.bonus_balance ?? amount, reasonRu],
+        `INSERT INTO bonus_transactions (user_id, order_id, payment_id, type, amount, balance_after, reason_ru,gift_amount)
+         VALUES ($1,$2,$3,'refund',$4,$5,$6,$7) RETURNING *`,
+        [userId, orderId ?? null, paymentId ?? null, amount, updated?.bonus_balance ?? amount, reasonRu,gift],
       )).rows);
     };
     return transaction ? work(transaction) : this.db.transaction(work);
@@ -399,17 +405,21 @@ export class PaymentService {
     payload?: Record<string, unknown>;
   }) {
     const result = await this.db.transaction(async tx => {
-      const user = first<{ bonus_balance: string }>((await tx.query(
-        `SELECT bonus_balance FROM app_users WHERE id=$1 FOR UPDATE`,
+      const user = first<{ bonus_balance: string; gift_balance?: string }>((await tx.query(
+        `SELECT bonus_balance,gift_balance FROM app_users WHERE id=$1 FOR UPDATE`,
         [input.customerId],
       )).rows);
       const referralPercent = input.applyReferralDiscount === false ? 0 : await referralDiscount(tx,input.customerId);
       const referralAmount = Math.round(input.amount * referralPercent / 100);
       input = {...input, amount: input.amount - referralAmount, payload: {...input.payload, referralDiscountPercent: referralPercent, referralDiscountAmount: referralAmount}};
       const pricing = new PricingService();
-      const split = input.useBonus
-        ? pricing.splitBonus(input.amount, input.requestedBonus ?? input.amount, Number(user?.bonus_balance ?? 0), input.maxBonusPercent ?? 50)
-        : { bonus: 0, payable: input.amount };
+      const gift = input.orderId || input.customerPackageId
+        ? Math.min(input.amount, Number(user?.gift_balance ?? 0)) : 0;
+      const ordinary = input.useBonus
+        ? pricing.splitBonus(input.amount - gift, input.requestedBonus ?? input.amount,
+          Math.max(0, Number(user?.bonus_balance ?? 0) - gift), input.maxBonusPercent ?? 50)
+        : { bonus: 0, payable: input.amount - gift };
+      const split = { bonus: gift + ordinary.bonus, payable: ordinary.payable };
       const payment = first<{ id: string }>((await tx.query(
         `INSERT INTO payments (customer_id, order_id, customer_package_id, provider, status, amount, bonus_amount, invoice_phone, payload, approval_source, approved_at, paid_at)
          VALUES ($1,$2,$3,$4,$5::payment_status,$6,$7,$8,$9,CASE WHEN $5::payment_status='paid' THEN 'bonus' END,CASE WHEN $5::payment_status='paid' THEN NOW() END,CASE WHEN $5::payment_status='paid' THEN NOW() END) RETURNING *`,
@@ -431,7 +441,7 @@ export class PaymentService {
           await tx.query(`UPDATE service_orders SET bonus_spent=bonus_spent+$2, payable_amount=$3 WHERE id=$1`, [input.orderId, split.bonus, split.payable]);
         }
       }
-      return { payment, bonusSpent: split.bonus, payableAmount: split.payable };
+      return { payment, bonusSpent: split.bonus, giftSpent: gift, payableAmount: split.payable };
     });
     await scheduleCheckoutFollowup(this.db, result.payment);
     return result;

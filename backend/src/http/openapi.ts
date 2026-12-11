@@ -31,6 +31,15 @@ export const openApiSpec = {
     },
   },
   paths: {
+    '/gifts/config': {get:{summary:'Доступность покупки подарочных сертификатов',responses:okError()}},
+    '/gifts/my': {get:{...secured('Мои отправленные и полученные сертификаты'),responses:okError()}},
+    '/gifts': {post:{...secured('Создать платёж за сертификат'),requestBody:jsonBody({amount:25000,recipientPhone:'+77000000000',idempotencyKey:'purchase-key'}),responses:okError()}},
+    '/gifts/{id}/send': {post:{...secured('Отправить купленный сертификат зарегистрированному получателю'),parameters:[path('id')],responses:okError()}},
+    '/gifts/{id}/redeem': {post:{...secured('Активировать полученный сертификат после подтверждения площади'),parameters:[path('id')],responses:okError()}},
+    '/gifts/{id}/refresh-payment': {post:{...secured('Обновить статус оплаты своего сертификата'),parameters:[path('id')],responses:okError()}},
+    '/gifts/{id}/pdf': {get:{...secured('Скачать PDF оплаченного сертификата'),parameters:[path('id')],responses:{'200':{description:'PDF сертификата'}}}},
+    '/gifts/open/{id}': {get:{summary:'Страница перехода в клиентское приложение',parameters:[path('id')],responses:{'200':{description:'Страница DomLY'}}}},
+
     '/admin/push-campaigns': {get:{...secured('История push-рассылок и обработка очереди, только администраторы'),parameters:[query('limit','20'),query('offset','0')],responses:okError()},post:{...secured('Создать рассылку: audience customer/cleaner/all, title, body, requestKey, expectedRecipients; повтор ключа не дублирует отправку'),responses:okError()}},
     '/admin/push-campaigns/preview': {post:{...secured('Проверить заголовок, текст и число получателей; уведомления не создаются'),responses:okError()}},
     '/admin/calendar/orders/{id}/transfer-candidates': {get:{...secured('Доступные уборщицы для передачи; fromCleanerId — текущая участница'),parameters:[path('id'),query('fromCleanerId','uuid')],responses:okError()}},

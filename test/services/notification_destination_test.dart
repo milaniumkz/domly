@@ -2,6 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:domly/utils/notification_destination.dart';
 
 void main() {
+  test('gift push and inbox open the paid certificate on customer surfaces',
+      () {
+    for (final payload in [
+      {'targetType': 'gift_certificate', 'targetId': 'gift-1'},
+      {'target_type': 'gift_certificate', 'target_id': 'gift-1'},
+    ]) {
+      final link = notificationDestination(payload, cleaner: false);
+      expect(link?.route, '/client/gifts');
+      expect(link?.arguments, {'gift': 'gift-1'});
+      expect(notificationDestination(payload, cleaner: true), isNull);
+    }
+  });
+
   test('bot push opens a chat by its chat ID, without creating an order', () {
     final link = notificationDestination(
         {'targetType': 'assistant_chat', 'targetId': 'chat-1'},

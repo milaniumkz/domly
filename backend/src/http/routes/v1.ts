@@ -1,3 +1,4 @@
+import { giftAccount, giftInput, giftsEnabled, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
 import {adminFinanceRouter} from './adminFinance';
 import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
@@ -96,7 +97,9 @@ export function buildV1Router(deps: {
         return {paymentHtml:existing.paymentHtml,actionUrl:existing.actionUrl,providerPayload:existing.providerPayload,
           externalOrderId:existing.externalOrderId,testMode:config.test,bccTestMode:config.test,orderId:payment.id};
       }
-      const reference=(await deps.db.query("SELECT nextval('bcc_order_reference_seq')::text AS reference")).rows[0].reference;
+      const reference = payment.payload?.kind === 'gift_certificate' && payment.external_id
+        ? payment.external_id
+        : (await deps.db.query("SELECT nextval('bcc_order_reference_seq')::text AS reference")).rows[0].reference;
       return gateway.createBccPayment({paymentId:payment.id,externalOrderId:reference,amount:result.payableAmount,
         description,clientIp:req.ip,language:req.user?.language ?? req.body.language ?? 'ru',
         mInfo:payment.payload?.mInfo,customerPhone:req.user?.phone});
@@ -395,6 +398,16 @@ export function buildV1Router(deps: {
       bonusAmount: payment.bonus_amount,
       provider: payment.provider,
     });
+    if (payment.payload?.kind === 'gift_certificate') {
+      const gift = await issueGift(deps.db, payment.id);
+      if (gift) await deps.notifications.create({
+        userId: payment.customer_id, titleRu:'Сертификат готов',
+        bodyRu:'Откройте DomLY, чтобы отправить подарочный сертификат.',
+        targetType:'gift_certificate_purchased', targetId:gift.id,
+        dedupeKey:`gift-paid-${gift.id}`,
+      });
+      return payment;
+    }
     let bookingExpired = false;
     if (payment.customer_package_id) {
       const activated = await deps.db.query(
@@ -768,13 +781,13 @@ export function buildV1Router(deps: {
     const reasonRu = String(req.body.reasonRu ?? req.body.reason ?? 'Корректировка бонусов');
     const reasonKk = req.body.reasonKk ? String(req.body.reasonKk) : null;
     const transaction = await deps.db.transaction(async (tx) => {
-      const user = first<{ bonus_balance: string }>((await tx.query(
-        `SELECT bonus_balance FROM app_users WHERE id=$1 FOR UPDATE`,
+      const user = first<{ bonus_balance: string; gift_balance: string }>((await tx.query(
+        `SELECT bonus_balance,gift_balance FROM app_users WHERE id=$1 FOR UPDATE`,
         [req.params.id],
       )).rows);
       if (!user) throw new ApiError(404, 'not_found', 'Пользователь не найден.');
       const nextBalance = Number(user.bonus_balance) + amount;
-      if (nextBalance < 0) throw new ApiError(400, 'insufficient_balance', 'Недостаточно бонусов для списания.');
+      if (nextBalance < Number(user.gift_balance)) throw new ApiError(400, 'insufficient_balance', 'Недостаточно бонусов для списания.');
       const updated = first<{ bonus_balance: string }>((await tx.query(
         `UPDATE app_users SET bonus_balance=$2, updated_at=NOW() WHERE id=$1 RETURNING bonus_balance`,
         [req.params.id, nextBalance],
@@ -893,13 +906,13 @@ export function buildV1Router(deps: {
     const reasonRu = String(req.body.reasonRu ?? req.body.reason ?? (amount < 0 ? 'Списание бонусов' : 'Начисление бонусов'));
     const reasonKk = req.body.reasonKk ? String(req.body.reasonKk) : null;
     const tx = await deps.db.transaction(async (client) => {
-      const user = first<{ bonus_balance: string }>((await client.query(
-        `SELECT bonus_balance FROM app_users WHERE id=$1 FOR UPDATE`,
+      const user = first<{ bonus_balance: string; gift_balance: string }>((await client.query(
+        `SELECT bonus_balance,gift_balance FROM app_users WHERE id=$1 FOR UPDATE`,
         [targetUserId],
       )).rows);
       if (!user) throw new ApiError(404, 'not_found', 'Пользователь не найден.');
       const nextBalance = Number(user.bonus_balance) + amount;
-      if (nextBalance < 0) throw new ApiError(400, 'insufficient_balance', 'Недостаточно бонусов.');
+      if (nextBalance < Number(user.gift_balance)) throw new ApiError(400, 'insufficient_balance', 'Недостаточно бонусов.');
       const updated = first<{ bonus_balance: string }>((await client.query(
         `UPDATE app_users SET bonus_balance=$2, updated_at=NOW() WHERE id=$1 RETURNING bonus_balance`,
         [targetUserId, nextBalance],
@@ -1841,7 +1854,7 @@ export function buildV1Router(deps: {
       "UPDATE payments SET provider=$2,invoice_phone=$3,payload=CASE WHEN payload->>'kind'='addon_edit_checkout' THEN payload||jsonb_build_object('addonCheckoutSelected',true) ELSE payload END,updated_at=NOW() WHERE id=$1 AND status='pending' RETURNING *",
       [previousPayment.id, req.body.provider ?? 'kaspi', req.body.invoicePhone ?? null],
     )).rows[0] : null;
-    if (resumed && req.body.useBonus === true) resumed = await topUpPendingBonus(deps.db,resumed.id,Number(req.body.requestedBonus ?? 0),await addonBonusPercent(deps.db,order.id)) ?? resumed;
+    if (resumed) resumed = await topUpPendingBonus(deps.db,resumed.id,req.body.useBonus === true ? Number(req.body.requestedBonus ?? 0) : 0,await addonBonusPercent(deps.db,order.id)) ?? resumed;
     const result = resumed ? {payment: resumed, payableAmount: Number(resumed.amount), bonusSpent: Number(resumed.bonus_amount)} : await deps.payments.createPayment({
       customerId: req.user!.id,
       orderId: order.id,
@@ -2900,6 +2913,83 @@ export function buildV1Router(deps: {
   router.post('/payments/:id/resume-purchase', auth(['customer']), asyncHandler(async(req,res)=>{ok(res,await resumeHomePurchase(deps.db,req.user!.id,String(req.params.id)));}));
   router.post('/payments/:id/cancel-purchase', auth(['customer']), asyncHandler(async(req,res)=>{ok(res,await cancelHomePurchase(deps.db,deps.bonuses,req.user!.id,String(req.params.id)));}));
 
+  router.get('/gifts/config', asyncHandler(async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    ok(res, { enabled: await giftsEnabled(deps.db), online: bccReady() });
+  }));
+
+  router.get('/gifts/my', auth(['customer']), asyncHandler(async (req, res) => {
+    const user = await giftAccount(deps.db, req.user!.id);
+    if (!user) { ok(res, { sent: [], received: [], balance: 0 }); return; }
+    const sent = (await deps.db.query(`SELECT g.id,g.amount,g.issued_at,p.status,p.provider,g.payment_id,g.recipient_phone,g.sent_at,
+      g.issued_at IS NOT NULL AND EXISTS (SELECT 1 FROM app_users u WHERE u.phone=g.recipient_phone AND u.role='customer'
+        AND u.is_phone_verified AND u.deleted_at IS NULL AND NOT u.store_review_only) AS registered
+      FROM gift_certificates g JOIN payments p ON p.id=g.payment_id WHERE g.purchaser_id=$1 ORDER BY g.created_at DESC`, [user.id])).rows;
+    const received = (await deps.db.query(`SELECT g.id,g.amount,g.issued_at,g.redeemed_at FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
+      WHERE g.recipient_phone=$1 AND g.issued_at IS NOT NULL AND p.status='paid'
+      AND (g.sent_at IS NOT NULL OR g.share_enabled) AND (g.recipient_id IS NULL OR g.recipient_id=$2) ORDER BY g.created_at DESC`, [user.phone,user.id])).rows;
+    ok(res, {sent, received, balance: Number(user.gift_balance)});
+  }));
+
+  router.post('/gifts', auth(['customer']), idempotent(deps.db, 'gift-purchase', {recoverPending:true}), asyncHandler(async(req,res) => {
+    const result = await idempotentTransaction(deps.db,req,async () => {
+      if (!await giftsEnabled(deps.db) || !await giftAccount(deps.db,req.user!.id)) {
+        throw new ApiError(403,'gifts_disabled','Покупка сертификатов сейчас недоступна.');
+      }
+      const { amount, phone } = giftInput(req.body);
+      const payment = (await deps.db.query(`INSERT INTO payments(customer_id,provider,status,amount,payload)
+        VALUES($1,'kaspi','pending',$2,'{"kind":"gift_certificate"}') RETURNING id`, [req.user!.id, amount])).rows[0];
+      const gift = (await deps.db.query(`INSERT INTO gift_certificates(payment_id,purchaser_id,recipient_phone,amount)
+        VALUES($1,$2,$3,$4) RETURNING id`, [payment.id,req.user!.id,phone,amount])).rows[0];
+      return {id:gift.id,payment_id:payment.id};
+    },200);
+    ok(res,result);
+  }));
+
+  router.post('/gifts/:id/send', auth(['customer']), asyncHandler(async(req,res) => {
+    if (!await giftAccount(deps.db,req.user!.id)) throw new ApiError(403,'forbidden','Нет доступа к сертификату.');
+    ok(res,await sendGift(deps.db,deps.notifications,req.user!.id,String(req.params.id)));
+  }));
+
+  router.post('/gifts/:id/redeem', auth(['customer']), asyncHandler(async(req,res) => {
+    ok(res,await redeemGift(deps.db,req.user!.id,String(req.params.id)));
+  }));
+
+  router.post('/gifts/:id/refresh-payment', auth(['customer']), asyncHandler(async(req,res) => {
+    const payment = (await deps.db.query(`SELECT p.* FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
+      WHERE g.id=$1 AND g.purchaser_id=$2`, [req.params.id,req.user!.id])).rows[0];
+    if (!payment) throw new ApiError(404,'gift_not_found','Сертификат не найден.');
+    if (payment.status==='paid') await applyPaidPayment(payment);
+    else if (payment.provider==='bcc' && payment.external_id && payment.status==='pending') {
+      const result = await reconcileBccPayment(deps.db,deps.paymentGateway,payment);
+      if (!result.testMode && result.payment.status==='paid') await applyPaidPayment(result.payment);
+    }
+    ok(res,{ refreshed:true });
+  }));
+
+  router.get('/gifts/:id/pdf', auth(['customer']), asyncHandler(async(req,res) => {
+    const user = await giftAccount(deps.db,req.user!.id);
+    const gift = user && (await deps.db.query(`SELECT g.amount,g.recipient_phone FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
+      WHERE g.id=$1 AND g.issued_at IS NOT NULL AND p.status='paid'
+      AND (g.purchaser_id=$2 OR (g.recipient_phone=$3 AND (g.sent_at IS NOT NULL OR g.share_enabled) AND (g.recipient_id IS NULL OR g.recipient_id=$2)))`,
+      [req.params.id,user.id,user.phone])).rows[0];
+    if (!gift) throw new ApiError(404,'gift_not_found','Сертификат не найден.');
+    res.set({'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="DomLY-certificate.pdf"','Cache-Control':'private, no-store'});
+    res.send(Buffer.from(await renderGiftCertificate(gift.amount,gift.recipient_phone)));
+  }));
+
+  router.get('/gifts/open/:id', asyncHandler(async(req,res) => {
+    const id=String(req.params.id);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new ApiError(404,'gift_not_found','Сертификат не найден.');
+    res.set({'Cache-Control':'no-store','Content-Type':'text/html; charset=utf-8'});
+    res.send(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Подарок DomLY</title><style>body{font:17px system-ui;background:#eff7f1;color:#183b31;max-width:32rem;margin:12vh auto;padding:24px}a{display:block;margin:14px 0;color:#205740}</style>
+      <h1>Вам подарили уборку</h1><p>Войдите в DomLY по номеру, указанному отправителем. Подарок будет доступен в разделе «Подарочные сертификаты».</p>
+      <a href="https://domly.kz/customer/#/client/gifts?gift=${id}">Открыть в браузере</a>
+      <a href="domly://customer/#/client/gifts?gift=${id}">Открыть в приложении</a><a href="https://apps.apple.com/kz/app/domly-kz/id6789061543">App Store</a>
+      <a href="https://play.google.com/store/apps/details?id=com.domly.customer">Google Play</a></html>`);
+  }));
+
   router.post('/payments/:id/kaspi-invoice', auth(['customer', 'admin', 'superadmin']), asyncHandler(async (req, res) => {
     const payment = first((await deps.db.query(
       `SELECT * FROM payments WHERE id=$1 AND (customer_id=$2 OR $3::boolean)
@@ -2917,6 +3007,7 @@ export function buildV1Router(deps: {
       `UPDATE payments
        SET provider='kaspi', invoice_phone=$2, status='invoice_requested', invoice_requested_at=COALESCE(invoice_requested_at,NOW()), updated_at=NOW()
        WHERE id=$1 AND status IN ('pending','invoice_requested')
+       AND (payload->>'kind' IS DISTINCT FROM 'gift_certificate' OR provider<>'bcc')
        AND ($3=FALSE OR status='pending' OR regexp_replace(invoice_phone,'[^0-9]','','g')=regexp_replace($2,'[^0-9]','','g'))
        RETURNING *`,
       [req.params.id, phone, env.moonAiEnabled],
@@ -2938,29 +3029,31 @@ export function buildV1Router(deps: {
 
   router.post('/payments/:id/bcc-session', auth(['customer']), asyncHandler(async (req, res) => {
     if (!bccReady()) throw new ApiError(503, 'online_payment_unavailable', 'Онлайн-оплата пока недоступна. Выберите Kaspi.kz.');
-    const payment = first((await deps.db.query(
-      `SELECT * FROM payments WHERE id=$1 AND customer_id=$2
-       AND NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id=payments.customer_id AND u.store_review_only)`,
-      [req.params.id, req.user!.id],
-    )).rows);
-    if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
-    if ((payment as any).status === 'paid') {
-      ok(res, { payment, alreadyPaid: true });
-      return;
-    }
-    const updated = first((await deps.db.query(
-      `UPDATE payments SET provider='bcc',
-         payload=CASE WHEN payload->>'kind'='addon_edit_checkout' THEN payload||jsonb_build_object('addonCheckoutSelected',true) ELSE payload END,
-         updated_at=NOW()
-       WHERE id=$1 AND status IN ('pending','invoice_requested')
-         AND (provider<>'kaspi' OR status<>'invoice_requested')
-       RETURNING *`,
-      [req.params.id],
-    )).rows);
-    if (!updated) throw new ApiError(400, 'invalid_payment_status', 'По этому платежу нельзя открыть онлайн-оплату.');
-    const provider = await initConfiguredPayment(deps.paymentGateway, { payment: updated, payableAmount: Number((updated as any).amount) }, req, 'Оплата DomLY');
-    if (provider) await updatePaymentProviderPayload(deps.db, String(req.params.id), provider);
-    ok(res, { payment: updated, ...provider });
+    const data = await deps.db.atomic(async () => {
+      const payment = first((await deps.db.query(
+        `SELECT * FROM payments WHERE id=$1 AND customer_id=$2
+         AND NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id=payments.customer_id AND u.store_review_only)`,
+        [req.params.id, req.user!.id],
+      )).rows);
+      if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
+      if ((payment as any).status === 'paid') {
+        return { payment, alreadyPaid: true };
+      }
+      const updated = first((await deps.db.query(
+        `UPDATE payments SET provider='bcc',
+           payload=CASE WHEN payload->>'kind'='addon_edit_checkout' THEN payload||jsonb_build_object('addonCheckoutSelected',true) ELSE payload END,
+           updated_at=NOW()
+         WHERE id=$1 AND status IN ('pending','invoice_requested')
+           AND (provider<>'kaspi' OR status<>'invoice_requested')
+         RETURNING *`,
+        [req.params.id],
+      )).rows);
+      if (!updated) throw new ApiError(400, 'invalid_payment_status', 'По этому платежу нельзя открыть онлайн-оплату.');
+      const provider = await initConfiguredPayment(deps.paymentGateway, { payment: updated, payableAmount: Number((updated as any).amount) }, req, 'Оплата DomLY');
+      if (provider) await updatePaymentProviderPayload(deps.db, String(req.params.id), provider);
+      return { payment: updated, ...provider };
+    });
+    ok(res, data);
   }));
 
   router.post('/payments/:id/status-check', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
@@ -3002,6 +3095,9 @@ export function buildV1Router(deps: {
       payload: any;
     }>((await deps.db.query(`SELECT * FROM payments WHERE id=$1`, [req.params.id])).rows);
     if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
+    if (payment.payload?.kind === 'gift_certificate') {
+      throw new ApiError(409,'gift_refund_unavailable','Возврат подарочного сертификата требует проверки остатка подарка.');
+    }
     if (!['paid', 'pending', 'invoice_requested'].includes(payment.status)) {
       throw new ApiError(400, 'invalid_payment_status', 'Этот платёж нельзя вернуть в текущем статусе.');
     }
@@ -3167,15 +3263,18 @@ export function buildV1Router(deps: {
   const returnFromBcc=asyncHandler(async (req,res)=>{
     guestWriteLimit(req);
     const id=String(req.query.paymentId ?? req.body?.paymentId ?? '');
+    let giftPayment = false;
     if (/^[a-f0-9-]{36}$/i.test(id)) {
       const payment=first<any>((await deps.db.query("SELECT * FROM payments WHERE id=$1 AND provider='bcc'",[id])).rows);
       if (payment) {
+        giftPayment = payment.payload?.kind === 'gift_certificate';
         try { await checkBccAndNotify(payment); }
         catch (_) { await recordAudit('payment.bcc.return_check_failed','payment',payment.id,{testMode:bccConfig().test}); }
       }
     }
     const target=new URL(env.bccReturnUrl || 'https://domly.kz/customer/#/client/payment-history');
     target.searchParams.set('bcc_return','1');
+    if (giftPayment) target.hash='/client/gifts';
     res.redirect(303,target.toString());
   });
   router.get('/payments/bcc/return',returnFromBcc);

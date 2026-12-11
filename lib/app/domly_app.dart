@@ -1,3 +1,4 @@
+import '../screens/client/gift_certificates_screen.dart';
 import 'route_parameters.dart';
 import '../ui/customer_new_year.dart';
 import '../ui/required_password_change.dart';
@@ -159,10 +160,14 @@ class _DomlyAppState extends State<DomlyApp> {
     }
     if (!mounted) return;
     _bootRequestedRoute = route;
-    _navigatorKey.currentState?.pushNamed(route, arguments: {
+    final arguments = {
       ...uri.queryParameters,
       ...Uri.tryParse(uri.fragment)?.queryParameters ?? {}
-    });
+    };
+    if (route == '/client/gifts') {
+      _bootRequestedSettings = RouteSettings(name: route, arguments: arguments);
+    }
+    _navigatorKey.currentState?.pushNamed(route, arguments: arguments);
   }
 
   @override
@@ -195,7 +200,15 @@ class _DomlyAppState extends State<DomlyApp> {
         _navigatorKey.currentState?.pushNamed('/assistant');
         return;
       }
-      if (!authController.isAuthenticated) return;
+      if (!authController.isAuthenticated) {
+        final gift = notificationDestination(payload, cleaner: config.flavor == AppFlavor.pro);
+        if (!config.adminSurface && gift?.route == '/client/gifts') {
+          _bootRequestedRoute = gift!.route;
+          _bootRequestedSettings = RouteSettings(name: gift.route, arguments: gift.arguments);
+          _navigatorKey.currentState?.pushNamed(gift.route, arguments: gift.arguments);
+        }
+        return;
+      }
       final type = (payload['targetType'] ?? payload['target_type'] ?? payload['type'] ?? '').toString();
       if (config.adminSurface) {
         final targetRoute = adminNotificationRoute(payload);
@@ -1175,6 +1188,7 @@ class _DomlyAppState extends State<DomlyApp> {
       if (config.flavor == AppFlavor.customer &&
           access == _RouteAccess.customer &&
           settings.name != '/client/profile' &&
+          settings.name != '/client/gifts' &&
           settings.name != '/client/training-order') {
         return _CustomerAddressGate(child: visibleChild);
       }
@@ -1203,6 +1217,7 @@ class _DomlyAppState extends State<DomlyApp> {
       case '/client/calculator':
       case '/client/bonus':
       case '/client/orders':
+      case '/client/gifts':
       case '/client/payment-history':
       case '/client/online-payment':
       case '/client/profile':
@@ -1335,6 +1350,11 @@ class _DomlyAppState extends State<DomlyApp> {
         return const OrdersScreen();
       case '/client/online-payment':
         return OnlinePaymentScreen.fromArgs(settings.arguments);
+      case '/client/gifts':
+        final arguments = settings.arguments;
+        return GiftCertificatesScreen(
+          openGift: arguments is Map ? arguments['gift']?.toString() : null,
+        );
       case '/client/payment-history':
         return const PaymentHistoryScreen();
       case '/client/profile':

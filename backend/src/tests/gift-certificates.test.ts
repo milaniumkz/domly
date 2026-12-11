@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomInt, randomUUID} from 'node:crypto';
+import {PDFDocument} from 'pdf-lib';
+import express from 'express';
+import {AddressInfo} from 'node:net';
+import {signAccessToken} from '../common/auth';
+import {errorHandler} from '../common/api';
+import {buildV1Router} from '../http/routes/v1';
+import {confirmArea} from '../modules/areaVerification';
+import {Database} from '../infrastructure/db/Database';
+import {giftInput, giftsEnabled, issueGift, redeemGift, renderGiftCertificate, sendGift} from '../modules/giftCertificates';
+import {BonusService, NotificationService, PaymentService} from '../modules/domainServices';
+
+test('gift certificate amount boundaries and the printable template', async () => {
+  for (const amount of [1, 1000000]) {
+    const gift = giftInput({amount, recipientPhone: '8 700 900 98 76'});
+    assert.equal(gift.phone, '+77009009876');
+    const pdf = await PDFDocument.load(await renderGiftCertificate(gift.amount,gift.phone));
+    assert.equal(pdf.getPageCount(),1);
+  }
+  for (const amount of [0, 1.1, '100', 1000001]) {
+    assert.throws(() => giftInput({amount,recipientPhone:'87009009876'}), {code:'invalid_gift_amount'});
+  }
+  assert.throws(() => giftInput({amount:1,recipientPhone:'1'}), {code:'invalid_gift_phone'});
+});
+
+test('purchase issue, recipient restrictions, push dedupe and balance recovery in PostgreSQL',
+  {skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL}, async () => {
+  const db = new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
+  const users = [randomUUID(),randomUUID(),randomUUID()];
+  const phone = '+77' + randomInt(100000000,999999999);
+  const payment = randomUUID(), gift = randomUUID();
+  const notifications = new NotificationService(db,{} as any);
+  const bonuses = new BonusService(db);
+  try {
+    assert.equal(await giftsEnabled(db),false);
+    for (const [i,id] of users.entries()) await db.query(
+      "INSERT INTO app_users(id,phone,role,is_phone_verified) VALUES($1,$2,'customer',TRUE)",
+      [id, i===1 ? phone : 'gift-test-'+id]);
+    await db.query("INSERT INTO payments(id,customer_id,provider,status,amount) VALUES($1,$2,'kaspi','paid',10000)",[payment,users[0]]);
+    await db.query('INSERT INTO gift_certificates(id,payment_id,purchaser_id,recipient_phone,amount) VALUES($1,$2,$3,$4,10000)',[gift,payment,users[0],phone]);
+    await assert.rejects(sendGift(db,notifications,users[0],gift),{code:'gift_recipient_unavailable'});
+    await issueGift(db,payment);
+    await issueGift(db,payment);
+    await assert.rejects(redeemGift(db,users[1],gift),{code:'gift_not_found'});
+    await assert.rejects(sendGift(db,notifications,users[2],gift),{code:'gift_recipient_unavailable'});
+    await Promise.all([sendGift(db,notifications,users[0],gift),sendGift(db,notifications,users[0],gift)]);
+    assert.equal((await db.query('SELECT id FROM notifications WHERE user_id=$1 AND target_id=$2',[users[1],gift])).rows.length,1);
+    await assert.rejects(redeemGift(db,users[2],gift),{code:'gift_not_found'});
+    await assert.rejects(redeemGift(db,users[1],gift),{code:'gift_area_required'});
+    await db.query("INSERT INTO customer_addresses(user_id,city,street,house,verified_area) VALUES($1,'Астана','Тест','1',50)",[users[1]]);
+    const redemptions = await Promise.all([redeemGift(db,users[1],gift),redeemGift(db,users[1],gift)]);
+    assert.deepEqual(redemptions,[{balance:10000},{balance:10000}]);
+    await bonuses.spend(users[1],3000,'Тест',undefined,payment);
+    await bonuses.refund(users[1],3000,'Тест',undefined,payment);
+    const balance = (await db.query('SELECT bonus_balance,gift_balance FROM app_users WHERE id=$1',[users[1]])).rows[0];
+    assert.deepEqual(balance,{bonus_balance:'10000.00',gift_balance:'10000.00'});
+  } finally {
+    await db.query('DELETE FROM gift_certificates WHERE id=$1',[gift]);
+    await db.query('DELETE FROM bonus_transactions WHERE user_id=ANY($1::uuid[])',[users]);
+    await db.query('DELETE FROM payments WHERE id=$1',[payment]);
+    await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[users]);
+    await db.close();
+  }
+});
+
+test('gift checkout can be switched on and a shareable purchase activates after address approval',
+  {skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL}, async () => {
+  const db = new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
+  const buyer = randomUUID(), recipient = randomUUID(), admin = randomUUID();
+  const phone = '+77' + randomInt(100000000,999999999);
+  const notifications = new NotificationService(db,{} as any);
+  const payments = new PaymentService(db,new BonusService(db));
+  const app = express();
+  app.use(express.json(),buildV1Router({db,notifications,payments} as any),errorHandler);
+  const server = app.listen(0,'127.0.0.1');
+  await new Promise<void>(resolve=>server.once('listening',resolve));
+  const address = server.address() as AddressInfo;
+  const request = (path:string,user=buyer,body?:object) => fetch('http://127.0.0.1:'+address.port+path,{
+    method:body ? 'POST' : 'GET',
+    headers:{Authorization:'Bearer '+signAccessToken({id:user,phone:'fixture',role:user===admin?'superadmin':'customer'}),'Content-Type':'application/json'},
+    ...(body?{body:JSON.stringify(body)}:{}),
+  });
+  try {
+    for (const id of [buyer,admin]) await db.query(
+      "INSERT INTO app_users(id,phone,role,is_phone_verified) VALUES($1,$2,$3,TRUE)",
+      [id,'gift-http-'+id,id===admin?'superadmin':'customer']);
+    const input = {amount:5000,recipientPhone:phone};
+    assert.equal((await request('/gifts',buyer,input)).status,403);
+    assert.equal((await request('/admin/settings',admin,{key:'giftCertificatesEnabled',value:true})).status,200);
+    const body = {...input,idempotencyKey:'gift-http-'+buyer};
+    const first = (await (await request('/gifts',buyer,body)).json() as any).data;
+    const duplicate = (await (await request('/gifts',buyer,body)).json() as any).data;
+    assert.deepEqual(first,duplicate);
+    assert.equal((await request('/gifts/'+first.id+'/pdf')).status,404);
+    assert.equal((await request('/payments/'+first.payment_id+'/confirm',admin,{})).status,200);
+    const pdf = await request('/gifts/'+first.id+'/pdf');
+    assert.equal(pdf.headers.get('content-type'),'application/pdf');
+    assert.equal((await PDFDocument.load(await pdf.arrayBuffer())).getPageCount(),1);
+    const before = (await (await request('/gifts/my')).json() as any).data.sent[0];
+    assert.equal(before.registered,false);
+    await db.query("INSERT INTO app_users(id,phone,role,is_phone_verified) VALUES($1,$2,'customer',TRUE)",[recipient,phone]);
+    const home = (await db.query("INSERT INTO customer_addresses(user_id,city,street,house) VALUES($1,'Астана','Тест','1') RETURNING id",[recipient])).rows[0];
+    await db.atomic(async()=>confirmArea(db,recipient,home.id,60));
+    const after = (await (await request('/gifts/my',recipient)).json() as any).data;
+    assert.equal(after.balance,5000);
+    assert.ok(after.received[0].redeemed_at);
+    const referral = (await db.query('SELECT inviter_id FROM user_referrals WHERE customer_id=$1',[recipient])).rows[0];
+    assert.equal(referral.inviter_id,buyer);
+    assert.equal((await request('/admin/settings',admin,{key:'giftCertificatesEnabled',value:false})).status,200);
+    assert.equal((await request('/gifts',buyer,input)).status,403);
+    assert.equal((await request('/gifts/'+first.id+'/pdf',recipient)).status,200);
+  } finally {
+    await db.query("DELETE FROM app_settings WHERE key='giftCertificatesEnabled'");
+    await db.query('DELETE FROM user_referrals WHERE customer_id=$1',[recipient]);
+    await db.query('DELETE FROM gift_certificates WHERE purchaser_id=$1',[buyer]);
+    await db.query('DELETE FROM bonus_transactions WHERE user_id=$1',[recipient]);
+    await db.query('DELETE FROM payments WHERE customer_id=$1',[buyer]);
+    try {
+      await db.query('DELETE FROM audit_logs WHERE actor_id=$1',[admin]);
+      await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[[buyer,recipient,admin]]);
+    } finally {
+      await new Promise<void>(resolve=>server.close(()=>resolve()));
+      await db.close();
+    }
+  }
+});
