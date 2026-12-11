@@ -1,0 +1,71 @@
+name: DomLY test AI Lab cutover preflight
+on:
+  push:
+    branches: [support/domly-ai-lab-staging-access]
+    paths: [.github/workflows/domly-staging-cutover-preflight.yml]
+permissions:
+  contents: read
+concurrency:
+  group: domly-dedicated-ai-lab-access
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'milaniumkz/domly' && github.ref == 'refs/heads/support/domly-ai-lab-staging-access'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Inspect only the isolated AI Lab deployment contract
+        shell: bash
+        env:
+          STAGE_BRIDGE_HOST: ${{ secrets.VPS_HOST }}
+          STAGE_BRIDGE_USER: ${{ secrets.VPS_USER }}
+          STAGE_BRIDGE_SSH: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          STAGE_BRIDGE_HOSTKEYS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          creds="$(mktemp -d)"
+          trap 'rm -rf -- "$creds"' EXIT
+          test -n "$STAGE_BRIDGE_SSH"; test -n "$STAGE_BRIDGE_HOSTKEYS"
+          printf '%s' "$STAGE_BRIDGE_SSH" | base64 -d >"$creds/id"
+          printf '%s\n' "$STAGE_BRIDGE_HOSTKEYS" >"$creds/hosts"
+          ssh -o BatchMode=yes -o ConnectTimeout=12 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$creds/hosts" -i "$creds/id" \
+            "$STAGE_BRIDGE_USER@$STAGE_BRIDGE_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          if test "$(id -u)" != 0; then exec_cmd=(sudo -n); else exec_cmd=(); fi
+          "${exec_cmd[@]}" docker inspect --type container domly-ai-lab | python3 -c '
+          import json, pathlib, re, sys
+          d=json.load(sys.stdin)[0]
+          keys=[x.partition("=")[0] for x in d["Config"]["Env"]]
+          assert d["Name"]=="/domly-ai-lab" and d["State"]["Running"], "expected old test AI Lab not found"
+          assert d["HostConfig"]["PortBindings"]=={"18090/tcp":[{"HostIp":"127.0.0.1","HostPort":"18090"}]}, "unexpected test binding"
+          assert re.fullmatch(r"[0-9a-f]{64}", d["Id"]), "invalid old id"
+          m=d["Mounts"]
+          assert all(x["Type"]=="bind" and pathlib.PurePosixPath(x["Source"]).is_relative_to("/opt/domly-ai-lab") for x in m), "test mount outside dedicated paths"
+          known=["LAB_PASSWORD_SHA256","LAB_PUBLIC_CHAT","LAB_ALLOW_LIVE_ACTIONS","LAB_SECURE_COOKIES","LAB_COOKIE_PATH","LAB_BASE_PATH","LAB_EMBED_MODE","LAB_CATALOG_DATA","LAB_DATA","LAB_RUNTIME","LAB_MODELS","LAB_HOST","LAB_PORT","LAB_MODEL_CTX","LAB_MODEL","LAB_ASR","LAB_ASR_MODEL","LAB_ASR_LANG","LAB_MODEL_PATH","LAB_LLM_HOST","LAB_LLM_PORT","LAB_THREADS"]
+          fields=dict(id=d["Id"],image=d["Image"],image_reference=d["Config"]["Image"],user=d["Config"]["User"],mounts=[{k:x[k] for k in ("Source","Destination","RW")} for x in m],restart=d["HostConfig"]["RestartPolicy"]["Name"], memory_bytes=d["HostConfig"]["Memory"], nano_cpus=d["HostConfig"]["NanoCpus"],cpu_quota=d["HostConfig"]["CpuQuota"],cpu_period=d["HostConfig"]["CpuPeriod"],pids=d["HostConfig"]["PidsLimit"],safe_env_names=[k for k in known if k in keys], other_lab_env_count=len([x for x in keys if x.startswith("LAB_") and x not in known]),readonly_root=d["HostConfig"]["ReadonlyRootfs"])
+          print(json.dumps(fields))
+          '
+          "${exec_cmd[@]}" python3 - <<'PREFLIGHT'
+          import json, os, pathlib, stat, shutil
+          base=pathlib.Path('/opt/domly-ai-lab')
+          assert base.resolve()==base
+          for name in ('data','models','runtime'):
+              p=base/name
+              print(name+'_dedicated='+str(p.is_dir() and p.resolve()==p))
+          staging=pathlib.Path('/opt/domly-ai-lab-staging')
+          assert staging.resolve()==staging
+          archive=staging/'inbox'/'5063be5ca76dd2dbf8f6c7ac800ebdd12d6450d0.tar.gz'
+          if archive.exists() and not archive.is_symlink():
+              print('candidate_archive_bytes='+str(archive.stat().st_size))
+          else:
+              print('candidate_archive_not_present')
+          print('staging_free_mib='+str(shutil.disk_usage(staging).free//1048576))
+          PREFLIGHT
+          printf 'ram_available_mib='; awk '/^MemAvailable:/{printf "%d\n",$2/1024}' /proc/meminfo
+          test "$(curl -fsS --max-time 10 https://domly.kz/ready | python3 -c 'import json,sys;print(json.load(sys.stdin).get("ok") is True)')" = True
+          test "$(curl -fsS --max-time 10 https://domly.kz/ai-lab/health | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("ok") is True and d.get("isolated") is True and not d.get("revision"))')" = True
+          echo old_lab_and_public_ready_ok
+          REMOTE
