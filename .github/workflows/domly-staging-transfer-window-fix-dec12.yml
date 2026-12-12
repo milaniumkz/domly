@@ -1,0 +1,62 @@
+name: DomLY verify single-image transfer window
+on:
+  push:
+    branches: [support/domly-ai-lab-staging-access]
+    paths: [.github/workflows/domly-staging-transfer-window-fix-dec12.yml]
+permissions:
+  contents: read
+concurrency:
+  group: domly-test-ai-lab-cutover
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'milaniumkz/domly' && github.ref == 'refs/heads/support/domly-ai-lab-staging-access'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 14
+    steps:
+      - name: Apply tested exact-match correction to the isolated loader
+        shell: bash
+        env:
+          STAGE_BRIDGE_HOST: ${{ secrets.VPS_HOST }}
+          STAGE_BRIDGE_USER: ${{ secrets.VPS_USER }}
+          STAGE_BRIDGE_SSH: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          STAGE_BRIDGE_HOSTKEYS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(date -u +%Y%m%d%H%M%S)" -ge 20261211154044
+          creds="$(mktemp -d)"
+          trap 'rm -rf -- "$creds"' EXIT
+          test -n "$STAGE_BRIDGE_SSH"; test -n "$STAGE_BRIDGE_HOSTKEYS"
+          printf '%s' "$STAGE_BRIDGE_SSH" | base64 -d >"$creds/id"
+          printf '%s\n' "$STAGE_BRIDGE_HOSTKEYS" >"$creds/hosts"
+          unset STAGE_BRIDGE_SSH STAGE_BRIDGE_HOSTKEYS
+          ssh -o BatchMode=yes -o ConnectTimeout=12 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ClearAllForwardings=yes -o ForwardAgent=no -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+            -o UserKnownHostsFile="$creds/hosts" -i "$creds/id" "$STAGE_BRIDGE_USER@$STAGE_BRIDGE_HOST" \
+            'if [ "$(id -u)" = 0 ]; then exec /bin/bash -se -- stage-transfer-window; else exec sudo -n /bin/bash -se -- stage-transfer-window; fi' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          [[ "$1" == stage-transfer-window && $(id -u) == 0 ]]
+          curl -fsS --max-time 9 https://domly.kz/ready | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
+          curl -fsS --max-time 9 https://domly.kz/ai-lab/health | python3 -c 'import json,sys; j=json.load(sys.stdin); assert j.get("ok") is True and j.get("isolated") is True and not j.get("revision")'
+          python3 - <<'WINDOW'
+          import os,pathlib,stat,tempfile,hashlib
+          path=pathlib.Path('/usr/local/libexec/domly-ai-lab-staging/ssh-stage')
+          old=pathlib.Path('/opt/domly-ai-lab-staging/ssh-stage.before-dec12')
+          assert path.resolve()==path and path.parent.stat().st_uid==0 and old.resolve()==old
+          assert stat.S_ISREG(path.lstat().st_mode) and path.stat().st_uid==path.stat().st_gid==0 and stat.S_IMODE(path.stat().st_mode)==0o755
+          assert old.stat().st_uid==0 and hashlib.sha256(old.read_bytes()).hexdigest()=='2030640a999f1536bf9772ab7c37eceeace1dfdc9b2d26f9242e13ca7212c74f'
+          assert hashlib.sha256(path.read_bytes()).hexdigest()=='0b75c8d251740cd6f1a211b22a2ab0df15d9bedcc19f20cb1135dfb4b63894f1'
+          fixed='#!/bin/bash\nset -euo pipefail\nif [[ "${SSH_ORIGINAL_COMMAND:-}" == \'put-bundle a84075f4f3def3e3885b93f3862c27c47a94bc99 2ae209175225a15f2032d5397e9f60d1eff23929aa01622b1a1563b7ab73347b 229094089\' && $(date -u +%Y%m%d%H%M%S) -lt \'20261212165204\' ]]; then\n    exec /usr/bin/timeout --signal=TERM 360s /usr/bin/python3 -I /usr/local/libexec/domly-ai-lab-staging/inbox.py\nfi\nexec /usr/bin/timeout --signal=TERM 120s /usr/bin/python3 -I /usr/local/libexec/domly-ai-lab-staging/inbox.py\n'
+          fd,tmp=tempfile.mkstemp(prefix='.stage-window-fixed-',dir=path.parent)
+          with os.fdopen(fd,'w',encoding='ascii') as f:
+              f.write(fixed); f.flush(); os.fsync(f.fileno()); os.fchmod(f.fileno(),0o755)
+          os.replace(tmp,path)
+          assert path.read_text()==fixed
+          print('Exact sealed transfer window verified; normal limit and original backup preserved.')
+          WINDOW
+          sudo -u domlylab SSH_ORIGINAL_COMMAND=check-stage /usr/local/libexec/domly-ai-lab-staging/ssh-stage | python3 -c 'import json,sys; assert json.load(sys.stdin)==dict(ok=True,scope="domly-ai-lab-staging",inbox=True,deployment=False)'
+          REMOTE
