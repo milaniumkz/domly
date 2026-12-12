@@ -1,0 +1,398 @@
+name: DomLY Dec12 verified source and layer cutover
+on:
+  push:
+    branches: [support/domly-ai-lab-staging-access]
+    paths: [.github/workflows/domly-staging-cutover-dec12-source-v3.yml]
+permissions:
+  contents: read
+concurrency:
+  group: domly-test-ai-lab-cutover
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'milaniumkz/domly' && github.ref == 'refs/heads/support/domly-ai-lab-staging-access'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 14
+    steps:
+      - name: Replace only the confirmed synthetic AI Lab
+        shell: bash
+        env:
+          STAGE_BRIDGE_HOST: ${{ secrets.VPS_HOST }}
+          STAGE_BRIDGE_USER: ${{ secrets.VPS_USER }}
+          STAGE_BRIDGE_SSH: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          STAGE_BRIDGE_HOSTKEYS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(date -u +%Y%m%d%H%M%S)" -ge 20261211154044
+          creds="$(mktemp -d)"
+          trap 'rm -rf -- "$creds"' EXIT
+          test -n "$STAGE_BRIDGE_SSH"; test -n "$STAGE_BRIDGE_HOSTKEYS"
+          printf '%s' "$STAGE_BRIDGE_SSH" | base64 -d >"$creds/id"
+          printf '%s\n' "$STAGE_BRIDGE_HOSTKEYS" >"$creds/hosts"
+          unset STAGE_BRIDGE_SSH STAGE_BRIDGE_HOSTKEYS
+          ssh -o BatchMode=yes -o ConnectTimeout=12 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ClearAllForwardings=yes -o ForwardAgent=no -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+            -o UserKnownHostsFile="$creds/hosts" -i "$creds/id" "$STAGE_BRIDGE_USER@$STAGE_BRIDGE_HOST" \
+            'if [ "$(id -u)" = 0 ]; then exec /bin/bash -se -- stage-cutover; else exec sudo -n /bin/bash -se -- stage-cutover; fi' <<'REMOTE'
+          #!/usr/bin/env bash
+          # Single-use replacement of the DomLY synthetic AI Lab only.
+          # Templates must be populated from the sealed artifact and verified old runner.
+          set -euo pipefail
+          umask 077
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          trap 'printf "Isolated test deployment gate failed at script line %s.\n" "$LINENO" >&2' ERR
+          readonly cutoff=20261211154044
+          [[ $(date -u +%Y%m%d%H%M%S) -ge $cutoff ]] || { echo 'Too early: old test run must finish first.' >&2; exit 31; }
+          [[ ${1:-} == stage-cutover ]] || exit 32
+          [[ $(id -u) == 0 ]] || exit 33
+          
+          readonly revision='a84075f4f3def3e3885b93f3862c27c47a94bc99' digest='59a04482a543b59afb604443e1a3ff8fa391504bf695457ee815ceae41499f57' bytes='192192'
+          readonly soak_confirmed='20261212162030'
+          [[ $revision =~ ^[a-f0-9]{40}$ && $digest =~ ^[a-f0-9]{64}$ && $bytes =~ ^[1-9][0-9]{5,6}$ ]] || exit 34
+          [[ $soak_confirmed =~ ^[0-9]{14}$ && $soak_confirmed -ge $cutoff && $soak_confirmed -le $(date -u +%Y%m%d%H%M%S) ]] || exit 35
+          readonly base=/opt/domly-ai-lab-staging src=/opt/domly-ai-lab
+          readonly new=domly-ai-lab-staging catalog=domly-ai-lab-staging-catalog
+          readonly base_revision=5063be5ca76dd2dbf8f6c7ac800ebdd12d6450d0
+          readonly image="domly-ai-lab-qa:${base_revision:0:12}"
+          readonly url=https://domly.kz local_url=http://127.0.0.1:18090
+          for dir in "$base" "$src" "$src/data" "$src/models" "$src/runtime" "$base/inbox"; do
+              [[ -d $dir && $(realpath -- "$dir") == "$dir" ]] || exit 36
+          done
+          [[ $(stat -c '%u' "$base") == 0 ]] || exit 37
+          exec 9>"$base/.cutover.lock"; flock -n 9
+          # Restore the original restricted staging upload timeout now that this artifact arrived.
+          python3 - "$base" <<'RESTORE_GATE'
+          import hashlib,os,stat,pathlib,sys,tempfile
+          base=pathlib.Path(sys.argv[1]); path=pathlib.Path('/usr/local/libexec/domly-ai-lab-staging/ssh-stage')
+          assert path.resolve()==path and path.parent.stat().st_uid==0
+          previous=base/'ssh-stage.before-dec12'
+          for f in [path,previous]:
+              info=f.lstat()
+              assert stat.S_ISREG(info.st_mode) and info.st_uid==0 and info.st_gid==0
+          before=previous.read_bytes()
+          assert hashlib.sha256(before).hexdigest()=='2030640a999f1536bf9772ab7c37eceeace1dfdc9b2d26f9242e13ca7212c74f'
+          current=hashlib.sha256(path.read_bytes()).hexdigest()
+          if current!='2030640a999f1536bf9772ab7c37eceeace1dfdc9b2d26f9242e13ca7212c74f':
+              assert current=='a74a05e2b4cd5e39b465374b8eaad3160921d258602b4a6d41d71803c7287112'
+              fd,tmp=tempfile.mkstemp(prefix='.stage-restore-',dir=path.parent)
+              with os.fdopen(fd,'wb') as f:
+                  f.write(before); f.flush(); os.fsync(f.fileno()); os.fchmod(f.fileno(),0o755)
+              os.replace(tmp,path)
+          assert path.read_bytes()==before
+          print('Original restricted staging command window restored.')
+          RESTORE_GATE
+          if docker container inspect "$new" >/dev/null 2>&1 || docker container inspect "$catalog" >/dev/null 2>&1; then
+              echo 'A staged lab instance already exists; no changes made.' >&2; exit 38
+          fi
+          run=$(mktemp -d "$base/cutover.XXXXXXXX")
+          readonly run
+          old_id=$(docker inspect --type container domly-ai-lab --format '{{.Id}}')
+          [[ $old_id == b84f9316d28026e7ee39fda2cf6917d063f0c7dd1726edafa22c393b04971fb9 ]] || exit 42
+          [[ $(docker inspect "$old_id" --format '{{.Image}}') == sha256:08a77a1bc6a42f8d09be794871ee6c54ce518e1050b4a58a09c9b567d7b1f347 ]] || exit 42
+          readonly old_id
+          [[ $old_id =~ ^[a-f0-9]{64}$ ]]
+          public_ready() {
+              for endpoint in /ready /customer/ /admin/; do
+                  local code
+                  code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$url$endpoint") || return 1
+                  [[ $code == 200 ]] || return 1
+              done
+              curl -fsS --max-time 10 "$url/ready" | python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True'
+          }
+          health() {
+              local address=$1 expected=$2
+              curl -fsS --max-time 10 "$address" | python3 -c '
+          import json,sys
+          v=json.load(sys.stdin)
+          assert v.get("ok") is True and v.get("isolated") is True
+          assert (v.get("revision") or "-")==sys.argv[1]
+          ' "$expected"
+          }
+          wait_healthy() {
+              local address=$1 expected=$2 n=$3
+              for ((i=0;i<n;i++)); do health "$address" "$expected" 2>/dev/null && return 0; sleep 4; done
+              return 1
+          }
+          
+          # Use open(no-follow), a root-only copy, and validate the independent sealed checksum
+          # before giving the archive to Docker. Never load project or customer data.
+          python3 - "$base/inbox/$revision.tar.gz" "$run/source.tar.gz" "$digest" "$bytes" <<'ARCHIVE'
+          import hashlib, os, stat, sys
+          src,dst,digest,n=sys.argv[1:]; n=int(n)
+          with os.fdopen(os.open(src, os.O_RDONLY | os.O_NOFOLLOW),'rb') as r:
+              s=os.fstat(r.fileno())
+              assert stat.S_ISREG(s.st_mode) and s.st_size==n and 0<n<=268435456
+              h=hashlib.sha256()
+              with open(dst,'xb') as w:
+                  for chunk in iter(lambda:r.read(1048576),b''):
+                      h.update(chunk); w.write(chunk)
+              assert h.hexdigest()==digest and os.stat(dst).st_size==n
+          ARCHIVE
+          
+          # Validate the live test-only container. Save only the test auth hash and metadata
+          # to a protected staging directory; never print its config or export real credentials.
+          docker inspect "$old_id" | python3 -c '
+          import json,pathlib,re,sys
+          d=json.load(sys.stdin)[0]; a,b=d["Config"],d["HostConfig"]
+          assert d["Name"]=="/domly-ai-lab" and d["State"]["Running"]
+          assert a["Image"]=="domly-ai-lab:local" and a["User"]=="10001:10001"
+          assert d["Image"]=="sha256:08a77a1bc6a42f8d09be794871ee6c54ce518e1050b4a58a09c9b567d7b1f347" 
+          assert b["PortBindings"]=={"18090/tcp":[{"HostIp":"127.0.0.1","HostPort":"18090"}]}
+          assert b["Memory"]==2306867200 and b["NanoCpus"]==800000000 and b["PidsLimit"]==128 and b["ReadonlyRootfs"]
+          assert {(x["Type"],x["Source"],x["Destination"],x["RW"]) for x in d["Mounts"]}=={
+          ("bind","/opt/domly-ai-lab/data","/data",True),("bind","/opt/domly-ai-lab/models","/models",False),
+          ("bind","/opt/domly-ai-lab/runtime","/runtime",False)}
+          e=dict(x.split("=",1) for x in a["Env"])
+          assert re.fullmatch(r"[0-9a-f]{64}",e["LAB_PASSWORD_SHA256"])
+          assert e.get("LAB_COOKIE_PATH","/ai-lab/")=="/ai-lab/" and e.get("LAB_THREADS","1") in ("1","2")
+          assert e.get("LAB_INSECURE_LOCAL")!="1"
+          p=pathlib.Path(sys.argv[1])
+          with (p/"lab-auth.env").open("x") as f:
+              f.write("LAB_PASSWORD_SHA256="+e["LAB_PASSWORD_SHA256"]+"\nLAB_COOKIE_PATH=/ai-lab/\nLAB_THREADS=1\n")
+          with (p/"old-id.json").open("x") as f:
+              f.write(json.dumps({"id":d["Id"],"image":d["Image"],"restart":b["RestartPolicy"]["Name"]}))
+          ' "$run"
+          
+          public_ready
+          health "$local_url/health" -
+          health "$url/ai-lab/health" -
+          echo 'Verified the existing test Lab and customer/admin availability.'
+          memory_mib() { awk '/^MemAvailable:/{printf "%d\n",$2/1024}' /proc/meminfo; }
+          [[ $(memory_mib) -ge 1600 ]] || { echo "Test host memory before cutover is below the floor."; exit 43; }
+          # Reuse the already verified, archived Linux image for identical Dockerfile
+          # and package requirements. Upgrade only the read-only /app source mount.
+          archived=$(find "$base" -maxdepth 2 -type f -name "$base_revision.tar.gz" -path "$base/retired-test-image.*/*" -print)
+          [[ -n $archived && $(realpath -- "$archived") == "$archived" && $(stat -c '%u' "$(dirname "$archived")") == 0 ]]
+          [[ $(stat -c '%s' "$archived") == 234663781 ]]
+          [[ $(nice -n 15 sha256sum "$archived" | cut -d' ' -f1) == 8ca8a48de61743f71e664bfca5c0fbbcc96582f1f4049e2cfdf23b4a739de23b ]]
+          expected_config_entry=$(nice -n 15 tar -xOf "$archived" manifest.json | python3 -c '
+          import json,re,sys
+          rows=json.load(sys.stdin)
+          assert len(rows)==1 and sys.argv[1] in rows[0]["RepoTags"]
+          entry=rows[0]["Config"]
+          assert re.fullmatch(r"(?:blobs/sha256/)?[a-f0-9]{64}(?:\.json)?",entry)
+          print(entry)
+          ' "$image")
+          expected_layers=$(nice -n 15 tar -xOf "$archived" "$expected_config_entry" | python3 -c '
+          import json,re,sys
+          data=json.load(sys.stdin); layers=data["rootfs"]["diff_ids"]
+          assert data.get("os")=="linux" and 0<len(layers)<=30 and all(re.fullmatch(r"sha256:[a-f0-9]{64}",x) for x in layers)
+          print(json.dumps(layers,separators=(",",":")))
+          ')
+          docker image load -i "$archived" >/dev/null
+          image_id=$(docker image inspect "$image" --format '{{.Id}}')
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ $(docker image inspect "$image_id" --format '{{json .RootFS.Layers}}') == "$expected_layers" ]]
+          [[ $(docker image inspect "$image_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == "$base_revision" ]]
+          [[ $(docker image inspect "$image_id" --format '{{.Config.User}}') == 10001:10001 ]]
+          echo 'Prior test runtime matches the exact archived filesystem layers, revision and non-root user.'
+          # Parse and materialize regular app files only, rejecting links and traversal.
+          python3 - "$run" "$revision" <<'APP_LAYER'
+          import os,pathlib,re,stat,sys,tarfile
+          run=pathlib.Path(sys.argv[1]); revision=sys.argv[2]; dest=run/'source'
+          assert re.fullmatch('[a-f0-9]{40}',revision)
+          dest.mkdir(mode=0o700)
+          seen=set()
+          with tarfile.open(run/'source.tar.gz','r:gz') as t:
+              entries=t.getmembers()
+              assert 0<len(entries)<220 and sum(x.size for x in entries)<8_000_000
+              for item in entries:
+                  name=pathlib.PurePosixPath(item.name)
+                  assert not name.is_absolute() and name.parts[0]=='app' and '..' not in name.parts
+                  assert not any(k in {'.git','.ssh','__pycache__','exports','corpus'} or k.startswith('.env') for k in name.parts)
+                  assert name not in seen and (item.isdir() or item.isfile())
+                  seen.add(name)
+                  if len(name.parts)==1:
+                      assert item.isdir(); continue
+                  target=dest.joinpath(*name.parts[1:])
+                  if item.isdir():
+                      target.mkdir(exist_ok=True,parents=True)
+                  else:
+                      assert not target.exists() and item.size<2_000_000 and target.suffix not in {'.key','.pem','.db','.sqlite','.sqlite3'}
+                      target.parent.mkdir(exist_ok=True,parents=True)
+                      with target.open('xb') as f:
+                          f.write(t.extractfile(item).read())
+          assert all((dest/f).is_file() for f in ('launch.py','server.py','requirements.txt','Dockerfile','index.html'))
+          with (dest/'STAGING_REVISION').open('x',encoding='ascii') as f:
+              f.write(revision+'\n')
+          for root,dirs,files in os.walk(dest):
+              os.chmod(root,0o755)
+              for file in files:
+                  os.chmod(pathlib.Path(root)/file,0o644)
+          print('Sealed exact application layer validated and extracted as a read-only mount.')
+          APP_LAYER
+          chmod 0711 "$run"
+          # Confirm the base environment matches the application contract before switching.
+          base_hashes=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --pids-limit 12 --memory 96m --cpus .10 --entrypoint /bin/sh "$image_id" -ec 'cd /app && sha256sum requirements.txt Dockerfile')
+          local_hashes=$(cd "$run/source" && sha256sum requirements.txt Dockerfile)
+          [[ "$base_hashes" == "$local_hashes" ]]
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --pids-limit 48 --memory 320m --cpus .25 --tmpfs /tmp:rw,nosuid,nodev,size=120m \
+              --env LAB_DATA=/tmp/isolated-qa --mount "type=bind,src=$run/source,dst=/app,readonly" \
+              --entrypoint /bin/sh "$image_id" -ec '
+                mkdir "$LAB_DATA"; cp /app/data/knowledge.md "$LAB_DATA"
+                export LAB_PASSWORD_SHA256="$(printf local-synthetic-test | sha256sum | cut -d" " -f1)"
+                cd /app
+                python -m unittest test_support_before_sales.SupportBeforeSales
+              '
+          # Verify Linux runtime compatibility without starting a second model process.
+          docker run --rm --network none --read-only --user 10001:10001 --cap-drop ALL \
+              --security-opt=no-new-privileges --pids-limit 16 --memory 96m --cpus .10 \
+              --mount "type=bind,src=$src/models,dst=/models,readonly" \
+              --mount "type=bind,src=$src/runtime,dst=/runtime,readonly" \
+              --entrypoint /bin/sh "$image_id" -ec '
+                  test -r /models/Qwen3.5-2B-Q4_K_M.gguf && test -r /models/mmproj-2B-Q8_0.gguf
+                  binary="$(find /runtime -type f -name llama-server -perm -100 -print -quit)"
+                  test -n "$binary"
+                  help="$("$binary" --help 2>&1)"
+                  printf "%s" "$help" | grep -F -- --cache-ram >/dev/null
+                  printf "%s" "$help" | grep -F -- --ctx-checkpoints >/dev/null
+              '
+          echo 'Verified existing runtime image, exact mounted source, and compact inference flags.'
+          
+          # Fresh data only. Updater uses the same reviewed image (without launch.py/model),
+          # only the separate catalog mount, and the two hardcoded public HTTPS GETs.
+          chmod 0711 "$run"
+          install -d -o 10001 -g 10001 -m 0700 "$run/data" "$run/catalog"
+          fixed=(--cap-drop=ALL --security-opt=no-new-privileges --read-only --pids-limit=128 --init --pull=never)
+          new_id= catalog_id= old_stopping=0 committed=0
+          finish() {
+              local code=$?
+              trap - EXIT HUP TERM INT
+              if [[ $committed != 1 ]]; then
+                  set +e
+                  echo 'New pilot not accepted. Restoring only the previous test AI Lab.' >&2
+                  if [[ $new_id =~ ^[a-f0-9]{64}$ ]]; then docker stop -t 25 "$new_id" >/dev/null 2>&1; fi
+                  if [[ $catalog_id =~ ^[a-f0-9]{64}$ ]]; then docker stop -t 5 "$catalog_id" >/dev/null 2>&1; fi
+                  if [[ $old_stopping == 1 ]] && [[ $(docker inspect "$old_id" --format '{{.State.Running}}') != true ]]; then
+                      docker start "$old_id" >/dev/null
+                  fi
+                  if wait_healthy "$url/ai-lab/health" - 35 && public_ready; then
+                      echo 'Previous test AI Lab restored or left running; working site reachable.'
+                  else
+                      echo 'Could not verify recovery; check test Lab health before returning to service.' >&2
+                  fi
+              fi
+              exit "$code"
+          }
+          trap finish EXIT
+          trap 'exit 130' HUP TERM INT
+          
+          catalog_id=$(docker create --name "$catalog" "${fixed[@]}" --restart unless-stopped --memory 96m \
+              --memory-swap 96m --cpus .10 --oom-score-adj 600 --network bridge \
+              --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m --mount "type=bind,src=$run/catalog,dst=/catalog" --mount "type=bind,src=$run/source,dst=/app,readonly" \
+              --entrypoint /bin/sh "$image_id" -c 'while :; do python /app/public_catalog.py --data /catalog; sleep 600; done')
+          docker start "$catalog_id" >/dev/null
+          for n in {1..30}; do
+              if python3 -c 'import json,sys; assert json.load(open(sys.argv[1])).get("ok") is True' "$run/catalog/catalog-public.json" 2>/dev/null; then break; fi
+              sleep 2
+          done
+          python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c.get("ok") is True and c.get("packages") and c.get("addons")' "$run/catalog/catalog-public.json"
+          echo 'Read-only public catalogue passed before stopping the old test Lab.'
+          
+          old_stopping=1
+          docker stop -t 45 "$old_id" >/dev/null
+          [[ $(docker inspect "$old_id" --format '{{.State.Running}}') == false ]]
+          if ss -ltnH 'sport = :18090' | grep -q .; then echo 'Test loopback port is still in use.' >&2; exit 39; fi
+          [[ $(memory_mib) -ge 2600 ]] || { printf 'Available RAM below the safe test cutover floor: %s MiB.
+          ' "$(memory_mib)" >&2; exit 40; }
+          
+          # Back up only the old Lab's test file state. The old exact container and mounts
+          # remain unmodified and are the primary rollback copy. No history goes to new Lab.
+          python3 - "$src" "$run" <<'BACKUP'
+          import hashlib,json,pathlib,shutil,sqlite3,sys
+          src,stage=map(pathlib.Path,sys.argv[1:])
+          d=stage/'rollback'; d.mkdir(mode=0o700)
+          allowed_names={'settings.json','catalog.json','owner-campaign.json','knowledge.md'}
+          def permitted(p):
+              return p.name in allowed_names or p.name.endswith(('.sqlite3','.sqlite3-wal','.sqlite3-shm'))
+          paths=[p for p in (src/'data').iterdir() if permitted(p)]
+          if (src/'config.env').exists(): paths.append(src/'config.env')
+          hashes={}
+          for p in paths:
+              assert p.is_file() and not p.is_symlink() and p.stat().st_size <= 536870912
+              out=d/p.name
+              assert not out.exists()
+              with p.open('rb') as r, out.open('xb') as w: shutil.copyfileobj(r,w)
+          for p in d.glob('*.sqlite3'):
+              with sqlite3.connect(p.as_uri()+'?mode=ro',uri=True,timeout=3) as conn:
+                  assert conn.execute("PRAGMA quick_check").fetchone()==('ok',)
+          for out in d.iterdir():
+              with out.open('rb') as f:
+                  h=hashlib.sha256()
+                  for chunk in iter(lambda:f.read(1048576),b''): h.update(chunk)
+              hashes[out.name]=h.hexdigest()
+          (d/'checksums.json').write_text(json.dumps(hashes,sort_keys=True))
+          print('Protected old test backup checked; files:',len(paths))
+          BACKUP
+          
+          new_id=$(docker create --name "$new" "${fixed[@]}" --restart unless-stopped --memory 1850m \
+              --memory-swap 1850m --cpus .8 --oom-score-adj 500 --network bridge --publish 127.0.0.1:18090:18090 \
+              --mount "type=bind,src=$run/source,dst=/app,readonly" \
+              --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 --env-file "$run/lab-auth.env" --env LAB_CATALOG_DATA=/catalog --env LAB_INFERENCE_PROFILE=compact \
+              --mount "type=bind,src=$src/models,dst=/models,readonly" --mount "type=bind,src=$src/runtime,dst=/runtime,readonly" \
+              --mount "type=bind,src=$run/catalog,dst=/catalog,readonly" --mount "type=bind,src=$run/data,dst=/data" "$image_id")
+          docker start "$new_id" >/dev/null
+          wait_healthy "$local_url/health" "$revision" 30
+          wait_healthy "$url/ai-lab/health" "$revision" 6
+          first_ready_utc=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)
+          public_ready
+          
+          # Verify the real public reverse-proxy path, test-only status and approved promotion.
+          python3 - "$revision" "$run/catalog/catalog-public.json" <<'SMOKE'
+          from decimal import Decimal, ROUND_HALF_UP
+          import datetime,http.cookiejar,json,pathlib,re,sys,urllib.parse,urllib.request
+          rev,catalog=sys.argv[1:]
+          url='https://domly.kz/ai-lab/api/'
+          cj=http.cookiejar.CookieJar()
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          op=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),urllib.request.HTTPCookieProcessor(cj))
+          def call(path,msg=None,post=False):
+              data=urllib.parse.urlencode({'message':msg}).encode() if msg else b'' if post else None
+              req=urllib.request.Request(url+path,data=data)
+              with op.open(req,timeout=35) as r:
+                  assert r.status==200 and r.geturl()==url+path
+                  return json.load(r)
+          assert call('session',post=True).get('ok') is True
+          c=json.loads(pathlib.Path(catalog).read_text())
+          stamp=datetime.datetime.fromisoformat(c['snapshot_at'])
+          assert datetime.timedelta(0)<=datetime.datetime.now(datetime.timezone.utc)-stamp<datetime.timedelta(minutes=15)
+          single=[p for p in c['packages'] if not p['quarterly'] and not p.get('kind') and p['months']==p['visits_per_month']==1]
+          assert len(single)==1
+          p=single[0]
+          amount=(Decimal(str(p['price_per_m2']))*55+Decimal(str(p['base_price']))).quantize(Decimal('1'),rounding=ROUND_HALF_UP)
+          def ask(text,allowed=()):
+              j=call('chat',text)
+              assert j['simulation'] is True
+              for event in j.get('events',[]):
+                  assert event.get('name') in allowed and event.get('result',{}).get('simulation') is True
+              return j
+          a=ask('Хочу разовую уборку 55 м²', ('calculate_quote',))
+          assert a['intent']=='quote' and a['events'][0]['result']['total']==amount
+          a=ask('Какие акции действуют сейчас?')
+          assert a['intent']=='confirmed_campaign' and not a['events'] and 'не могу проверить' not in a['answer'].casefold()
+          a=ask('У меня регулярная уборка, убрали плохо, хочу подать жалобу. Какая акция?')
+          assert a['intent']=='quality_complaint' and 'поддержку' in a['answer'].casefold() and not a['events']
+          a=ask('Менде тұрақты тазалық бар, дұрыс жинамады, шағым айтқым келеді.')
+          assert a['intent']=='quality_complaint' and 'қолдау' in a['answer'].casefold()
+          a=ask('Бонусы не начислились, какая акция?')
+          assert a['intent']=='benefit_missing' and not a['events']
+          print('Public test-only checkout quote, RU/KK complaint, bonus support, and promotion lookup passed.')
+          SMOKE
+          public_ready
+          printf '%s\n' "$new_id" > "$run/new-id"
+          printf '%s\n' "$catalog_id" > "$run/catalog-id"
+          printf '%s\n' "$first_ready_utc" > "$run/first-ready-utc"
+          touch "$run/accepted"
+          committed=1
+          printf 'ACCEPTED_TEST_LAB revision=%s first_verified_ready_utc=%s\n' "$revision" "$first_ready_utc"
+          echo 'Accepted: only the isolated test AI Lab was replaced; previous container retained.'
+          
+          
+          
+          
+          REMOTE
