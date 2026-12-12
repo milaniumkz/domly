@@ -1,0 +1,78 @@
+name: DomLY isolated old test image archive
+on:
+  push:
+    branches: [support/domly-ai-lab-staging-access]
+    paths: [.github/workflows/domly-staging-archive-dec12-once.yml]
+permissions:
+  contents: read
+concurrency:
+  group: domly-test-ai-lab-cutover
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'milaniumkz/domly' && github.ref == 'refs/heads/support/domly-ai-lab-staging-access'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 14
+    steps:
+      - name: Archive only the verified unused test image
+        shell: bash
+        env:
+          STAGE_BRIDGE_HOST: ${{ secrets.VPS_HOST }}
+          STAGE_BRIDGE_USER: ${{ secrets.VPS_USER }}
+          STAGE_BRIDGE_SSH: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          STAGE_BRIDGE_HOSTKEYS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(date -u +%Y%m%d%H%M%S)" -ge 20261211154044
+          creds="$(mktemp -d)"
+          trap 'rm -rf -- "$creds"' EXIT
+          test -n "$STAGE_BRIDGE_SSH"; test -n "$STAGE_BRIDGE_HOSTKEYS"
+          printf '%s' "$STAGE_BRIDGE_SSH" | base64 -d >"$creds/id"
+          printf '%s\n' "$STAGE_BRIDGE_HOSTKEYS" >"$creds/hosts"
+          unset STAGE_BRIDGE_SSH STAGE_BRIDGE_HOSTKEYS
+          ssh -o BatchMode=yes -o ConnectTimeout=12 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ClearAllForwardings=yes -o ForwardAgent=no -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+            -o UserKnownHostsFile="$creds/hosts" -i "$creds/id" "$STAGE_BRIDGE_USER@$STAGE_BRIDGE_HOST" \
+            'if [ "$(id -u)" = 0 ]; then exec /bin/bash -se -- stage-archive; else exec sudo -n /bin/bash -se -- stage-archive; fi' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          [[ "$1" == stage-archive && $(id -u) == 0 ]]
+          base=/opt/domly-ai-lab-staging
+          old=b84f9316d28026e7ee39fda2cf6917d063f0c7dd1726edafa22c393b04971fb9
+          [[ $(docker inspect --type container domly-ai-lab --format '{{.Id}}') == "$old" ]]
+          [[ $(docker inspect --type container "$old" --format '{{.State.Running}}') == true ]]
+          ! docker container inspect domly-ai-lab-staging >/dev/null 2>&1
+          health() {
+            curl -fsS --max-time 9 https://domly.kz/ready | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
+            curl -fsS --max-time 9 https://domly.kz/ai-lab/health | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("isolated") is True and not d.get("revision")'
+          }
+          health
+          python3 - "$base" <<'ARCHIVE_UNUSED'
+          import fcntl,hashlib,os,pathlib,stat,sys,tempfile
+          base=pathlib.Path(sys.argv[1])
+          inbox=base/'inbox'
+          assert base.resolve()==base and base.stat().st_uid==0 and inbox.resolve()==inbox
+          with os.fdopen(os.open(inbox/'.lock',os.O_RDWR|os.O_NOFOLLOW),'r+') as lock:
+              fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+              source=inbox/'5063be5ca76dd2dbf8f6c7ac800ebdd12d6450d0.tar.gz'
+              assert len(list(inbox.glob('*.tar.gz')))==2, 'Expected exactly two stored candidates'
+              with os.fdopen(os.open(source,os.O_RDONLY|os.O_NOFOLLOW),'rb') as old:
+                  a=os.fstat(old.fileno())
+                  assert stat.S_ISREG(a.st_mode) and a.st_size==234663781 and a.st_nlink==1
+                  h=hashlib.sha256()
+                  for chunk in iter(lambda:old.read(1048576),b''):
+                      h.update(chunk)
+                  assert h.hexdigest()=='8ca8a48de61743f71e664bfca5c0fbbcc96582f1f4049e2cfdf23b4a739de23b'
+                  b=source.lstat()
+                  assert (a.st_dev,a.st_ino,a.st_size)==(b.st_dev,b.st_ino,b.st_size)
+                  dest=pathlib.Path(tempfile.mkdtemp(prefix='retired-test-image.',dir=base))/source.name
+                  assert dest.parent.stat().st_dev==a.st_dev and dest.parent.stat().st_uid==0
+                  os.rename(source,dest)
+                  assert dest.stat().st_ino==a.st_ino and not source.exists()
+          print('One exact older staging image archived without deletion; no test or working service stopped.')
+          ARCHIVE_UNUSED
+          health
+          REMOTE
