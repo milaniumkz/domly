@@ -7,7 +7,7 @@ container=domly-ai-lab
 backup=domly-ai-lab-previous-20261215-purchase
 sidecar=domly-ai-lab-catalog-20261215-purchase
 network=domly-ai-lab-release-20261215-purchase
-release=eaadacbe52f4d0569bdf180880ef4041ca7634e9
+release=1732c1f39cff28ba11a6976cb03e694cc639df44
 new_image="domly-ai-lab:release-${release:0:12}"
 test "$(realpath "$stage")" = "$stage"
 test -f "$stage/server.key"
