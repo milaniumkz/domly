@@ -4,10 +4,10 @@ umask 077
 lab=/opt/domly-ai-lab
 stage="$lab/deployment-20261211"
 container=domly-ai-lab
-backup=domly-ai-lab-previous-20261215-time
-sidecar=domly-ai-lab-catalog-20261215-time
-network=domly-ai-lab-release-20261215-time
-release=3b17dae035993e7d764b9a23e38666028eb0e8d7
+backup=domly-ai-lab-previous-20261215-voice
+sidecar=domly-ai-lab-catalog-20261215-voice
+network=domly-ai-lab-release-20261215-voice
+release=72d023a7bb1adfaa6d41434200e48059523b1b42
 new_image="domly-ai-lab:release-${release:0:12}"
 test "$(realpath "$stage")" = "$stage"
 test -f "$stage/server.key"
@@ -17,7 +17,7 @@ exec 9>"$stage/release.lock"
 flock -n 9
 before="$(docker inspect --type container --format '{{.Image}}' "$container")"
 old_data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container")"
-[[ "$old_data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-90a4b13a7538\.[A-Za-z0-9]+$ ]]
+[[ "$old_data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-3b17dae03599\.[A-Za-z0-9]+$ ]]
 test "$(realpath "$old_data")" = "$old_data"
 docker inspect "$container" | LAB_PREVIOUS_DATA="$old_data" python3 -c '
 import json,os,sys
@@ -27,8 +27,8 @@ assert c["HostConfig"]["PortBindings"]=={"18090/tcp":[{"HostIp":"127.0.0.1","Hos
 assert sorted((m["Source"],m["Destination"],m["RW"]) for m in c["Mounts"])==[
     (os.environ["LAB_PREVIOUS_DATA"],"/data",True), ("/opt/domly-ai-lab/models","/models",False),
     ("/opt/domly-ai-lab/runtime","/runtime",False)]
-assert set(c["NetworkSettings"]["Networks"])=={"domly-ai-lab-release-20261215-context"}
-assert c["Config"]["Labels"]["org.opencontainers.image.revision"]=="90a4b13a75385e01c60e28f0fda8637f3e733d0c"
+assert set(c["NetworkSettings"]["Networks"])=={"domly-ai-lab-release-20261215-time"}
+assert c["Config"]["Labels"]["org.opencontainers.image.revision"]=="3b17dae035993e7d764b9a23e38666028eb0e8d7"
 '
 for name in "$backup" "$sidecar"; do
   if docker inspect --type container "$name" >/dev/null 2>&1; then
@@ -40,7 +40,7 @@ if docker network inspect "$network" >/dev/null 2>&1; then
   echo 'Rollout network already exists'
   exit 1
 fi
-test "$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' domly-ai-lab-release-20261215-context | sed '/^$/d' | sort)" = "$(printf '%s\n' "$container" domly-ai-lab-catalog-20261215-context | sort)"
+test "$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' domly-ai-lab-release-20261215-time | sed '/^$/d' | sort)" = "$(printf '%s\n' "$container" domly-ai-lab-catalog-20261215-time | sort)"
 prod_ready() { curl -fsS --max-time 12 https://domly.kz/ready | python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True'; }
 lab_ready() { curl -fsS --max-time 3 http://127.0.0.1:18090/health | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x.get("isolated") is True and x.get("ok") is True'; }
 prod_ready
@@ -83,9 +83,10 @@ with tarfile.open(root/'source.tar.gz') as tar:
     for member in tar.getmembers():
         p=Path(member.name)
         assert not p.is_absolute() and '..' not in p.parts and (member.isfile() or member.isdir())
-        assert member.name in ('isolated-ai-lab','smoke.py') or member.name == 'isolated-ai-lab/app' or member.name.startswith('isolated-ai-lab/app/')
+        assert member.name in ('isolated-ai-lab','smoke.py','voice-smoke.webm') or member.name == 'isolated-ai-lab/app' or member.name.startswith('isolated-ai-lab/app/')
     tar.extractall(root)
 PY
+chmod 644 "$work/voice-smoke.webm"
 app="$work/isolated-ai-lab/app"
 base_image="domly-ai-lab:base-${before#sha256:}"
 docker image tag "$before" "$base_image"
@@ -135,13 +136,13 @@ for _ in $(seq 1 75); do
 done
 lab_ready
 test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$container")" = "$release"
-docker run --rm -i --network "$network" --memory=180m --pids-limit=48   --cap-drop=ALL --security-opt no-new-privileges --entrypoint python "$new_image" - < "$work/smoke.py"
+docker run --rm -i --network "$network" --mount "type=bind,src=$work/voice-smoke.webm,dst=/tmp/voice-smoke.webm,readonly" --memory=180m --pids-limit=48   --cap-drop=ALL --security-opt no-new-privileges --entrypoint python "$new_image" - < "$work/smoke.py"
 # The adapter has no port, no credentials, and the fixed public HTTPS endpoints only.
 docker run -d --name "$sidecar" --restart unless-stopped --network "$network"   --memory=140m --cpus=.1 --pids-limit=35 --read-only --cap-drop=ALL   --security-opt no-new-privileges --mount "type=bind,src=$data,dst=/data"   --entrypoint /bin/sh "$new_image" -ec 'while :; do sleep 600; python /app/public_catalog.py --data /data || true; done' >/dev/null
 sidecar_started=1
 test "$(docker inspect --format '{{.State.Running}}' "$sidecar")" = true
 prod_ready
 rollback=0
-docker stop --time 5 domly-ai-lab-catalog-20261215-context >/dev/null || true
+docker stop --time 5 domly-ai-lab-catalog-20261215-time >/dev/null || true
 echo "Verified deployed lab revision: $release"
 echo "Verified previous container retained: $backup"
