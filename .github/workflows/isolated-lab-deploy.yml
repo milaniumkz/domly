@@ -1,0 +1,38 @@
+name: Deploy isolated AI Lab
+on:
+  push:
+    branches: [deploy/isolated-ai-lab-20261211]
+    paths: [ops/isolated-lab/release.cms]
+permissions:
+  contents: read
+concurrency:
+  group: domly-isolated-ai-lab
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deliver and verify the isolated release
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        working-directory: ops/isolated-lab
+        run: |
+          set -euo pipefail
+          umask 077
+          install -d -m 700 ~/.ssh
+          printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/lab-key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          opts=(-i ~/.ssh/lab-key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          host="$VPS_USER@$VPS_HOST"
+          sha="$(cat release.sha256)"
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          scp "${opts[@]}" release.cms "$host:/opt/domly-ai-lab/deployment-20261211/release.cms"
+          ssh "${opts[@]}" "$host" "bash -s -- $sha" < deploy.sh
