@@ -4,10 +4,10 @@ umask 077
 lab=/opt/domly-ai-lab
 stage="$lab/deployment-20261211"
 container=domly-ai-lab
-backup=domly-ai-lab-previous-20261215-speech
-sidecar=domly-ai-lab-catalog-20261215-speech
-network=domly-ai-lab-release-20261215-speech
-release=5abad3bba2751b283b91998d3d8969e176605d7a
+backup=domly-ai-lab-previous-20261215-media
+sidecar=domly-ai-lab-catalog-20261215-media
+network=domly-ai-lab-release-20261215-media
+release=5bb73940b62ab6cc10b7364aa29decfa82703045
 new_image="domly-ai-lab:release-${release:0:12}"
 test "$(realpath "$stage")" = "$stage"
 test -f "$stage/server.key"
@@ -17,7 +17,7 @@ exec 9>"$stage/release.lock"
 flock -n 9
 before="$(docker inspect --type container --format '{{.Image}}' "$container")"
 old_data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container")"
-[[ "$old_data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-1732c1f39cff\.[A-Za-z0-9]+$ ]]
+[[ "$old_data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-5abad3bba275\.[A-Za-z0-9]+$ ]]
 test "$(realpath "$old_data")" = "$old_data"
 docker inspect "$container" | LAB_PREVIOUS_DATA="$old_data" python3 -c '
 import json,os,sys
@@ -27,8 +27,8 @@ assert c["HostConfig"]["PortBindings"]=={"18090/tcp":[{"HostIp":"127.0.0.1","Hos
 assert sorted((m["Source"],m["Destination"],m["RW"]) for m in c["Mounts"])==[
     (os.environ["LAB_PREVIOUS_DATA"],"/data",True), ("/opt/domly-ai-lab/models","/models",False),
     ("/opt/domly-ai-lab/runtime","/runtime",False)]
-assert set(c["NetworkSettings"]["Networks"])=={"domly-ai-lab-release-20261215-purchase"}
-assert c["Config"]["Labels"]["org.opencontainers.image.revision"]=="1732c1f39cff28ba11a6976cb03e694cc639df44"
+assert set(c["NetworkSettings"]["Networks"])=={"domly-ai-lab-release-20261215-speech"}
+assert c["Config"]["Labels"]["org.opencontainers.image.revision"]=="5abad3bba2751b283b91998d3d8969e176605d7a"
 '
 for name in "$backup" "$sidecar"; do
   if docker inspect --type container "$name" >/dev/null 2>&1; then
@@ -40,7 +40,7 @@ if docker network inspect "$network" >/dev/null 2>&1; then
   echo 'Rollout network already exists'
   exit 1
 fi
-test "$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' domly-ai-lab-release-20261215-purchase | sed '/^$/d' | sort)" = "$(printf '%s\n' "$container" domly-ai-lab-catalog-20261215-purchase | sort)"
+test "$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' domly-ai-lab-release-20261215-speech | sed '/^$/d' | sort)" = "$(printf '%s\n' "$container" domly-ai-lab-catalog-20261215-speech | sort)"
 prod_ready() { curl -fsS --max-time 12 https://domly.kz/ready | python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True'; }
 lab_ready() { curl -fsS --max-time 3 http://127.0.0.1:18090/health | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x.get("isolated") is True and x.get("ok") is True'; }
 prod_ready
@@ -143,6 +143,6 @@ sidecar_started=1
 test "$(docker inspect --format '{{.State.Running}}' "$sidecar")" = true
 prod_ready
 rollback=0
-docker stop --time 5 domly-ai-lab-catalog-20261215-purchase >/dev/null || true
+docker stop --time 5 domly-ai-lab-catalog-20261215-speech >/dev/null || true
 echo "Verified deployed lab revision: $release"
 echo "Verified previous container retained: $backup"
