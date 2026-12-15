@@ -55,8 +55,8 @@ jobs:
           install -d -m 700 "$lab/deployment-20261211"
           dest="$lab/deployment-20261211"
           test "$(realpath "$dest")" = "$dest"
-          if ! test -f "$dest/server.pem"; then
-            openssl req -x509 -newkey rsa:3072 -nodes -days 2 -subj /CN=DomLY-AI-Lab-Deployment \
+          if ! openssl x509 -checkend 86400 -noout -in "$dest/server.pem" >/dev/null 2>&1; then
+            openssl req -x509 -newkey rsa:3072 -nodes -days 7 -subj /CN=DomLY-AI-Lab-Deployment \
               -keyout "$dest/server.key" -out "$dest/server.pem" >/dev/null 2>&1
           fi
           chmod 600 "$dest/server.key"
