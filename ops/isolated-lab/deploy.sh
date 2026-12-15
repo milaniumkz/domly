@@ -4,10 +4,10 @@ umask 077
 lab=/opt/domly-ai-lab
 stage="$lab/deployment-20261211"
 container=domly-ai-lab
-backup=domly-ai-lab-previous-20261211
-sidecar=domly-ai-lab-catalog-20261211
-network=domly-ai-lab-release-20261211
-release=2ccb0d647e2174229f4bd818f1c7cc20c0aa88f3
+backup=domly-ai-lab-previous-20261215
+sidecar=domly-ai-lab-catalog-20261215
+network=domly-ai-lab-release-20261215
+release=635dda90e5cd5dde81b7d4f3330b03d107d1075a
 new_image="domly-ai-lab:release-${release:0:12}"
 test "$(realpath "$stage")" = "$stage"
 test -f "$stage/server.key"
@@ -16,15 +16,19 @@ test "$(realpath "$lab/data")" = "$lab/data"
 exec 9>"$stage/release.lock"
 flock -n 9
 before="$(docker inspect --type container --format '{{.Image}}' "$container")"
-docker inspect "$container" | python3 -c '
-import json,sys
+old_data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container")"
+[[ "$old_data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-2ccb0d647e21\.[A-Za-z0-9]+$ ]]
+test "$(realpath "$old_data")" = "$old_data"
+docker inspect "$container" | LAB_PREVIOUS_DATA="$old_data" python3 -c '
+import json,os,sys
 c=json.load(sys.stdin)[0]
 assert c["Name"]=="/domly-ai-lab" and c["State"]["Running"]
 assert c["HostConfig"]["PortBindings"]=={"18090/tcp":[{"HostIp":"127.0.0.1","HostPort":"18090"}]}
 assert sorted((m["Source"],m["Destination"],m["RW"]) for m in c["Mounts"])==[
-    ("/opt/domly-ai-lab/data","/data",True), ("/opt/domly-ai-lab/models","/models",False),
+    (os.environ["LAB_PREVIOUS_DATA"],"/data",True), ("/opt/domly-ai-lab/models","/models",False),
     ("/opt/domly-ai-lab/runtime","/runtime",False)]
-assert set(c["NetworkSettings"]["Networks"])=={"domly-ai-lab-web"}
+assert set(c["NetworkSettings"]["Networks"])=={"domly-ai-lab-release-20261211"}
+assert c["Config"]["Labels"]["org.opencontainers.image.revision"]=="2ccb0d647e2174229f4bd818f1c7cc20c0aa88f3"
 '
 for name in "$backup" "$sidecar"; do
   if docker inspect --type container "$name" >/dev/null 2>&1; then
@@ -36,7 +40,7 @@ if docker network inspect "$network" >/dev/null 2>&1; then
   echo 'Rollout network already exists'
   exit 1
 fi
-test "$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' domly-ai-lab-web | sed '/^$/d')" = "$container"
+test "$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' domly-ai-lab-release-20261211 | sed '/^$/d' | sort)" = "$(printf '%s\n' "$container" domly-ai-lab-catalog-20261211 | sort)"
 prod_ready() { curl -fsS --max-time 12 https://domly.kz/ready | python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True'; }
 lab_ready() { curl -fsS --max-time 3 http://127.0.0.1:18090/health | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x.get("isolated") is True and x.get("ok") is True'; }
 prod_ready
@@ -102,7 +106,7 @@ rollback=1
 docker stop --time 15 "$container" >/dev/null
 docker rename "$container" "$backup"
 test "$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)" -ge 2100000
-python3 - "$lab/data" "$data" "$app/data" <<'PY'
+python3 - "$old_data" "$data" "$app/data" <<'PY'
 from pathlib import Path
 from contextlib import closing
 import os,shutil,sqlite3,sys
@@ -115,7 +119,7 @@ for name in ('operations.sqlite3','feedback.sqlite3'):
         src.backup(dst)
         assert dst.execute('PRAGMA quick_check').fetchone()[0]=='ok'
 for name in ('catalog.json','knowledge.md','settings.json','owner-campaign.json'):
-    source=(defaults if name == 'knowledge.md' else old)/name
+    source=old/name
     if not source.exists(): source=defaults/name
     if not source.exists(): continue
     assert source.is_file() and not source.is_symlink()
@@ -138,5 +142,6 @@ sidecar_started=1
 test "$(docker inspect --format '{{.State.Running}}' "$sidecar")" = true
 prod_ready
 rollback=0
+docker stop --time 5 domly-ai-lab-catalog-20261211 >/dev/null || true
 echo "Verified deployed lab revision: $release"
 echo "Verified previous container retained: $backup"
