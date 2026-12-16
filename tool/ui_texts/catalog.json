@@ -330,6 +330,13 @@
     ]
   },
   {
+    "key": "t_ca05e181b06c7196",
+    "source": "QR-код страницы подарочного сертификата",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_dd2a7f3f09aed8dc",
     "source": "[^\\w\\s\\-а-яА-ЯёЁa-zA-Z]",
     "locations": [
@@ -895,6 +902,20 @@
     ]
   },
   {
+    "key": "t_e49b2aa69bd563a0",
+    "source": "Активирован",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_4aff3a3d7af0683b",
+    "source": "Активировать",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_76ddd792f8fd11cc",
     "source": "Активно",
     "locations": [
@@ -1253,6 +1274,13 @@
     ]
   },
   {
+    "key": "t_45917644b3968e90",
+    "source": "ВАМ ПОДАРИЛИ",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_5a4e2b32ca8e7cad",
     "source": "Важная информация",
     "locations": [
@@ -1266,6 +1294,20 @@
     "source": "Важно:",
     "locations": [
       "lib/screens/common/purchase_terms_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_00f5badb8b7ba8ae",
+    "source": "Вам подарили {p0}",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_7759cc17a17a5e2a",
+    "source": "Вам подарили сертификат DomLY на {p0}! 1. Установите DomLY или откройте приложение, если оно уже установлено. 2. Зарегистрируйтесь или войдите по номеру {p1}. 3. Добавьте адрес и подтвердите площадь. Подарочный баланс можно использовать на уборку и допуслуги. Открыть подарок https://domly.kz/api/v1/gifts/open/{p2} App Store (iPhone) https://apps.apple.com/kz/app/domly-kz/id6789061543 Google Play (Android) https://play.google.com/store/apps/details?id=com.domly.customer",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -2490,6 +2532,13 @@
     ]
   },
   {
+    "key": "t_0f9c857ea137ee35",
+    "source": "Выставить счёт Kaspi",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_5fa551d687ca0f75",
     "source": "Выставить счёт по номеру телефона",
     "locations": [
@@ -2611,6 +2660,13 @@
     "source": "Гость",
     "locations": [
       "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_e5c096db4258c25b",
+    "source": "Готов к активации",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -4251,6 +4307,7 @@
     "key": "t_4ae50d30739d5840",
     "source": "Закрыть",
     "locations": [
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/common/notifications_screen.dart",
       "lib/ui/info_dialog.dart",
       "lib/ui/referral_share.dart"
@@ -5152,6 +5209,13 @@
     "source": "Как работать в DomLY Pro",
     "locations": [
       "lib/ui/first_run_tutorial.dart"
+    ]
+  },
+  {
+    "key": "t_72af9ded44a7b2f6",
+    "source": "Как это работает ›",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -6176,6 +6240,13 @@
     "source": "На согласовании: {count}",
     "locations": [
       "lib/screens/cleaner/cleaner_calendar_screen.dart"
+    ]
+  },
+  {
+    "key": "t_d8f020a03b9ac945",
+    "source": "На уборку и дополнительные услуги",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -7501,6 +7572,13 @@
     ]
   },
   {
+    "key": "t_405ab44bb7b5a241",
+    "source": "Номер получателя",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_4a2765349018da06",
     "source": "Номер телефона",
     "locations": [
@@ -7617,6 +7695,7 @@
     "key": "t_c2f668e54fb6decf",
     "source": "Обновить",
     "locations": [
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/ui/address_search_sheet.dart"
     ]
   },
@@ -7998,6 +8077,13 @@
     ]
   },
   {
+    "key": "t_b58609ef27475b7c",
+    "source": "Оплата сертификата",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_a30c87a0597e2514",
     "source": "Оплатили",
     "locations": [
@@ -8039,6 +8125,13 @@
     "source": "Оплатить бонусами: доступно {p0} ₸",
     "locations": [
       "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_1795c4e21d61031d",
+    "source": "Оплатить онлайн",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -8205,6 +8298,13 @@
     "source": "Остаток: {p0} мин • {p1} м² • Доп. услуг: {p2}",
     "locations": [
       "lib/screens/cleaner/cleaner_calendar_screen.dart"
+    ]
+  },
+  {
+    "key": "t_621afb225bd95be4",
+    "source": "От {p0} до {p1}",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -8638,6 +8738,13 @@
     "source": "Отправить повторно",
     "locations": [
       "lib/screens/cleaner/cleaner_verification_screen.dart"
+    ]
+  },
+  {
+    "key": "t_052913c43a2b31f9",
+    "source": "Отправить сертификат",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -9108,6 +9215,13 @@
     ]
   },
   {
+    "key": "t_ec1c183850b090af",
+    "source": "Платёж закрыт",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_fbb59785216783ea",
     "source": "Платёж одобрен вручную",
     "locations": [
@@ -9304,10 +9418,52 @@
     ]
   },
   {
+    "key": "t_f28c14c013bd08b0",
+    "source": "Подарите близким уборку",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_ebbbc22e8766e8df",
     "source": "Подарите друзьям чистый дом",
     "locations": [
       "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
+    "key": "t_666d6ebc3fd7035d",
+    "source": "Подарить уборку",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_a1857b7ec1275617",
+    "source": "Подарок активирован. Остаток доступен при оплате уборки и допуслуг.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_8af8c22876bd131e",
+    "source": "Подарочные сертификаты",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_f73b0694d1da9258",
+    "source": "Подарочный баланс",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_490a5d7f47afc49b",
+    "source": "Подарочный сертификат",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -9371,6 +9527,7 @@
     "source": "Поделиться",
     "locations": [
       "lib/screens/client/bonus_screen.dart",
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/ui/referral_share.dart"
     ]
   },
@@ -9476,6 +9633,13 @@
     ]
   },
   {
+    "key": "t_57d1c3bb865d83a8",
+    "source": "Подтвердите площадь",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_0f8be47a3580d70a",
     "source": "Подтвердите площадь документом.",
     "locations": [
@@ -9487,6 +9651,13 @@
     "source": "Подтвердите площадь квартиры и получите бонус на доп. услуги",
     "locations": [
       "lib/services/app_config_service.dart"
+    ]
+  },
+  {
+    "key": "t_210361cf4da93f54",
+    "source": "Подтвердите площадь, чтобы использовать подарок на уборку и допуслуги.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -9507,6 +9678,7 @@
     "key": "t_0467ae4bb88ba4af",
     "source": "Подтвердить",
     "locations": [
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/client/package_calendar_screen.dart"
     ]
@@ -9652,6 +9824,7 @@
     "source": "Позже",
     "locations": [
       "lib/screens/client/area_confirmation_screen.dart",
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/common/customer_rating_dialog.dart"
     ]
   },
@@ -10006,6 +10179,13 @@
     ]
   },
   {
+    "key": "t_ab0c5381a1e726ed",
+    "source": "После оплаты отправьте сертификат получателю. Для активации ему нужно подтвердить площадь.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_c4d7bd939dfd004f",
     "source": "После ответа “Нет” уборщица не сможет завершить заказ без повторного подтверждения.",
     "locations": [
@@ -10088,6 +10268,13 @@
     "source": "Посмотреть отчёт",
     "locations": [
       "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
+    "key": "t_c0e91f0a8dd60412",
+    "source": "Посмотреть сертификат",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -10362,6 +10549,13 @@
     ]
   },
   {
+    "key": "t_36d89ea07fed0d10",
+    "source": "Применяется при оплате уборки и допуслуг",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_c5531902e5f48be0",
     "source": "Примерная длительность: {p0} мин",
     "locations": [
@@ -10425,6 +10619,13 @@
     ]
   },
   {
+    "key": "t_118ed2411dad3c17",
+    "source": "Проверить оплату",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_457969b009829a46",
     "source": "Проверка",
     "locations": [
@@ -10457,6 +10658,13 @@
     "source": "Проверьте заполненные данные.",
     "locations": [
       "lib/utils/user_error_message.dart"
+    ]
+  },
+  {
+    "key": "t_2940074f6e64de3b",
+    "source": "Проверьте номер получателя и сумму. {p0}.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -11157,6 +11365,27 @@
     ]
   },
   {
+    "key": "t_fef7acc0d48587e2",
+    "source": "Сертификат от {p0} до {p1}",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_ab38a4d592f53203",
+    "source": "Сертификат отправлен",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c01f7cb0621b79c6",
+    "source": "Сертификат сохранён",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_f7047b7d62a10e86",
     "source": "Сессия истекла. Войдите в приложение заново.",
     "locations": [
@@ -11205,6 +11434,20 @@
     "source": "Сканер",
     "locations": [
       "lib/services/offer_alert_sound.dart"
+    ]
+  },
+  {
+    "key": "t_ff1eaacd0cdb0cf5",
+    "source": "Скачать PDF",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c8dfa2314579e331",
+    "source": "Скачать сертификат",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -11441,6 +11684,13 @@
     "source": "Создать свой пакет",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
+    ]
+  },
+  {
+    "key": "t_be108d333eb47d27",
+    "source": "Создать сертификат",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -12687,6 +12937,13 @@
     "source": "Учитываются подтверждённые оплаты за текущий календарный месяц по времени Казахстана, включая оплату бонусами. Неоплаченные и возвращённые платежи не учитываются. В новом месяце сумма рассчитывается заново. Приглашённые клиенты не влияют на статус.",
     "locations": [
       "lib/ui/customer_progress_info.dart"
+    ]
+  },
+  {
+    "key": "t_dfdf514b5acadf96",
+    "source": "Уют и чистоту",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
