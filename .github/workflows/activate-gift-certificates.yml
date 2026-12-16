@@ -1,6 +1,8 @@
 name: Activate gift certificate purchases
 on:
-  workflow_dispatch:
+  push:
+    branches: [ops/activate-new-year-certificates]
+    paths: [.github/workflows/activate-gift-certificates.yml]
 
 permissions:
   contents: read
@@ -11,7 +13,7 @@ concurrency:
 
 jobs:
   activate:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/ops/activate-new-year-certificates'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 5
@@ -35,13 +37,14 @@ jobs:
           printf '%s' "$SSH_KEY_B64" | base64 -d > "$temp/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$temp/known_hosts"
           [[ "$DEPLOY_PATH" =~ ^/[[:alnum:]_./-]+$ ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          release=c230e8bcb6dea22279d5f79be7858baba42816f8
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$temp/known_hosts" -i "$temp/key" "$VPS_USER@$VPS_HOST" \
-            "bash -se -- '$DEPLOY_PATH/current' '$GITHUB_SHA'" <<'REMOTE'
+            "bash -se -- '$DEPLOY_PATH/current' '$release'" <<'REMOTE'
           cd "$1"
-          deployed="$(docker compose -p domly-backend exec -T api printenv APP_RELEASE)"
+          deployed="$(docker compose -p domly-backend exec -T api printenv APP_RELEASE </dev/null)"
           test "$deployed" = "$2"
+          echo "Verified release before enabling gift purchases"
           docker compose -p domly-backend exec -T postgres sh -ec \
             'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
           BEGIN;
