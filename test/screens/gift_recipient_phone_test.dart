@@ -93,4 +93,65 @@ void main() {
     expect(purchase?['amount'], 15000);
     expect(purchase?['recipientPhone'], '+77001234567');
   });
+
+  testWidgets('received gift can be opened again or activated directly',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SessionStore();
+    await store.saveBackendSession(const BackendSession(
+      accessToken: 'gift-test',
+      refreshToken: 'fixture',
+      userId: 'recipient',
+      role: 'customer',
+    ));
+    var activations = 0;
+    final api = BackendApiService.forTesting(
+        sessionStore: store,
+        client: MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/redeem')) {
+            expect(request.method, 'POST');
+            activations++;
+          }
+          final data = path.endsWith('/gifts/my')
+              ? {
+                  'received': [
+                    {
+                      'id': 'present',
+                      'amount': 10000,
+                      'redeemed_at': activations == 0 ? null : '2026-12-16'
+                    },
+                  ],
+                  'sent': [],
+                  'balance': activations == 0 ? 0 : 10000
+                }
+              : {'enabled': false};
+          return http.Response(jsonEncode({'ok': true, 'data': data}), 200);
+        }));
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: ReceivedGiftHomeCard(api: api))));
+    await tester.pumpAndSettle();
+    expect(find.text('Вам подарили 10 000 ₸'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Активировать'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Открыть'));
+    await tester.pumpAndSettle();
+    expect(find.text('Посмотреть сертификат'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(ClipRRect), matching: find.byType(Image)),
+        findsOneWidget);
+    expect(activations, 0);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Активировать'));
+    await tester.pumpAndSettle();
+    expect(activations, 1);
+    expect(find.text('Посмотреть сертификат'), findsNothing);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(FilledButton, 'Активировать'), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, 'Открыть'), findsOneWidget);
+  });
 }

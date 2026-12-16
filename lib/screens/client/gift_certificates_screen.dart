@@ -114,10 +114,103 @@ class GiftEntryButton extends StatelessWidget {
   }
 }
 
+class ReceivedGiftHomeCard extends StatefulWidget {
+  const ReceivedGiftHomeCard({super.key, this.api});
+
+  @visibleForTesting
+  final BackendApiService? api;
+
+  @override
+  State<ReceivedGiftHomeCard> createState() => _ReceivedGiftHomeCardState();
+}
+
+class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
+  late final _api = widget.api ?? BackendApiService.instance;
+  late final AppLifecycleListener _lifecycle;
+  Map<String, dynamic>? _gift;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _api.dataRevision.addListener(_refresh);
+    _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _api.dataRevision.removeListener(_refresh);
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final request = ++_request;
+    try {
+      final result = await _api.getMap('/gifts/my');
+      final received = (result['received'] as List? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .where((gift) => gift['id'] is String)
+          .toList();
+      if (!mounted || request != _request) return;
+      setState(() {
+        _gift = received.where((gift) => gift['redeemed_at'] == null).firstOrNull
+            ?? received.firstOrNull;
+      });
+    } catch (_) {
+      // A temporary connection error should leave the last displayed gift visible.
+    }
+  }
+
+  Future<void> _open(String id, {required bool activate}) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => GiftCertificatesScreen(
+        openGift: id, activateOnOpen: activate, api: widget.api,
+      ),
+    ));
+    if (mounted) await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final gift = _gift;
+    if (gift == null) return const SizedBox.shrink();
+    final id = gift['id'] as String;
+    return Card(
+      color: Theme.of(context).colorScheme.secondaryContainer,
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              const Icon(Icons.card_giftcard),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Вам подарили ${_amount(gift['amount'])}',
+                style: Theme.of(context).textTheme.titleMedium)),
+            ]),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              OutlinedButton(onPressed: () => _open(id, activate: false),
+                child: const Text('Открыть')),
+              if (gift['redeemed_at'] == null)
+                FilledButton(onPressed: () => _open(id, activate: true),
+                  child: const Text('Активировать')),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class GiftCertificatesScreen extends StatefulWidget {
-  const GiftCertificatesScreen({super.key, this.openGift, this.api});
+  const GiftCertificatesScreen({super.key, this.openGift, this.activateOnOpen = false, this.api});
 
   final String? openGift;
+  final bool activateOnOpen;
   @visibleForTesting
   final BackendApiService? api;
 
@@ -160,7 +253,13 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
           _items('received').where((gift) => gift['id'] == widget.openGift);
       if (mounted && matches.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _showGift(matches.first);
+          if (!mounted) return;
+          final gift = matches.first;
+          if (widget.activateOnOpen && gift['redeemed_at'] == null) {
+            _run(() => _redeem(gift));
+          } else if (!widget.activateOnOpen) {
+            _showGift(gift);
+          }
         });
       }
     } catch (error) {
@@ -559,7 +658,7 @@ class _GiftReveal extends StatelessWidget {
                     tween: Tween(begin: reducedMotion ? 1 : 0, end: 1),
                     duration: reducedMotion
                         ? Duration.zero
-                        : const Duration(milliseconds: 2900),
+                        : const Duration(milliseconds: 1000),
                     builder: (context, time, _) {
                       final reveal = Curves.easeOutCubic
                           .transform(((time - .31) / .52).clamp(0, 1));
@@ -637,7 +736,7 @@ class _GiftReveal extends StatelessWidget {
                               SizedBox(
                                   width: double.infinity,
                                   child: FilledButton(
-                                    onPressed: details < 1 ? null : onContinue,
+                                    onPressed: onContinue,
                                     style: FilledButton.styleFrom(
                                         backgroundColor:
                                             const Color(0xffecc989),
@@ -673,8 +772,11 @@ class _GiftCover extends StatelessWidget {
             aspectRatio: 551 / 192,
             child: Stack(children: [
               Positioned.fill(
-                  child: Image.asset('assets/seasonal/gift_certificate.webp',
-                      fit: BoxFit.fill)),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(width * .04),
+                    child: Image.asset('assets/seasonal/gift_certificate.webp',
+                        fit: BoxFit.fill),
+                  )),
               Positioned(
                   left: width * .06,
                   top: width * .249,

@@ -8466,7 +8466,8 @@
     "key": "t_1259571a156b883f",
     "source": "Открыть",
     "locations": [
-      "lib/app/domly_app.dart"
+      "lib/app/domly_app.dart",
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {

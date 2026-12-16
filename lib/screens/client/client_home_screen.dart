@@ -1050,6 +1050,11 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                     child: SafeArea(
                       child: CustomScrollView(
                         slivers: [
+                          if (isAuthenticated)
+                            const SliverPadding(
+                              padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+                              sliver: SliverToBoxAdapter(child: ReceivedGiftHomeCard()),
+                            ),
                           for (final pendingStart in slots.where(awaitingCustomerCleaningStart))
                             SliverPadding(padding: const EdgeInsets.all(24), sliver: SliverToBoxAdapter(child: _cleaningStartPrompt(pendingStart))),
                           SliverToBoxAdapter(
@@ -1999,6 +2004,8 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                 children: [
                                   _referenceHeader(userName),
                                   const SizedBox(height: 14),
+                                  if (AppScope.of(context).authController.isAuthenticated)
+                                    const ReceivedGiftHomeCard(),
                                   const _PromoBannersSection(),
                                   GiftEntryButton(available: _giftAvailable, banner: true),
                                   const SizedBox(height: 12),

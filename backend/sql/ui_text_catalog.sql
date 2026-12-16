@@ -1194,7 +1194,7 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_77b6b01bacf140cd','Откройте фотоотчет из активной уборки.','Белсенді тазалаудан фоторепортажды ашыңыз.','Откройте фотоотчет из активной уборки.','["lib/screens/common/photo_report_screen.dart"]'::jsonb),
 ('t_184780e3971e93cb','Открываем онлайн-оплату...','Біз онлайн төлемді ашамыз...','Открываем онлайн-оплату...','["lib/screens/client/calculator_screen.dart","lib/screens/client/client_home_screen.dart","lib/screens/client/orders_screen.dart","lib/screens/client/package_calendar_screen.dart","lib/screens/client/package_selection_screen.dart"]'::jsonb),
 ('t_87c42edbac676ee7','Открыта','Ашық','Открыта','["lib/screens/common/complaint_screen.dart"]'::jsonb),
-('t_1259571a156b883f','Открыть','Ашық','Открыть','["lib/app/domly_app.dart"]'::jsonb),
+('t_1259571a156b883f','Открыть','Ашық','Открыть','["lib/app/domly_app.dart","lib/screens/client/gift_certificates_screen.dart"]'::jsonb),
 ('t_6be78e8fd50093ba','Открыть видео','Бейнені ашу','Открыть видео','["lib/screens/client/client_home_screen.dart"]'::jsonb),
 ('t_7874968018f7f804','Открыть договор','Ашық келісім-шарт','Открыть договор','["lib/screens/common/purchase_terms_dialog.dart"]'::jsonb),
 ('t_feaaa8d77fb6df9d','Открыть заказ','Ашық тапсырыс','Открыть заказ','["lib/screens/client/calculator_screen.dart","lib/screens/client/package_selection_screen.dart"]'::jsonb),
