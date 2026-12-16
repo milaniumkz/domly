@@ -115,18 +115,21 @@ class GiftEntryButton extends StatelessWidget {
 }
 
 class GiftCertificatesScreen extends StatefulWidget {
-  const GiftCertificatesScreen({super.key, this.openGift});
+  const GiftCertificatesScreen({super.key, this.openGift, this.api});
 
   final String? openGift;
+  @visibleForTesting
+  final BackendApiService? api;
 
   @override
   State<GiftCertificatesScreen> createState() => _GiftCertificatesScreenState();
 }
 
 class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
-  final _api = BackendApiService.instance;
+  late final _api = widget.api ?? BackendApiService.instance;
   final _amountInput = TextEditingController();
   final _phoneInput = TextEditingController();
+  late final _previewFields = Listenable.merge([_phoneInput, _amountInput]);
   Map<String, dynamic> _gifts = {};
   bool _enabled = false;
   bool _onlineAvailable = false;
@@ -394,6 +397,21 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                     const SizedBox(height: 8),
                     Text(_purchaseHint),
                     const SizedBox(height: 12),
+                    AnimatedBuilder(
+                      animation: _previewFields,
+                      builder: (context, _) {
+                        final amount = int.tryParse(_amountInput.text);
+                        final showAmount = amount != null &&
+                            amount >= _minAmount && amount <= _maxAmount;
+                        return _GiftCover(
+                          amount: showAmount ? amount : null,
+                          recipientPhone: _phoneInput.text.isEmpty
+                              ? '+7 XXX XXX XX XX'
+                              : '+7${_phoneInput.text}',
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
                     FilledButton(
                         onPressed: _busy ? null : () => _run(_purchase),
                         child: const Text('Создать сертификат')),
@@ -644,8 +662,9 @@ class _GiftReveal extends StatelessWidget {
 }
 
 class _GiftCover extends StatelessWidget {
-  const _GiftCover({required this.amount});
+  const _GiftCover({required this.amount, this.recipientPhone});
   final Object? amount;
+  final String? recipientPhone;
   @override
   Widget build(BuildContext context) =>
       LayoutBuilder(builder: (context, constraints) {
@@ -659,12 +678,27 @@ class _GiftCover extends StatelessWidget {
               Positioned(
                   left: width * .06,
                   top: width * .249,
-                  child: Text(_amount(amount),
+                  child: Text(amount == null ? '— ₸' : _amount(amount),
                       style: TextStyle(
                           color: const Color(0xff813b26),
                           fontSize: width * .038,
                           fontWeight: FontWeight.bold,
                           height: 1))),
+              if (recipientPhone != null)
+                Positioned(
+                  right: width * .44,
+                  top: width * .255,
+                  child: Text(
+                    recipientPhone!,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      color: const Color(0xff193a30),
+                      fontSize: width * .027,
+                      fontWeight: FontWeight.w600,
+                      height: 1,
+                    ),
+                  ),
+                ),
             ]));
       });
 }

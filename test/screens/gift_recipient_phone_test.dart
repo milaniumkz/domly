@@ -1,6 +1,14 @@
+import 'dart:convert';
+
 import 'package:domly/screens/client/gift_certificates_screen.dart';
+import 'package:domly/services/backend_api_service.dart';
+import 'package:domly/services/session_store.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   const formatter = GiftRecipientPhoneFormatter();
@@ -37,5 +45,52 @@ void main() {
       ),
       current,
     );
+  });
+
+  testWidgets('checkout previews the draft and sends the displayed phone',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SessionStore();
+    await store.saveBackendSession(const BackendSession(
+      accessToken: 'gift-test',
+      refreshToken: 'fixture',
+      userId: 'buyer',
+      role: 'customer',
+    ));
+    Map<String, dynamic>? purchase;
+    final api = BackendApiService.forTesting(
+        sessionStore: store,
+        client: MockClient((request) async {
+          final path = request.url.path;
+          final Map<String, dynamic> data;
+          if (path.endsWith('/gifts/config')) {
+            data = {'enabled': true, 'minAmount': 1, 'maxAmount': 1000000};
+          } else if (path.endsWith('/gifts/my')) {
+            data = {'sent': [], 'received': [], 'balance': 0};
+          } else {
+            expect(path, endsWith('/gifts'));
+            expect(request.method, 'POST');
+            purchase = jsonDecode(request.body) as Map<String, dynamic>;
+            data = {'id': 'gift'};
+          }
+          return http.Response(jsonEncode({'ok': true, 'data': data}), 200);
+        }));
+    await tester
+        .pumpWidget(MaterialApp(home: GiftCertificatesScreen(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('+7'), findsOneWidget);
+    expect(find.text('+7 XXX XXX XX XX'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '+7 (700) 123-45-67');
+    await tester.enterText(find.byType(TextField).last, '15000');
+    await tester.pump();
+    expect(find.text('+77001234567'), findsOneWidget);
+    expect(find.text('15 000 ₸'), findsOneWidget);
+    expect(purchase, isNull);
+    final submit = find.widgetWithText(FilledButton, 'Создать сертификат');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(purchase?['amount'], 15000);
+    expect(purchase?['recipientPhone'], '+77001234567');
   });
 }
