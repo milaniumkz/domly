@@ -1,19 +1,6 @@
 name: Scoped checkout diagnostics
 on:
   workflow_dispatch:
-    inputs:
-      name_sha:
-        description: SHA-256 scoped account selector
-        required: true
-        type: string
-      report_key:
-        description: Public RSA key for the encrypted report
-        required: true
-        type: string
-      reconcile_number:
-        description: Optional exact payment number for verified BCC reconciliation
-        required: false
-        type: string
 permissions:
   contents: read
 jobs:
@@ -21,7 +8,7 @@ jobs:
     if: github.ref == 'refs/heads/ops/scoped-checkout-status'
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - name: Audit payment without modifying the database
@@ -31,17 +18,11 @@ jobs:
           DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-          AUDIT_NAME_SHA: ${{ inputs.name_sha }}
-          AUDIT_REPORT_KEY: ${{ inputs.report_key }}
-          AUDIT_RECONCILE_NUMBER: ${{ inputs.reconcile_number }}
         run: |
           set -euo pipefail
-          [[ "$AUDIT_NAME_SHA" =~ ^[a-f0-9]{64}$ ]]
-          [[ "$AUDIT_REPORT_KEY" =~ ^[a-zA-Z0-9+/=]+$ ]]
-          [[ "$AUDIT_RECONCILE_NUMBER" =~ ^[0-9]*$ ]]
           umask 077
           mkdir -p ~/.ssh
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T -e AUDIT_NAME_SHA='$AUDIT_NAME_SHA' -e AUDIT_REPORT_KEY='$AUDIT_REPORT_KEY' -e AUDIT_RECONCILE_NUMBER='$AUDIT_RECONCILE_NUMBER' api node" < scripts/server/scoped_checkout_status.cjs
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/bcc_backlog_audit.cjs
