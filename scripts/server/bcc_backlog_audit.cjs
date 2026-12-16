@@ -34,8 +34,12 @@ const {readBccPaymentStatus} = require('/app/dist/modules/bccPayments.js');
     MAX(created_at) AS last_verified FROM payment_events WHERE provider='bcc' AND event_type='verified_status'`)).rows[0];
   const returnFailures = (await db.query(`SELECT COUNT(*)::int AS count FROM audit_logs
     WHERE action='payment.bcc.return_check_failed' AND created_at>NOW()-INTERVAL '7 days'`)).rows[0].count;
+  const httpDelivery = (await db.query(`SELECT action,http_status,error_code, COUNT(*)::int AS count
+    FROM tech_events WHERE action IN ('POST /api/v1/payments/bcc/webhook','POST /api/v1/payments/bcc/return','GET /api/v1/payments/bcc/return')
+      AND started_at>NOW()-INTERVAL '7 days'
+    GROUP BY action,http_status,error_code ORDER BY action,http_status,error_code`)).rows;
   const callbackAuthConfigured = !!(process.env.BCC_NOTIFY_USER && process.env.BCC_NOTIFY_PASSWORD);
   const recoveryDeployed = require('node:fs').existsSync('/app/dist/modules/bccRecovery.js');
-  console.log('BCC_BACKLOG='+JSON.stringify({stats,checked:Math.min(rows.length,500),truncated:rows.length>500,outcomes,callback,returnFailures,callbackAuthConfigured,recoveryDeployed}));
+  console.log('BCC_BACKLOG='+JSON.stringify({stats,checked:Math.min(rows.length,500),truncated:rows.length>500,outcomes,callback,returnFailures,httpDelivery,callbackAuthConfigured,recoveryDeployed}));
  } finally {await db.close();}
 })().catch(e=>{console.error('Backlog audit failed:',e.code??e.name);process.exitCode=1;});
