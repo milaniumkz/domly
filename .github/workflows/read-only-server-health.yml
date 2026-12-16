@@ -1,0 +1,61 @@
+name: Read-only DomLY server health
+on:
+  push:
+    branches: [ops/read-only-server-health-20261216]
+    paths:
+      - .github/workflows/read-only-server-health.yml
+      - scripts/server/aggregate_health.py
+      - scripts/server/test_aggregate_health.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: domly-read-only-server-health
+  cancel-in-progress: false
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/server -p test_aggregate_health.py
+  read:
+    needs: synthetic
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        scope: [production, ai-lab]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Aggregate on VPS and publish validated rows
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+          SSH_KEY_B64: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          SCOPE: ${{ matrix.scope }}
+        run: |
+          set -euo pipefail
+          umask 077
+          temp="$(mktemp -d)"
+          trap 'rm -r -- "$temp"' EXIT
+          printf '%s' "$SSH_KEY_B64" | base64 -d > "$temp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$temp/known_hosts"
+          [[ "$DEPLOY_PATH" =~ ^/[[:alnum:]_./-]+$ ]]
+          [[ "$SCOPE" == production || "$SCOPE" == ai-lab ]]
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$temp/known_hosts" -i "$temp/key" "$VPS_USER@$VPS_HOST" \
+            "PYTHONDONTWRITEBYTECODE=1 python3 - '$SCOPE' '$DEPLOY_PATH/current'" \
+            < scripts/server/aggregate_health.py 2>/dev/null |
+            python3 scripts/server/test_aggregate_health.py --verify "$SCOPE"
