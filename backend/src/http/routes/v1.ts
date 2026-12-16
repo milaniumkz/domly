@@ -2,6 +2,7 @@ import { giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCe
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
 import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
+import {adminCertificatesRouter} from './adminCertificates';
 import {adminFinanceRouter} from './adminFinance';
 import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
 import {adminPushCampaignRouter} from '../../modules/adminPushCampaigns';
@@ -2740,6 +2741,7 @@ export function buildV1Router(deps: {
   router.use(cleanerWorkloadRouter(deps.db));
   router.use(customerCrmRouter(deps.db));
   router.use(adminFinanceRouter(deps.db));
+  router.use(adminCertificatesRouter(deps.db));
   router.use(botOrderingRouter(deps.db,{purchasePackage,createOrder,availableSlots,verifyPayment:async(payment:any)=>{
     if(payment.provider==='bcc'){
       const result=await reconcileBccPayment(deps.db,deps.paymentGateway,payment);

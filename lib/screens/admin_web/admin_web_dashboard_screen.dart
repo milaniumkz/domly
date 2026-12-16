@@ -1,6 +1,7 @@
 import '../../ui/admin_gift_certificates_setting.dart';
 import '../../utils/notification_destination.dart';
 import 'admin_finance_screen.dart';
+import 'admin_certificates_screen.dart';
 import 'package:flutter/foundation.dart';
 import '../../ui/admin_reference_planner.dart';
 import '../../ui/admin_reviewed_accounts_notice.dart';
@@ -406,8 +407,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               onNavigate:(section){if(section=='logout'){_handleSignOut();}else{_dashboardNavigate(section);}},
               onMenu:()=>Scaffold.of(plannerContext).openDrawer(),
               drawerOpen:_plannerDrawerOpen,
-            )) : currentSection.key == 'finance'
-                ? const AdminFinanceScreen()
+            )) : ['finance', 'certificates'].contains(currentSection.key)
+                ? currentSection.builder()
                 : LayoutBuilder(
               builder: (context, constraints) {
                 const minContentWidth = 0.0;
@@ -834,7 +835,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   Widget _buildSidebar({required bool compact}) {
     final sections = _sections;
     const firstSections = <String>[
-      'dashboard', 'orders', 'calendar', 'payments', 'finance', 'quality_control',
+      'dashboard', 'orders', 'calendar', 'payments', 'finance', 'certificates', 'quality_control',
       'area', 'customers', 'cleaners', 'verifications', 'cleaner_photos',
     ];
     final orderedIndexes = <int>[
@@ -1021,6 +1022,13 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           subtitle: 'Продажи, бонусы и клиенты.',
           icon: Icons.account_balance_wallet_outlined,
           builder: () => const AdminFinanceScreen(),
+        ),
+        _AdminSection(
+          key: 'certificates',
+          title: 'Сертификаты',
+          subtitle: 'Подарочные сертификаты, платежи и активации.',
+          icon: Icons.card_giftcard_outlined,
+          builder: () => const AdminCertificatesScreen(),
         ),
         _AdminSection(
           key: 'cancelled_sales',
