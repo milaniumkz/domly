@@ -16,9 +16,10 @@ String _amount(Object? value) {
   return '${digits.replaceAllMapped(RegExp(r'(?<=\d)(?=(\d{3})+$)'), (_) => ' ')} ₸';
 }
 
-Future<Map<String, dynamic>> giftPurchasesAvailable() => BackendApiService.instance
-    .getMap('/gifts/config', authenticated: false)
-    .catchError((Object _) => <String, dynamic>{});
+Future<Map<String, dynamic>> giftPurchasesAvailable() =>
+    BackendApiService.instance
+        .getMap('/gifts/config', authenticated: false)
+        .catchError((Object _) => <String, dynamic>{});
 
 class GiftEntryButton extends StatelessWidget {
   const GiftEntryButton(
@@ -34,7 +35,8 @@ class GiftEntryButton extends StatelessWidget {
       future: available,
       builder: (context, snapshot) {
         final config = snapshot.data;
-        if (config == null || config['enabled'] != true) return const SizedBox.shrink();
+        if (config == null || config['enabled'] != true)
+          return const SizedBox.shrink();
         if (!banner)
           return Padding(
             padding: const EdgeInsets.only(top: 12),
@@ -58,13 +60,16 @@ class GiftEntryButton extends StatelessWidget {
                       child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                        Text(config['title'] as String? ?? 'Подарите близким уборку',
+                        Text(
+                            config['title'] as String? ??
+                                'Подарите близким уборку',
                             style: TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white)),
                         SizedBox(height: 6),
-                        Text('Сертификат от ${_amount(config['minAmount'] ?? 1)} до ${_amount(config['maxAmount'] ?? 1000000)}',
+                        Text(
+                            'Сертификат от ${_amount(config['minAmount'] ?? 1)} до ${_amount(config['maxAmount'] ?? 1000000)}',
                             style: TextStyle(color: Colors.white)),
                         SizedBox(height: 10),
                         Text('Как это работает  ›',
@@ -103,7 +108,8 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
   int _minAmount = 1;
   int _maxAmount = 1000000;
   String _purchaseHint = '';
-  String get _amountRange => 'От ${_amount(_minAmount)} до ${_amount(_maxAmount)}';
+  String get _amountRange =>
+      'От ${_amount(_minAmount)} до ${_amount(_maxAmount)}';
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -174,7 +180,8 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
         amount < _minAmount ||
         amount > _maxAmount ||
         !RegExp(r'^(?:[78])?\d{10}$').hasMatch(digits)) {
-      throw FormatException('Проверьте номер получателя и сумму. $_amountRange.');
+      throw FormatException(
+          'Проверьте номер получателя и сумму. $_amountRange.');
     }
     final fingerprint = '$amount:$phone';
     if (_fingerprint != fingerprint) {
