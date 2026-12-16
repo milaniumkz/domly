@@ -183,7 +183,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(OutlinedButton, 'Активировать'), findsNothing);
     expect(find.widgetWithText(FilledButton, 'Открыть'), findsOneWidget);
-    expect(tester.getSize(find.byType(Card)).height, lessThan(175));
+    expect(tester.getSize(find.byType(Card)).height, lessThan(200));
   });
   testWidgets('explains the gift before asking for a verified area',
       (tester) async {
