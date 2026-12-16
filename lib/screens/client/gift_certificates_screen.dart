@@ -235,7 +235,8 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
       elevation: 0,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      child: DecoratedBox(
+      child: Container(
+        width: double.infinity,
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.bottomLeft,
@@ -245,46 +246,36 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
         ),
         child: Stack(
           children: [
-            const Positioned(
-              right: -22,
-              top: -20,
-              width: 142,
-              height: 132,
+            const Positioned.fill(
               child: IgnorePointer(
-                child: CustomPaint(painter: _GiftSparkles(.42)),
+                child: CustomPaint(painter: _GiftWrapRibbon()),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(14, 13, 64, 10),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(children: [
-                    const Icon(Icons.card_giftcard, color: _giftGold, size: 24),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Вам подарили сертификат'.tr(),
-                        style:
-                            Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  color: _giftCream,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                      ),
+                  Text(
+                    'Вам подарили сертификат'.tr(),
+                    style: const TextStyle(
+                      color: _giftCream,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
                     ),
-                  ]),
-                  const SizedBox(height: 6),
+                  ),
                   Text(
                     _amount(gift['amount']),
                     style: const TextStyle(
                       color: _giftCream,
-                      fontSize: 40,
-                      height: 1.1,
+                      fontSize: 30,
+                      height: 1.12,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Wrap(spacing: 8, runSpacing: 4, children: [
+                  const SizedBox(height: 5),
+                  Wrap(spacing: 6, runSpacing: 4, children: [
                     DecoratedBox(
                       decoration: const ShapeDecoration(
                         gradient: _giftGoldGradient,
@@ -320,6 +311,51 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
       ),
     );
   }
+}
+
+class _GiftWrapRibbon extends CustomPainter {
+  const _GiftWrapRibbon();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x = size.width - 30;
+    final band = Rect.fromLTWH(x - 8, 0, 16, size.height);
+    final ribbon = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xffb67f37), Color(0xfff4d392), Color(0xffc79851)],
+      ).createShader(band);
+    canvas.drawRect(band, ribbon);
+
+    const y = 36.0;
+    final bow = Paint()..color = const Color(0xffe5ba76);
+    final highlight = Paint()
+      ..color = _giftCream.withValues(alpha: .7)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    for (final direction in [-1, 1]) {
+      final loop = Path()
+        ..moveTo(x, y)
+        ..cubicTo(x + direction * 10, y - 21, x + direction * 24, y - 20,
+            x + direction * 23, y - 7)
+        ..quadraticBezierTo(x + direction * 23, y + 5, x, y)
+        ..close();
+      canvas.drawPath(loop, bow);
+      canvas.drawPath(loop, highlight);
+      final tail = Path()
+        ..moveTo(x, y)
+        ..quadraticBezierTo(
+            x + direction * 13, y + 4, x + direction * 21, y + 19)
+        ..lineTo(x + direction * 13, y + 17)
+        ..lineTo(x + direction * 10, y + 23)
+        ..quadraticBezierTo(x + direction * 7, y + 10, x, y)
+        ..close();
+      canvas.drawPath(tail, bow);
+    }
+    canvas.drawCircle(Offset(x, y), 5.5, Paint()..color = _giftGold);
+  }
+
+  @override
+  bool shouldRepaint(_GiftWrapRibbon oldDelegate) => false;
 }
 
 class GiftCertificatesScreen extends StatefulWidget {

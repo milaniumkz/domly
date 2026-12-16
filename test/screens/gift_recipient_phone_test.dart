@@ -154,8 +154,11 @@ void main() {
               : {'enabled': false};
           return http.Response(jsonEncode({'ok': true, 'data': data}), 200);
         }));
-    await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: ReceivedGiftHomeCard(api: api))));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Align(
+                alignment: Alignment.topCenter,
+                child: ReceivedGiftHomeCard(api: api)))));
     await tester.pumpAndSettle();
     expect(find.text('Вам подарили сертификат'), findsOneWidget);
     expect(find.text('10 000 ₸'), findsOneWidget);
@@ -180,6 +183,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(OutlinedButton, 'Активировать'), findsNothing);
     expect(find.widgetWithText(FilledButton, 'Открыть'), findsOneWidget);
+    expect(tester.getSize(find.byType(Card)).height, lessThan(175));
   });
   testWidgets('explains the gift before asking for a verified area',
       (tester) async {
