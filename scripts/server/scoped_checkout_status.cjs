@@ -9,6 +9,7 @@ const {readBccPaymentStatus} = require('/app/dist/modules/bccPayments.js');
   const publicKey = crypto.createPublicKey({key:Buffer.from(process.env.AUDIT_REPORT_KEY,'base64'),format:'der',type:'spki'});
   const db = new Database(process.env.DATABASE_URL);
   try {
+    let verifiedPaymentId;
     const report = await db.transaction(async tx => {
       await tx.query('SET TRANSACTION READ ONLY');
       const users = (await tx.query(`SELECT id FROM app_users
@@ -32,6 +33,9 @@ const {readBccPaymentStatus} = require('/app/dist/modules/bccPayments.js');
           try {
             const v=await readBccPaymentStatus(new PaymentGatewayService(),p);
             bank={status:v.status,test:v.config.test,code:v.result.RC,action:v.result.ACTION,amount:v.result.AMOUNT??v.result.TRAN_AMOUNT,currency:v.result.CURRENCY};
+            if (p.numeric_id === process.env.AUDIT_RECONCILE_NUMBER && Number(p.amount) === 27040 &&
+                p.payload?.kind === 'package_purchase' && p.status === 'pending' &&
+                v.status === 'paid' && !v.config.test) verifiedPaymentId = p.id;
           } catch (e) {
             bank={error:e.code??e.name};
           }
@@ -43,6 +47,16 @@ const {readBccPaymentStatus} = require('/app/dist/modules/bccPayments.js');
       }
       return {matches:1,preorders,payments:safe};
     });
+    if (process.env.AUDIT_RECONCILE_NUMBER) {
+      if (!verifiedPaymentId) throw Error('verified_target_missing');
+      const endpoint = new URL('http://127.0.0.1:'+ (process.env.PORT || '8080') + '/api/v1/payments/bcc/return');
+      endpoint.searchParams.set('paymentId', verifiedPaymentId);
+      const response = await fetch(endpoint, {redirect:'manual', signal:AbortSignal.timeout(25000)});
+      const final = (await db.query(`SELECT p.status,p.paid_at,p.applied_at,cp.status AS package_status,
+        cp.total_cleanings,cp.available_cleanings FROM payments p
+        LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id WHERE p.id=$1`,[verifiedPaymentId])).rows[0];
+      report.reconciled = {response:response.status, ...final};
+    }
     const key=crypto.randomBytes(32), iv=crypto.randomBytes(12), cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
     const payload=Buffer.concat([cipher.update(JSON.stringify(report)),cipher.final()]);
     const wrapped=crypto.publicEncrypt({key:publicKey,oaepHash:'sha256'},key);
