@@ -7,13 +7,13 @@ const {readBccPaymentStatus} = require('/app/dist/modules/bccPayments.js');
  try {
   const stats = (await db.query(`SELECT status,COUNT(*)::int AS count,
     COUNT(*) FILTER (WHERE applied_at IS NULL AND status='paid')::int AS unapplied,
-    COUNT(*) FILTER (WHERE status IN ('pending','cancelled') AND external_id IS NOT NULL)::int AS sessions
+    COUNT(*) FILTER (WHERE status IN ('pending','cancelled','rejected') AND external_id IS NOT NULL)::int AS sessions
     FROM payments WHERE provider='bcc' GROUP BY status ORDER BY status`)).rows;
   const rows=(await db.query(`SELECT * FROM payments WHERE provider='bcc'
     AND external_id IS NOT NULL AND payload->'providerPayload'->>'ORDER' IS NOT NULL
-    AND (status='pending' OR (status='cancelled' AND updated_at>NOW()-INTERVAL '7 days'))
+    AND status IN ('pending','cancelled','rejected')
     ORDER BY updated_at DESC LIMIT 501`)).rows;
-  const outcomes={paidPending:0,paidCancelled:0,unpaid:0,test:0,errors:{}};
+  const outcomes={paidPending:0,paidCancelled:0,paidRejected:0,unpaid:0,test:0,errors:{}};
   const gateway=new PaymentGatewayService();
   for (const p of rows.slice(0,500)) {
     try {
@@ -21,7 +21,8 @@ const {readBccPaymentStatus} = require('/app/dist/modules/bccPayments.js');
       if(result.config.test) outcomes.test++;
       else if(result.status==='paid') {
         if (p.status==='pending') outcomes.paidPending++;
-        else outcomes.paidCancelled++;
+        else if (p.status==='cancelled') outcomes.paidCancelled++;
+        else outcomes.paidRejected++;
       } else outcomes.unpaid++;
     } catch (e) {
       const code=typeof e.code==='string'&&/^[a-z0-9_]{1,60}$/i.test(e.code)?e.code:'lookup_failed';
