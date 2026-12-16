@@ -6,7 +6,7 @@ import {AddressInfo} from 'node:net';
 import {Database} from '../infrastructure/db/Database';
 import {configureAuthDatabase,signAccessToken} from '../common/auth';
 import {errorHandler} from '../common/api';
-import {buildV1Router} from '../http/routes/v1';
+import {buildV1Router,buildV1Runtime} from '../http/routes/v1';
 import {BonusService} from '../modules/domainServices';
 import {env} from '../common/env';
 import {expireKaspiInvoices, expireBccSessions} from '../modules/kaspiCancellation';
@@ -120,6 +120,44 @@ test('Kaspi cancellation: atomic business effects, paid base protection and comp
    } finally {
     env.bccMode=previousBcc.mode;env.bccNotifyUrl=previousBcc.notify;
    }
+  });
+  await t.test('BCC recovery applies a bank-confirmed purchase without a return or webhook',async()=>{
+   const fundedPackage=await pkg(), retryPackage=await pkg();
+   const settled=await payment(fundedPackage,null,1000,'pending');
+   const retry=await payment(retryPackage,null,1000,'pending');
+   const previous={bccMode:env.bccMode,bccNotifyUrl:env.bccNotifyUrl,bccMerchantId:env.bccMerchantId,
+     bccTerminalId:env.bccTerminalId,bccPrivateKey:env.bccPrivateKey};
+   const live={bccMode:'live',bccMerchantId:'test-merchant',bccTerminalId:'99900001',
+     bccPrivateKey:'1234567890abcdef1234567890abcdef',bccNotifyUrl:'https://example.test/bcc'};
+   Object.assign(env,live);
+   const oldTime=new Date(Date.now()-180000).toISOString();
+   await db.query(`UPDATE payments SET provider='bcc',external_id=id::text,payload=jsonb_build_object(
+     'kind','package_purchase','bccTestMode',FALSE,'bccSessionOpenedAt',$2::text,
+     'providerPayload',jsonb_build_object('ORDER',id::text,'TERMINAL',$3::text))
+     WHERE id=ANY($1::uuid[])`,[[settled,retry],oldTime,live.bccTerminalId]);
+   const checks:string[]=[];
+   const app=buildV1Runtime({db,bonuses:bonus,paymentGateway:new PaymentGatewayService(),
+     notifications:{create:async(v:any)=>{notices.push(v);},createAdminEvent:async()=>[]}} as any,
+   async(fields)=>{
+     const order=String(fields.ORDER); checks.push(order);
+     return {ORDER:order,TERMINAL:live.bccTerminalId,RC:'00',ACTION:'0',
+       AMOUNT:order===settled?'1000.00':'999.00',CURRENCY:'398'};
+   });
+   try {
+    const first=await app.recoverOnlinePayments();
+    assert.equal(first.errors.bcc_amount_mismatch,1);
+    await app.recoverOnlinePayments();
+    assert.deepEqual(checks.sort(),[settled,retry].sort());
+    const state=(await db.query(`SELECT p.status,p.applied_at,cp.status AS package_status
+      FROM payments p JOIN customer_packages cp ON cp.id=p.customer_package_id WHERE p.id=$1`,[settled])).rows[0];
+    assert.equal(state.status,'paid');
+    assert.ok(state.applied_at);
+    assert.equal(state.package_status,'active');
+    assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[retry])).rows[0].status,'pending');
+    const evidence=(await db.query(`SELECT status,payload->>'source' AS source FROM payment_events
+      WHERE payment_id=$1 AND event_type='verified_status'`,[settled])).rows;
+    assert.deepEqual(evidence,[{status:'paid',source:'scheduled_recovery'}]);
+   } finally { Object.assign(env,previous); }
   });
   await t.test('admin-only list contains bot origin, original tariff/address, all amounts and related orders',async()=>{
    assert.equal((await list('', 'customer')).status,403);assert.equal((await fetch(base+'/admin/cancelled-sales')).status,401);
