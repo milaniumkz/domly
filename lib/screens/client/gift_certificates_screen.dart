@@ -16,6 +16,31 @@ String _amount(Object? value) {
   return '${digits.replaceAllMapped(RegExp(r'(?<=\d)(?=(\d{3})+$)'), (_) => ' ')} ₸';
 }
 
+class GiftRecipientPhoneFormatter extends TextInputFormatter {
+  const GiftRecipientPhoneFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue previous, TextEditingValue next) {
+    final input = next.text.trimLeft();
+    var digits = input.replaceAll(RegExp(r'\D'), '');
+    if (input.startsWith('+') &&
+        (!input.startsWith('+7') || digits.length != 11)) {
+      return previous;
+    }
+    if (digits.length == 11 &&
+        (digits.startsWith('7') || digits.startsWith('8'))) {
+      digits = digits.substring(1);
+    }
+    if (digits.length > 10) return previous;
+    if (digits == next.text) return next;
+    return TextEditingValue(
+      text: digits,
+      selection: TextSelection.collapsed(offset: digits.length),
+    );
+  }
+}
+
 Future<Map<String, dynamic>> giftPurchasesAvailable() =>
     BackendApiService.instance
         .getMap('/gifts/config', authenticated: false)
@@ -174,12 +199,12 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
 
   Future<void> _purchase() async {
     final amount = int.tryParse(_amountInput.text);
-    final phone = _phoneInput.text.trim();
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
+    final digits = _phoneInput.text;
+    final phone = '+7$digits';
     if (amount == null ||
         amount < _minAmount ||
         amount > _maxAmount ||
-        !RegExp(r'^(?:[78])?\d{10}$').hasMatch(digits)) {
+        !RegExp(r'^\d{10}$').hasMatch(digits)) {
       throw FormatException(
           'Проверьте номер получателя и сумму. $_amountRange.');
     }
@@ -348,8 +373,15 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                         controller: _phoneInput,
                         keyboardType: TextInputType.phone,
                         autofillHints: const [AutofillHints.telephoneNumber],
+                        inputFormatters: const [GiftRecipientPhoneFormatter()],
                         decoration: const InputDecoration(
-                            labelText: 'Номер получателя')),
+                          labelText: 'Номер получателя',
+                          prefixIcon: Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 12),
+                            child: Text('+7'),
+                          ),
+                          prefixIconConstraints: BoxConstraints(),
+                        )),
                     const SizedBox(height: 8),
                     TextField(
                         controller: _amountInput,
