@@ -49,7 +49,7 @@ class NotificationService {
   static Stream<Map<String, dynamic>> get foregroundMessages =>
       _foregroundMessages.stream;
   static void forwardForegroundMessage(RemoteMessage message) {
-    if (!['assistant_chat', 'assistant_guest']
+    if (!['assistant_chat', 'assistant_guest', 'gift_certificate', 'gift_certificate_purchased']
         .contains(message.data['targetType'])) return;
     final id = message.messageId;
     if (id != null && !_foregroundIds.add(id)) return;

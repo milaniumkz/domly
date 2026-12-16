@@ -58,6 +58,17 @@ class BackendApiService {
     return cleanQuery.isEmpty ? uri : uri.replace(queryParameters: cleanQuery);
   }
 
+  Future<Uint8List> getBytes(String path) async {
+    final token = await _accessToken();
+    var response = await _send('GET', path, token: token);
+    if (response.statusCode == 401) {
+      await _refreshSession();
+      response = await _send('GET', path, token: await _sessionStore.accessToken());
+    }
+    if (response.statusCode != 200) _decodeResponse(response);
+    return response.bodyBytes;
+  }
+
   Future<Map<String, dynamic>> getMap(
     String path, {
     Map<String, String?>? query,

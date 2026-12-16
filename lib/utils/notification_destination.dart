@@ -22,6 +22,12 @@ NotificationDestination? notificationDestination(Map<String, dynamic> item,
           .where((id) => id.isNotEmpty)
           .firstOrNull ??
       '';
+  if (type == 'gift_certificate_purchased' && !cleaner) {
+    return const NotificationDestination('/client/gifts');
+  }
+  if (type == 'gift_certificate' && !cleaner && id.isNotEmpty) {
+    return NotificationDestination('/client/gifts', {'gift': id});
+  }
   final orders = cleaner ? '/cleaner/orders' : '/client/orders';
   if (type == 'work_schedule' && cleaner)
     return const NotificationDestination('/cleaner/home');

@@ -1,3 +1,4 @@
+import '../../ui/admin_gift_certificates_setting.dart';
 import '../../utils/notification_destination.dart';
 import 'admin_finance_screen.dart';
 import 'package:flutter/foundation.dart';
@@ -4458,6 +4459,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         .toLowerCase();
     final paymentId = (data['id'] ?? '').toString().toLowerCase();
     final addonLabels = _formatAddonLabels(data);
+    if (type == 'gift_certificate') return 'Подарочный сертификат';
     if (type == 'area_recalculation' || paymentId.startsWith('area_recalc_')) {
       return 'Перерасчет площади';
     }
@@ -10513,6 +10515,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            const AdminGiftCertificatesSetting(),
             ListTile(
               title: Text('Сумма реферального бонуса'.tr()),
               subtitle: Text('${data['referralBonusAmount'] ?? 2000} ₸'),

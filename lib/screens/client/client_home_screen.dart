@@ -1,3 +1,4 @@
+import 'gift_certificates_screen.dart';
 import '../../utils/cleaning_start.dart';
 import '../../ui/customer_cleaning_start_prompt.dart';
 import '../../utils/customer_apartments.dart';
@@ -49,6 +50,7 @@ class ClientHomeScreen extends StatefulWidget {
 }
 
 class _ClientHomeScreenState extends State<ClientHomeScreen> {
+  late final _giftAvailable = giftPurchasesAvailable();
   String? _visibleHomeCleaningId;
   final _data = FirestoreDataService.instance;
   late final _customerPackages = _data.customerPackagesStream();
@@ -1998,6 +2000,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                   _referenceHeader(userName),
                                   const SizedBox(height: 14),
                                   const _PromoBannersSection(),
+                                  GiftEntryButton(available: _giftAvailable, banner: true),
                                   const SizedBox(height: 12),
                                   if (_profileAddresses(profile).isNotEmpty) ...[
                                     _addressSwitcherCard(profile),
@@ -2049,6 +2052,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                     icon: Icons.chat_outlined,
                                     onPressed: () => _openSupportWhatsApp(context),
                                   ),
+                                  GiftEntryButton(available: _giftAvailable),
                                   const SizedBox(height: 12),
                                   CustomerPackageBalances(packages: subscriptions,
                                     onOpen: (package) => _runProtectedAction(() => Navigator.pushNamed(context, '/client/package-calendar',arguments:{'subscriptionId':package['id']})),

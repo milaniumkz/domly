@@ -2286,3 +2286,22 @@ ON CONFLICT(id) DO NOTHING;
 -- The quarterly gift remains eligible for purchase with its home banner hidden.
 UPDATE promotions SET presentation=presentation || '{"showOnHome":false}'::jsonb,updated_at=NOW()
 WHERE id='b4108b9f-3c60-48a1-ba57-7bdd09cc6c14' AND NOT presentation ? 'showOnHome';
+
+-- Absent setting giftCertificatesEnabled is treated as disabled.
+CREATE TABLE IF NOT EXISTS gift_certificates (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  payment_id UUID NOT NULL UNIQUE REFERENCES payments(id),
+  purchaser_id UUID NOT NULL REFERENCES app_users(id),
+  recipient_phone TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 1000000),
+  recipient_id UUID REFERENCES app_users(id),
+  issued_at TIMESTAMPTZ,
+  redeemed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS gift_certificates_recipient_phone_idx
+  ON gift_certificates(recipient_phone) WHERE issued_at IS NOT NULL;
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS gift_balance NUMERIC(12,2) NOT NULL DEFAULT 0;
+ALTER TABLE bonus_transactions ADD COLUMN IF NOT EXISTS gift_amount NUMERIC(12,2) NOT NULL DEFAULT 0;
+ALTER TABLE gift_certificates ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
+ALTER TABLE gift_certificates ADD COLUMN IF NOT EXISTS share_enabled BOOLEAN NOT NULL DEFAULT FALSE;

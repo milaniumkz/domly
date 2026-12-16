@@ -14,18 +14,21 @@ export async function addonBonusPercent(db: Database, orderId: string): Promise<
 
 /** Add bonuses to an unissued payment without spending the original bonuses twice. */
 export async function topUpPendingBonus(db: Database, paymentId: string, requested: number, percent: number) {
-  if (!Number.isFinite(requested) || requested <= 0) return null;
+  requested = Number.isFinite(requested) ? Math.max(0, requested) : 0;
   return db.transaction(async tx => {
+    const owner=(await tx.query('SELECT customer_id FROM payments WHERE id=$1',[paymentId])).rows[0];
+    if (!owner) return null;
+    const user=(await tx.query('SELECT bonus_balance,gift_balance FROM app_users WHERE id=$1 FOR UPDATE',[owner.customer_id])).rows[0];
     const payment=(await tx.query("SELECT * FROM payments WHERE id=$1 AND status='pending' FOR UPDATE",[paymentId])).rows[0];
     if (!payment) return null;
-    const user=(await tx.query('SELECT bonus_balance FROM app_users WHERE id=$1 FOR UPDATE',[payment.customer_id])).rows[0];
     const remaining=Number(payment.amount),spent=Number(payment.bonus_amount);
     const cap=Math.max(0,Math.floor((remaining+spent)*percent/100)-spent);
-    const additional=Math.min(remaining,cap,Math.floor(requested),Number(user.bonus_balance));
+    const gift=Math.min(remaining,Number(user.gift_balance ?? 0));
+    const additional=gift+Math.min(remaining-gift,cap,Math.floor(requested),Math.max(0,Number(user.bonus_balance)-gift));
     if (additional<=0) return payment;
-    const balance=(await tx.query('UPDATE app_users SET bonus_balance=bonus_balance-$2,updated_at=NOW() WHERE id=$1 RETURNING bonus_balance',[payment.customer_id,additional])).rows[0];
-    await tx.query(`INSERT INTO bonus_transactions(user_id,order_id,payment_id,type,amount,balance_after,reason_ru)
-      VALUES($1,$2,$3,'spend',$4,$5,'Оплата бонусами')`,[payment.customer_id,payment.order_id,payment.id,-additional,balance.bonus_balance]);
+    const balance=(await tx.query('UPDATE app_users SET bonus_balance=bonus_balance-$2,gift_balance=gift_balance-$3,updated_at=NOW() WHERE id=$1 RETURNING bonus_balance',[payment.customer_id,additional,gift])).rows[0];
+    await tx.query(`INSERT INTO bonus_transactions(user_id,order_id,payment_id,type,amount,balance_after,reason_ru,gift_amount)
+      VALUES($1,$2,$3,'spend',$4,$5,'Оплата бонусами',-$6::numeric)`,[payment.customer_id,payment.order_id,payment.id,-additional,balance.bonus_balance,gift]);
     const paid=remaining===additional;
     const updated=(await tx.query(`UPDATE payments SET amount=amount-$2,bonus_amount=bonus_amount+$2,
       status=CASE WHEN $3 THEN 'paid'::payment_status ELSE status END,
