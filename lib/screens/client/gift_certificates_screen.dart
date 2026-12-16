@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../localization/translation_controller.dart';
 import '../../services/backend_api_service.dart';
 import '../../services/firestore_data_service.dart';
+import '../../theme/app_theme.dart';
 import '../../ui/domly_ui.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
 import 'online_payment_view.dart';
@@ -252,7 +253,7 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 13, 64, 10),
+              padding: const EdgeInsets.fromLTRB(14, 23, 64, 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -319,17 +320,36 @@ class _GiftWrapRibbon extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final x = size.width - 30;
-    final band = Rect.fromLTWH(x - 8, 0, 16, size.height);
-    final ribbon = Paint()
-      ..shader = const LinearGradient(
-        colors: [Color(0xffb67f37), Color(0xfff4d392), Color(0xffc79851)],
-      ).createShader(band);
-    canvas.drawRect(band, ribbon);
+    const y = 14.0;
+    const satinColors = [
+      AppTheme.primaryTerracottaDark,
+      AppTheme.primaryTerracotta,
+      AppTheme.accentTerracotta,
+      AppTheme.primaryTerracottaDark,
+    ];
+    final horizontal = Rect.fromLTWH(0, y - 5, size.width, 10);
+    final vertical = Rect.fromLTWH(x - 8, 0, 16, size.height);
+    canvas.drawRect(
+        horizontal,
+        Paint()
+          ..shader = const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: satinColors,
+          ).createShader(horizontal));
+    canvas.drawRect(
+        vertical,
+        Paint()
+          ..shader =
+              const LinearGradient(colors: satinColors).createShader(vertical));
 
-    const y = 36.0;
-    final bow = Paint()..color = const Color(0xffe5ba76);
+    canvas.save();
+    canvas.translate(0, y);
+    canvas.scale(1, .68);
+    canvas.translate(0, -y);
+    final bow = Paint()..color = AppTheme.primaryTerracotta;
     final highlight = Paint()
-      ..color = _giftCream.withValues(alpha: .7)
+      ..color = AppTheme.accentTerracotta
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2;
     for (final direction in [-1, 1]) {
@@ -351,7 +371,9 @@ class _GiftWrapRibbon extends CustomPainter {
         ..close();
       canvas.drawPath(tail, bow);
     }
-    canvas.drawCircle(Offset(x, y), 5.5, Paint()..color = _giftGold);
+    canvas.drawCircle(
+        Offset(x, y), 5.5, Paint()..color = AppTheme.accentTerracotta);
+    canvas.restore();
   }
 
   @override
