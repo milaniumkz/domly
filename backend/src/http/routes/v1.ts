@@ -1,4 +1,4 @@
-import { giftAccount, giftInput, giftsEnabled, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
+import { giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
 import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
@@ -2969,7 +2969,7 @@ export function buildV1Router(deps: {
 
   router.get('/gifts/config', asyncHandler(async (_req, res) => {
     res.set('Cache-Control', 'no-store');
-    ok(res, { enabled: await giftsEnabled(deps.db), online: bccReady() });
+    ok(res, { ...await giftConfig(deps.db), online: bccReady() });
   }));
 
   router.get('/gifts/my', auth(['customer']), asyncHandler(async (req, res) => {
@@ -2987,10 +2987,11 @@ export function buildV1Router(deps: {
 
   router.post('/gifts', auth(['customer']), idempotent(deps.db, 'gift-purchase', {recoverPending:true}), asyncHandler(async(req,res) => {
     const result = await idempotentTransaction(deps.db,req,async () => {
-      if (!await giftsEnabled(deps.db) || !await giftAccount(deps.db,req.user!.id)) {
+      const config = await giftConfig(deps.db);
+      if (!config.enabled || !await giftAccount(deps.db,req.user!.id)) {
         throw new ApiError(403,'gifts_disabled','Покупка сертификатов сейчас недоступна.');
       }
-      const { amount, phone } = giftInput(req.body);
+      const { amount, phone } = giftInput(req.body, config);
       const payment = (await deps.db.query(`INSERT INTO payments(customer_id,provider,status,amount,payload)
         VALUES($1,'kaspi','pending',$2,'{"kind":"gift_certificate"}') RETURNING id`, [req.user!.id, amount])).rows[0];
       const gift = (await deps.db.query(`INSERT INTO gift_certificates(payment_id,purchaser_id,recipient_phone,amount)

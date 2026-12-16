@@ -13,10 +13,33 @@ export async function giftsEnabled(db: Database) {
   return (await db.query('SELECT value FROM app_settings WHERE key=$1', [giftSetting])).rows[0]?.value === true;
 }
 
-export function giftInput(body: Record<string, unknown>) {
+const defaultGiftLimits = {minAmount: 1, maxAmount: 1_000_000};
+
+export async function giftConfig(db: Database) {
+  const rows = (await db.query(
+    'SELECT key,value FROM app_settings WHERE key=ANY($1)',
+    [[giftSetting, 'giftCertificatesPresentation']],
+  )).rows;
+  const settings = rows.find(row => row.key === 'giftCertificatesPresentation')?.value;
+  const min = settings?.minAmount;
+  const max = settings?.maxAmount;
+  const limits = Number.isInteger(min) && Number.isInteger(max) && min >= 1 && min <= max && max <= 1_000_000
+    ? {minAmount:min, maxAmount:max}
+    : defaultGiftLimits;
+  const wording = (value: unknown, fallback: string) =>
+    typeof value === 'string' && value.trim() && value.trim().length <= 180 ? value.trim() : fallback;
+  return {
+    enabled: rows.find(row => row.key === giftSetting)?.value === true,
+    ...limits,
+    title: wording(settings?.title, 'Подарите близким уборку'),
+    purchaseHint: wording(settings?.purchaseHint, 'После оплаты отправьте сертификат получателю. Для активации ему нужно подтвердить площадь.'),
+  };
+}
+
+export function giftInput(body: Record<string, unknown>, limits = defaultGiftLimits) {
   const amount = body.amount;
-  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 1000000) {
-    throw new ApiError(400, 'invalid_gift_amount', 'Введите сумму от 1 до 1 000 000 ₸.');
+  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < limits.minAmount || amount > limits.maxAmount) {
+    throw new ApiError(400, 'invalid_gift_amount', `Введите сумму от ${limits.minAmount} до ${limits.maxAmount} ₸.`);
   }
   const phone = normalizePhone(String(body.recipientPhone ?? ''));
   if (!/^\+7\d{10}$/.test(phone)) throw new ApiError(400, 'invalid_gift_phone', 'Укажите номер телефона получателя.');

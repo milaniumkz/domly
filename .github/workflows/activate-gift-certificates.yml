@@ -1,0 +1,57 @@
+name: Activate gift certificate purchases
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-ops
+  cancel-in-progress: false
+
+jobs:
+  activate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: Enable purchases on the deployed release
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+          SSH_KEY_B64: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 12 https://domly.kz/ready |
+            python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
+          curl -fsS --max-time 12 https://domly.kz/api/v1/gifts/config |
+            python3 -c 'import json,sys; d=json.load(sys.stdin)["data"]; assert type(d["enabled"]) is bool and d["minAmount"] == 1 and d["maxAmount"] == 1000000'
+          umask 077
+          temp="$(mktemp -d)"
+          trap 'rm -r -- "$temp"' EXIT
+          printf '%s' "$SSH_KEY_B64" | base64 -d > "$temp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$temp/known_hosts"
+          [[ "$DEPLOY_PATH" =~ ^/[[:alnum:]_./-]+$ ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$temp/known_hosts" -i "$temp/key" "$VPS_USER@$VPS_HOST" \
+            "bash -se -- '$DEPLOY_PATH/current' '$GITHUB_SHA'" <<'REMOTE'
+          cd "$1"
+          deployed="$(docker compose -p domly-backend exec -T api printenv APP_RELEASE)"
+          test "$deployed" = "$2"
+          docker compose -p domly-backend exec -T postgres sh -ec \
+            'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+          BEGIN;
+          SELECT 1 FROM gift_certificates LIMIT 0;
+          INSERT INTO app_settings(key,value,updated_at)
+          VALUES ('giftCertificatesEnabled', 'true'::jsonb, now())
+          ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at
+          WHERE app_settings.value IS DISTINCT FROM EXCLUDED.value;
+          COMMIT;
+          SQL
+          REMOTE
+          curl -fsS --max-time 12 https://domly.kz/api/v1/gifts/config |
+            python3 -c 'import json,sys; d=json.load(sys.stdin)["data"]; assert d["enabled"] is True; print("Gift certificate purchases enabled")'

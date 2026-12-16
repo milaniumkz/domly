@@ -89,6 +89,13 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     const input = {amount:5000,recipientPhone:phone};
     assert.equal((await request('/gifts',buyer,input)).status,403);
     assert.equal((await request('/admin/settings',admin,{key:'giftCertificatesEnabled',value:true})).status,200);
+    const presentation = {minAmount: 100, maxAmount: 10_000, title:'Новогодний подарок'};
+    assert.equal((await request('/admin/settings',admin,{key:'giftCertificatesPresentation',value:presentation})).status,200);
+    const config = (await (await request('/gifts/config')).json() as any).data;
+    assert.equal(config.minAmount,100);
+    assert.equal(config.maxAmount,10_000);
+    assert.equal(config.title,presentation.title);
+    assert.equal((await request('/gifts',buyer,{...input,amount:99,idempotencyKey:'gift-small-'+buyer})).status,400);
     const body = {...input,idempotencyKey:'gift-http-'+buyer};
     const first = (await (await request('/gifts',buyer,body)).json() as any).data;
     const duplicate = (await (await request('/gifts',buyer,body)).json() as any).data;
@@ -112,7 +119,7 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     assert.equal((await request('/gifts',buyer,input)).status,403);
     assert.equal((await request('/gifts/'+first.id+'/pdf',recipient)).status,200);
   } finally {
-    await db.query("DELETE FROM app_settings WHERE key='giftCertificatesEnabled'");
+    await db.query("DELETE FROM app_settings WHERE key IN ('giftCertificatesEnabled','giftCertificatesPresentation')");
     await db.query('DELETE FROM user_referrals WHERE customer_id=$1',[recipient]);
     await db.query('DELETE FROM gift_certificates WHERE purchaser_id=$1',[buyer]);
     await db.query('DELETE FROM bonus_transactions WHERE user_id=$1',[recipient]);

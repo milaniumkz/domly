@@ -16,25 +16,25 @@ String _amount(Object? value) {
   return '${digits.replaceAllMapped(RegExp(r'(?<=\d)(?=(\d{3})+$)'), (_) => ' ')} ₸';
 }
 
-Future<bool> giftPurchasesAvailable() => BackendApiService.instance
+Future<Map<String, dynamic>> giftPurchasesAvailable() => BackendApiService.instance
     .getMap('/gifts/config', authenticated: false)
-    .then((data) => data['enabled'] == true)
-    .catchError((Object _) => false);
+    .catchError((Object _) => <String, dynamic>{});
 
 class GiftEntryButton extends StatelessWidget {
   const GiftEntryButton(
       {super.key, required this.available, this.banner = false});
 
-  final Future<bool> available;
+  final Future<Map<String, dynamic>> available;
   final bool banner;
 
   @override
   Widget build(BuildContext context) {
     void open() => Navigator.pushNamed(context, '/client/gifts');
-    return FutureBuilder<bool>(
+    return FutureBuilder<Map<String, dynamic>>(
       future: available,
       builder: (context, snapshot) {
-        if (snapshot.data != true) return const SizedBox.shrink();
+        final config = snapshot.data;
+        if (config == null || config['enabled'] != true) return const SizedBox.shrink();
         if (!banner)
           return Padding(
             padding: const EdgeInsets.only(top: 12),
@@ -54,17 +54,17 @@ class GiftEntryButton extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Row(children: [
-                  const Expanded(
+                  Expanded(
                       child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                        Text('Подарите близким уборку',
+                        Text(config['title'] as String? ?? 'Подарите близким уборку',
                             style: TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white)),
                         SizedBox(height: 6),
-                        Text('Сертификат от 1 ₸ до 1 000 000 ₸',
+                        Text('Сертификат от ${_amount(config['minAmount'] ?? 1)} до ${_amount(config['maxAmount'] ?? 1000000)}',
                             style: TextStyle(color: Colors.white)),
                         SizedBox(height: 10),
                         Text('Как это работает  ›',
@@ -100,6 +100,10 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
   Map<String, dynamic> _gifts = {};
   bool _enabled = false;
   bool _onlineAvailable = false;
+  int _minAmount = 1;
+  int _maxAmount = 1000000;
+  String _purchaseHint = '';
+  String get _amountRange => 'От ${_amount(_minAmount)} до ${_amount(_maxAmount)}';
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -139,6 +143,10 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
     setState(() {
       _enabled = config['enabled'] == true;
       _onlineAvailable = config['online'] == true;
+      _minAmount = config['minAmount'] as int? ?? 1;
+      _maxAmount = config['maxAmount'] as int? ?? 1000000;
+      _purchaseHint = config['purchaseHint'] as String? ??
+          'После оплаты отправьте сертификат получателю. Для активации ему нужно подтвердить площадь.';
       _gifts = gifts;
       _error = null;
     });
@@ -163,11 +171,10 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
     final phone = _phoneInput.text.trim();
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (amount == null ||
-        amount < 1 ||
-        amount > 1000000 ||
+        amount < _minAmount ||
+        amount > _maxAmount ||
         !RegExp(r'^(?:[78])?\d{10}$').hasMatch(digits)) {
-      throw const FormatException(
-          'Проверьте номер получателя и сумму от 1 до 1 000 000 ₸.');
+      throw FormatException('Проверьте номер получателя и сумму. $_amountRange.');
     }
     final fingerprint = '$amount:$phone';
     if (_fingerprint != fingerprint) {
@@ -344,11 +351,9 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                           FilteringTextInputFormatter.digitsOnly,
                           LengthLimitingTextInputFormatter(7)
                         ],
-                        decoration: const InputDecoration(
-                            labelText: 'От 1 до 1 000 000 ₸')),
+                        decoration: InputDecoration(labelText: _amountRange)),
                     const SizedBox(height: 8),
-                    const Text(
-                        'После оплаты отправьте сертификат получателю. Для активации ему нужно подтвердить площадь.'),
+                    Text(_purchaseHint),
                     const SizedBox(height: 12),
                     FilledButton(
                         onPressed: _busy ? null : () => _run(_purchase),
