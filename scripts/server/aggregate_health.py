@@ -14,7 +14,7 @@ TOPICS = {
     'catalog': re.compile(r'catalog|pricing|package.?price', re.I),
     'promotions': re.compile(r'promotion|campaign', re.I),
     'bot': re.compile(r'whatsapp|moon.?ai|(?:^|\W)bot(?:\W|$)|llama|inference', re.I),
-    'voice': re.compile(r'whisper|transcri|speech|audio|(?:^|\W)asr(?:\W|$)', re.I),
+    'voice': re.compile(r'whisper|transcri|speech|audio|voice|(?:^|\W)asr(?:\W|$)', re.I),
 }
 HTTP_STATUS = re.compile(r'\b(?:status(?:Code|_code)?)[\s"\':=]+(4\d\d|5\d\d)\b', re.I)
 ERROR = re.compile(r'\b(error|exception|traceback|failed|fatal|panic)\b', re.I)
