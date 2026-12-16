@@ -330,13 +330,6 @@
     ]
   },
   {
-    "key": "t_ca05e181b06c7196",
-    "source": "QR-код страницы подарочного сертификата",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
     "key": "t_dd2a7f3f09aed8dc",
     "source": "[^\\w\\s\\-а-яА-ЯёЁa-zA-Z]",
     "locations": [
@@ -1299,6 +1292,13 @@
   {
     "key": "t_00f5badb8b7ba8ae",
     "source": "Вам подарили {p0}",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_75bae712a7eb2e10",
+    "source": "Вам подарили сертификат",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
     ]
@@ -2399,6 +2399,13 @@
     "source": "Выбрать районы",
     "locations": [
       "lib/screens/cleaner/cleaner_service_area_notice.dart"
+    ]
+  },
+  {
+    "key": "t_76acaf18211743dd",
+    "source": "Выбрать сумму",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -5230,13 +5237,6 @@
     "source": "Как работать в DomLY Pro",
     "locations": [
       "lib/ui/first_run_tutorial.dart"
-    ]
-  },
-  {
-    "key": "t_72af9ded44a7b2f6",
-    "source": "Как это работает ›",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -11374,13 +11374,6 @@
   {
     "key": "t_b7cb538b44261c68",
     "source": "Сертификат активирован. Подарок на вашем балансе.",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
-    "key": "t_fef7acc0d48587e2",
-    "source": "Сертификат от {p0} до {p1}",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
     ]

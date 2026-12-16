@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../localization/translation_controller.dart';
 import '../../services/backend_api_service.dart';
 import '../../services/firestore_data_service.dart';
 import '../../ui/domly_ui.dart';
@@ -48,6 +49,20 @@ Future<Map<String, dynamic>> giftPurchasesAvailable() =>
         .getMap('/gifts/config', authenticated: false)
         .catchError((Object _) => <String, dynamic>{});
 
+const _giftForest = Color(0xff102f24);
+const _giftGold = Color(0xfff4d392);
+const _giftCream = Color(0xfffff3d9);
+const _giftGoldGradient = LinearGradient(
+  colors: [Color(0xffffe7b4), Color(0xffe6b86c)],
+);
+
+final _giftGoldButtonStyle = FilledButton.styleFrom(
+  backgroundColor: _giftGold,
+  foregroundColor: _giftForest,
+  minimumSize: const Size(0, 48),
+  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+);
+
 class GiftEntryButton extends StatelessWidget {
   const GiftEntryButton(
       {super.key, required this.available, this.banner = false});
@@ -57,6 +72,7 @@ class GiftEntryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    TranslationScope.watch(context);
     void open() => Navigator.pushNamed(context, '/client/gifts');
     return FutureBuilder<Map<String, dynamic>>(
       future: available,
@@ -72,42 +88,71 @@ class GiftEntryButton extends StatelessWidget {
                 label: 'Подарить уборку',
                 onPressed: open),
           );
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Material(
-            color: const Color(0xff286049),
-            borderRadius: BorderRadius.circular(20),
-            child: InkWell(
-              onTap: open,
-              borderRadius: BorderRadius.circular(20),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(children: [
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          color: const Color(0xffd8ead7),
+          elevation: 0,
+          clipBehavior: Clip.antiAlias,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ExcludeSemantics(
+                      child: Image.asset(
+                        'assets/seasonal/ornaments.webp',
+                        width: 48,
+                        height: 38,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                            config['title'] as String? ??
-                                'Подарите близким уборку',
-                            style: TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white)),
-                        SizedBox(height: 6),
+                          config['title'] as String? ??
+                              'Подарите близким уборку',
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: _giftForest,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
                         Text(
-                            'Сертификат от ${_amount(config['minAmount'] ?? 1)} до ${_amount(config['maxAmount'] ?? 1000000)}',
-                            style: TextStyle(color: Colors.white)),
-                        SizedBox(height: 10),
-                        Text('Как это работает  ›',
-                            style: TextStyle(color: Color(0xffffd5a9))),
-                      ])),
-                  const SizedBox(width: 12),
-                  Image.asset('assets/seasonal/gift_purchase_qr.png',
-                      width: 61,
-                      semanticLabel: 'QR-код страницы подарочного сертификата'),
-                ]),
-              ),
+                          'От {p0} до {p1}'.tr(params: {
+                            'p0': _amount(config['minAmount'] ?? 1),
+                            'p1': _amount(config['maxAmount'] ?? 1000000),
+                          }),
+                          style: const TextStyle(color: _giftForest),
+                        ),
+                      ],
+                    )),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Center(
+                  child: FilledButton(
+                    style: _giftGoldButtonStyle,
+                    onPressed: open,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(child: Text('Выбрать сумму'.tr())),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.chevron_right, size: 20),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         );
@@ -179,34 +224,97 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
 
   @override
   Widget build(BuildContext context) {
+    TranslationScope.watch(context);
     final gift = _gift;
     if (gift == null) return const SizedBox.shrink();
     final id = gift['id'] as String;
+    final pending = gift['redeemed_at'] == null;
     return Card(
-      color: Theme.of(context).colorScheme.secondaryContainer,
+      color: _giftForest,
       margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.bottomLeft,
+            end: Alignment.topRight,
+            colors: [Color(0xff08251c), Color(0xff144432)],
+          ),
+        ),
+        child: Stack(
           children: [
-            Row(children: [
-              const Icon(Icons.card_giftcard),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: Text('Вам подарили ${_amount(gift['amount'])}',
-                      style: Theme.of(context).textTheme.titleMedium)),
-            ]),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 4, children: [
-              OutlinedButton(
-                  onPressed: () => _open(id, activate: false),
-                  child: const Text('Открыть')),
-              if (gift['redeemed_at'] == null)
-                FilledButton(
-                    onPressed: () => _open(id, activate: true),
-                    child: const Text('Активировать')),
-            ]),
+            const Positioned(
+              right: -22,
+              top: -20,
+              width: 142,
+              height: 132,
+              child: IgnorePointer(
+                child: CustomPaint(painter: _GiftSparkles(.42)),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    const Icon(Icons.card_giftcard, color: _giftGold, size: 24),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Вам подарили сертификат'.tr(),
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  color: _giftCream,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(
+                    _amount(gift['amount']),
+                    style: const TextStyle(
+                      color: _giftCream,
+                      fontSize: 40,
+                      height: 1.1,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(spacing: 8, runSpacing: 4, children: [
+                    DecoratedBox(
+                      decoration: const ShapeDecoration(
+                        gradient: _giftGoldGradient,
+                        shape: StadiumBorder(),
+                      ),
+                      child: FilledButton(
+                        style: _giftGoldButtonStyle.copyWith(
+                          backgroundColor:
+                              const WidgetStatePropertyAll(Colors.transparent),
+                        ),
+                        onPressed: () => _open(id, activate: false),
+                        child: Text('Открыть'.tr()),
+                      ),
+                    ),
+                    if (pending)
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _giftCream,
+                          side: const BorderSide(color: _giftGold),
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                        ),
+                        onPressed: () => _open(id, activate: true),
+                        child: Text('Активировать'.tr()),
+                      ),
+                  ]),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -719,14 +827,6 @@ class _GiftReveal extends StatelessWidget {
         )),
         child: SafeArea(
           child: Stack(children: [
-            Align(
-              alignment: Alignment.topRight,
-              child: IconButton(
-                tooltip: 'Закрыть',
-                icon: const Icon(Icons.close, color: Colors.white),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ),
             Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(24, 52, 24, 32),
@@ -830,6 +930,14 @@ class _GiftReveal extends StatelessWidget {
                     },
                   ),
                 ),
+              ),
+            ),
+            Align(
+              alignment: Alignment.topRight,
+              child: IconButton(
+                tooltip: 'Закрыть',
+                icon: const Icon(Icons.close, color: Colors.white),
+                onPressed: () => Navigator.pop(context),
               ),
             ),
           ]),

@@ -94,8 +94,34 @@ void main() {
     expect(purchase?['recipientPhone'], '+77001234567');
   });
 
+  testWidgets('holiday purchase banner opens the gift page at mobile width',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 650));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: GiftEntryButton(
+          available: Future.value(
+              {'enabled': true, 'minAmount': 5, 'maxAmount': 25000}),
+          banner: true,
+        ),
+      ),
+      routes: {
+        '/client/gifts': (_) => const Scaffold(body: Text('Покупка подарка')),
+      },
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('От 5 ₸ до 25 000 ₸'), findsOneWidget);
+    await tester.tap(find.text('Выбрать сумму'));
+    await tester.pumpAndSettle();
+    expect(find.text('Покупка подарка'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('received gift can be opened again or activated directly',
       (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 650));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     SharedPreferences.setMockInitialValues({});
     final store = SessionStore();
     await store.saveBackendSession(const BackendSession(
@@ -131,9 +157,10 @@ void main() {
     await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: ReceivedGiftHomeCard(api: api))));
     await tester.pumpAndSettle();
-    expect(find.text('Вам подарили 10 000 ₸'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Активировать'), findsOneWidget);
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Открыть'));
+    expect(find.text('Вам подарили сертификат'), findsOneWidget);
+    expect(find.text('10 000 ₸'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Активировать'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Открыть'));
     await tester.pumpAndSettle();
     expect(find.text('Посмотреть сертификат'), findsOneWidget);
     expect(
@@ -145,14 +172,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Активировать'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Активировать'));
     await tester.pumpAndSettle();
     expect(activations, 1);
     expect(find.text('Посмотреть сертификат'), findsNothing);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(FilledButton, 'Активировать'), findsNothing);
-    expect(find.widgetWithText(OutlinedButton, 'Открыть'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Активировать'), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Открыть'), findsOneWidget);
   });
   testWidgets('explains the gift before asking for a verified area',
       (tester) async {
