@@ -10,6 +10,9 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../app/app_env.dart';
 import '../utils/app_logger.dart';
 import 'backend_api_service.dart';
+import 'cleaner_order_history.dart';
+import 'ios_notification_badge.dart';
+import 'push_token_sync.dart';
 
 class NotificationService {
   NotificationService({required this.userId, this.adminSurface = false});
@@ -60,6 +63,10 @@ class NotificationService {
   }
 
   static const int _androidFlagInsistent = 4;
+  static const _promotionChannel = 'domly_promotion_v1';
+  static const _promotionChannelName = 'DomLY Акции';
+  static const _promotionSound = RawResourceAndroidNotificationSound('domly_promo_f_092');
+
   static const _orderAlarmSound = RawResourceAndroidNotificationSound(
     'domly_order_alarm',
   );
@@ -75,6 +82,7 @@ class NotificationService {
   ]);
 
   Future<void> _storeInboxMessage(RemoteMessage message) async {
+    CleanerOrderHistory.instance.push(message.data, opened: false);
     BackendApiService.instance.dataRevision.value++;
     forwardForegroundMessage(message);
     // Inbox entries are created by the backend. Firebase remains only the
@@ -147,7 +155,11 @@ class NotificationService {
     final platform =
         defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
     FirebaseMessaging.instance.onTokenRefresh.listen((nextToken) async {
-      await _saveBackendDeviceToken(platform: platform, token: nextToken);
+      if (adminSurface) {
+        await _saveBackendDeviceToken(platform: platform, token: nextToken);
+      } else {
+        await PushTokenSync.instance.sync();
+      }
     });
 
     if (settings.authorizationStatus != AuthorizationStatus.denied) {
@@ -155,8 +167,10 @@ class NotificationService {
     }
 
     FirebaseMessaging.onMessage.listen((message) async {
+      unawaited(IosNotificationBadge.refresh());
       final notification = message.notification;
       if (notification == null) {
+        CleanerOrderHistory.instance.push(message.data, opened: false);
         return;
       }
 
@@ -168,12 +182,13 @@ class NotificationService {
           type != 'scheduled_order_offer';
       final isScheduledOrderOffer = type == 'scheduled_order_offer';
       final isOrderOffer = isUrgentOrderOffer || isScheduledOrderOffer;
-      final channelId = isUrgentOrderOffer
+      final isPromotion = !isOrderOffer && message.data['soundProfile'] == 'promo_f_092';
+      final channelId = isPromotion ? _promotionChannel : isUrgentOrderOffer
           ? 'domly_order_offer_alarm_v2'
           : isScheduledOrderOffer
               ? 'domly_schedule_offer_alarm_v2'
               : 'domly_main';
-      final channelName = isUrgentOrderOffer
+      final channelName = isPromotion ? _promotionChannelName : isUrgentOrderOffer
           ? 'Order Offers Alarm'
           : isScheduledOrderOffer
               ? 'Scheduled Offers Alarm'
@@ -191,7 +206,7 @@ class NotificationService {
         onlyAlertOnce: false,
         playSound: true,
         enableVibration: true,
-        sound: isOrderOffer ? _orderAlarmSound : null,
+        sound: isPromotion ? _promotionSound : isOrderOffer ? _orderAlarmSound : null,
         vibrationPattern: isOrderOffer ? _orderAlarmVibrationPattern : null,
         additionalFlags: isOrderOffer
             ? Int32List.fromList(const <int>[_androidFlagInsistent])
@@ -202,7 +217,11 @@ class NotificationService {
       );
       final details = NotificationDetails(
         android: androidDetails,
-        iOS: const DarwinNotificationDetails(presentSound: true),
+        iOS: DarwinNotificationDetails(
+          presentSound: true,
+          presentBadge: false,
+          sound: isPromotion ? 'domly_promo_f_092.wav' : null,
+        ),
       );
 
       await _localNotifications.show(
@@ -230,6 +249,7 @@ class NotificationService {
     if (data.isEmpty || _tapController.isClosed) {
       return;
     }
+    CleanerOrderHistory.instance.push(data, opened: true);
     final tap = Map<String, dynamic>.from(data);
     if (!_tapController.hasListener) {
       _pendingTaps.add(tap);
@@ -291,6 +311,14 @@ class NotificationService {
         'domly_main',
         'DomLY Notifications',
         importance: Importance.high,
+      ),
+    );
+    await androidPlatform?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        _promotionChannel,
+        _promotionChannelName,
+        importance: Importance.high,
+        sound: _promotionSound,
       ),
     );
     await androidPlatform?.createNotificationChannel(

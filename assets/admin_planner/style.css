@@ -19,3 +19,10 @@ body.host-drawer .topbar .mobile-menu{display:flex}body.host-drawer .mini-brand{
 .special-completed{background:#e8f4e9;border-color:#c0dbca;color:#315847}
 .special-day-row{background:#f2f6fc;color:#30496b;border:1px solid #d2dfef;border-radius:9px;padding:10px;display:grid;gap:7px}
 .matrix-day.special-cell{height:auto;overflow:visible}
+
+.move-date-field { position: relative; }
+.move-date-field > .field-input { width: 100%; padding-right: 42px; }
+.move-date-picker { position: absolute; inset: 0 0 0 auto; width: 40px; display: grid; place-items: center; cursor: pointer; }
+.move-date-picker:focus-within { outline: 2px solid currentColor; outline-offset: -2px; }
+.move-date-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.move-date-picker input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; cursor: pointer; }

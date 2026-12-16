@@ -54,7 +54,11 @@ app.disable('x-powered-by');
 app.set('trust proxy',['loopback','linklocal','uniquelocal']);
 app.use(cors());
 app.use(collectRequests(db));
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '10mb', verify(req, _res, body) {
+  if (req.url?.split('?')[0]==='/api/v1/integrations/moon-ai/messages') {
+    (req as express.Request).moonWebhookBody=body;
+  }
+} }));
 app.use(appLinksRouter());
 
 const wapi = new WapiOtpService();
@@ -82,11 +86,12 @@ app.get('/ready', async (_req, res) => {
 app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
 app.use('/api/tech', technicalRouter(db,storage,readinessRedis));
-app.use('/api/v1', telemetryRouter(db));
+const notifications = new NotificationService(db, fcm, queues);
+app.use('/api/v1', telemetryRouter(db, notifications));
 app.use('/api/v1', buildV1Router({
   db,
   authService: new AuthService(db, wapi),
-  notifications: new NotificationService(db, fcm, queues),
+  notifications,
   bonuses,
   payments: new PaymentService(db, bonuses),
   pricing: new PricingService(),

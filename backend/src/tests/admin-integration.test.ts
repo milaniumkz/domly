@@ -293,6 +293,8 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const campaign=replies[0].json.data;
         assert.equal(campaign.id,replies[1].json.data.id);assert.equal(campaign.recipient_count,expected);
         const rows=(await db.query("SELECT n.*,u.role FROM notifications n JOIN app_users u ON u.id=n.user_id WHERE n.dedupe_key=$1",['admin-push:'+campaign.id])).rows;
+        assert.equal(campaign.is_promotion,false);
+        assert.equal((await request('/admin/push-campaigns','POST',{...body,isPromotion:true})).status,409);
         assert.equal(rows.length,expected);assert.ok(rows.every(r=>r.role==='customer'&&r.title_ru===text.title&&r.body_ru===text.body&&r.target_type==='info'));
         assert.ok(rows.some(r=>r.user_id===users[3]));assert.ok(!rows.some(r=>r.user_id===users[2]));
         assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM notification_deliveries WHERE notification_id=ANY($1::uuid[])',[rows.map(r=>r.id)])).rows[0].n),expected);
@@ -303,8 +305,13 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(Number((await db.query('SELECT COUNT(*)::int n FROM admin_push_campaigns WHERE request_key=$1',[prefix+'-stale'])).rows[0].n),0);
         for(const audience of ['cleaner','all']){
           const checked=await request('/admin/push-campaigns/preview','POST',{...text,audience});
-          const sent=await request('/admin/push-campaigns','POST',{...text,audience,requestKey:prefix+'-'+audience,expectedRecipients:checked.json.data.recipients});
+          const sent=await request('/admin/push-campaigns','POST',{...text,audience,requestKey:prefix+'-'+audience,expectedRecipients:checked.json.data.recipients,isPromotion:audience==='all'});
           assert.equal(sent.status,201,JSON.stringify(sent.json));
+          assert.equal(sent.json.data.is_promotion,audience==='all');
+          const queuedPromo=(await db.query(`SELECT d.payload->'promotionSound' AS flag
+            FROM notification_deliveries d JOIN notifications n ON n.id=d.notification_id
+            WHERE n.dedupe_key=$1 LIMIT 1`,['admin-push:'+sent.json.data.id])).rows[0];
+          assert.equal(queuedPromo.flag,audience==='all');
           const targets=(await db.query("SELECT u.role,u.deleted_at FROM notifications n JOIN app_users u ON u.id=n.user_id WHERE n.dedupe_key=$1",['admin-push:'+sent.json.data.id])).rows;
           assert.ok(targets.every(r=>!r.deleted_at));
           if(audience==='cleaner')assert.ok(targets.every(r=>r.role==='cleaner'));
@@ -314,6 +321,29 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const history=await request('/admin/push-campaigns?limit=100');assert.equal(history.status,200);
         const result=history.json.data.find((r:any)=>r.id===campaign.id);
         assert.equal(result.processed,1);assert.equal(result.pending,expected-1);assert.equal(result.title,text.title);assert.equal(result.body,text.body);
+        assert.equal(result.push_accepted,0);
+        assert.equal(result.push_unconfirmed,1);
+        await db.query('UPDATE notifications SET read_at=NOW() WHERE id=$1',[rows[0].id]);
+        await db.query('INSERT INTO notification_push_acceptances(notification_id,user_id) VALUES($1,$2)',[rows[0].id,rows[0].user_id]);
+        await db.query('INSERT INTO notification_push_attempts(notification_id,user_id,attempted,failed) VALUES($1,$2,TRUE,TRUE)',[rows[1].id,rows[1].user_id]);
+        const personal=(await db.query(`INSERT INTO notifications(user_id,title_ru,body_ru)
+          VALUES($1,'Системный пуш','Текст') RETURNING id`,[users[3]])).rows[0];
+        const all=await request('/admin/push-campaigns?scope=all&limit=100');
+        assert.equal(all.status,200,JSON.stringify(all.json));
+        const summary=all.json.data.find((row:any)=>row.id===campaign.id);
+        assert.equal(summary.read_count,1);
+        assert.equal(summary.unread_count,expected-1);
+        assert.equal(summary.push_accepted,1);
+        assert.equal(summary.push_sent,2);
+        assert.equal(summary.push_failed,1);
+        assert.equal(summary.push_unconfirmed,0);
+        assert.ok(!all.json.data.some((row:any)=>row.id===rows[0].id));
+        assert.ok(!all.json.data.some((row:any)=>row.id===personal.id));
+        const inbox=await request('/admin/notifications?limit=100');
+        assert.equal(inbox.status,200);
+        assert.ok(inbox.json.data.some((row:any)=>row.id===personal.id));
+        assert.ok(!inbox.json.data.some((row:any)=>row.id===rows[0].id));
+        await db.query('DELETE FROM notifications WHERE id=$1',[personal.id]);
         assert.equal(Number((await db.query("SELECT COUNT(*)::int n FROM audit_logs WHERE action='notification.broadcast_created' AND entity_id=$1 AND actor_id=$2",[campaign.id,admin])).rows[0].n),1);
       }finally{
         await db.query("DELETE FROM notifications n USING admin_push_campaigns c WHERE n.dedupe_key='admin-push:'||c.id::text AND c.created_by=$1 AND c.request_key LIKE $2",[admin,prefix+'%']);
@@ -1457,8 +1487,29 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       let promotion:string|undefined;
       try {
         await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,features) VALUES($1,'Квартальный тест',2,3,12000,$2)",[catalog,{isQuarterly:true}]);
-        const created=await request('/admin/promotions','POST',{titleRu:'Подарочный месяц',packageId:catalog,rewardType:'gift_cleanings',rewardValue:0,presentation:{giftMonths:1,giftMatchingMonthly:true},active:true});
+        const created=await request('/admin/promotions','POST',{titleRu:'Подарочный месяц',packageId:catalog,rewardType:'gift_cleanings',rewardValue:0,presentation:{giftMonths:1,giftMatchingMonthly:true,showOnHome:false},active:true});
         assert.equal(created.status,201,JSON.stringify(created.json));promotion=created.json.data.id;
+        const catalogOffer = async () => {
+          const response = await request('/catalog/packages');
+          assert.equal(response.status, 200);
+          return response.json.data.find((pkg: any) => pkg.id === catalog).gift_offers;
+        };
+        assert.deepEqual((await catalogOffer()).map((offer: any) => ({
+          matchingMonthly: offer.matchingMonthly, months: offer.months,
+        })), [{matchingMonthly:true, months:1}]);
+        const nativePackage = async () => {
+          const response = await fetch(base+'/catalog/packages', {headers:{'User-Agent':'Dart/3.12 (dart:io)'}});
+          assert.equal(response.status, 200);
+          const payload = await response.json() as any;
+          return payload.data.find((pkg: any) => pkg.id === catalog);
+        };
+        const promoted = await nativePackage();
+        assert.equal(promoted.name_ru, '🎁 +2/4/8 · Квартальный тест');
+        assert.match(promoted.features.shortInfo, /2 → \+2, 4 → \+4, 8 → \+8/);
+        assert.equal((await request('/admin/promotions/'+promotion+'/active','PATCH',{active:false})).status,200);
+        assert.deepEqual(await catalogOffer(), []);
+        assert.equal((await nativePackage()).name_ru, 'Квартальный тест');
+        assert.equal((await request('/admin/promotions/'+promotion+'/active','PATCH',{active:true})).status,200);
         for(const [id,pay,state] of [[old,oldPayment,'paid'],[fresh,payment,'pending']]){
           await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months) VALUES($1,$2,$3,12,12,3)",[id,customer,catalog]);
           await db.query("INSERT INTO payments(id,customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,$3,'kaspi',$4::payment_status,12000,CASE WHEN $4::payment_status='paid' THEN NOW()-INTERVAL '1 day' END)",[pay,customer,id,state]);

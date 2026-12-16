@@ -82,6 +82,21 @@ PYCODE
   cp "$RELEASE_DIR/backend/.env" "$SHARED_ENV"
 fi
 
+if [ "${STAGE_MOON_WEBHOOK_FROM_STDIN:-}" = 1 ]; then
+  RELEASE_ENV="$RELEASE_DIR/backend/.env" python3 -c '
+import os, pathlib, re, sys
+key = sys.stdin.readline().rstrip("\n")
+if key:
+    if not re.fullmatch(r"mk_[a-zA-Z0-9_-]+", key):
+        raise SystemExit("Invalid staged MoonAI channel key format")
+    path = pathlib.Path(os.environ["RELEASE_ENV"])
+    lines = path.read_text().splitlines()
+    lines = [line for line in lines if not line.startswith("MOON_AI_V11_STAGED_WEBHOOK_KEY=")]
+    path.write_text("\n".join(lines + ["MOON_AI_V11_STAGED_WEBHOOK_KEY=" + key]) + "\n")
+    path.chmod(0o600)
+'
+fi
+
 printf 'DOMLY_RELEASE_SHA=%s\nTECH_STATUS_DIR=%s\nDOMLY_BACKUP_DIR=%s\n' "$COMMIT_SHA" "$TECH_STATUS_DIR" "$DOMLY_BACKUP_DIR" > "$RELEASE_DIR/.env"
 chmod 600 "$RELEASE_DIR/.env"
 ln -sfn "$RELEASE_DIR" "$CURRENT_DIR"
@@ -113,6 +128,7 @@ SQL
     docker compose -p "$COMPOSE_PROJECT" -f "$CURRENT_DIR/docker-compose.yml" --project-directory "$CURRENT_DIR" exec -T api node -e "console.log('OTP code display:', process.env.OTP_SHOW_CODE === 'true' ? 'enabled until explicitly disabled' : 'disabled')"
     printf '{"release":"%s","result":"success","checkedAt":"%s"}\n' "$COMMIT_SHA" "$(date -u +%FT%TZ)" > "$SHARED_DIR/deployment-status.json"
     python3 "$CURRENT_DIR/scripts/server/technical_status.py" "$APP_DIR" || true
+    cp "$RELEASE_DIR/backend/.env" "$SHARED_ENV"
     deploy_result=success
     echo "Deploy OK: $COMMIT_SHA"
     exit 0

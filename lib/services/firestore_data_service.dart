@@ -43,6 +43,7 @@ import '../localization/translation_controller.dart';
 import 'app_config_service.dart';
 import 'auth_service.dart';
 import 'session_store.dart';
+import 'cleaner_order_history.dart';
 import 'backend_api_service.dart';
 import '../utils/package_catalog_utils.dart';
 
@@ -10003,6 +10004,7 @@ class FirestoreDataService {
       );
     }
     await BackendApiService.instance.postMap('/orders/$offerId/offers/accept');
+    CleanerOrderHistory.instance.accepted(offerId);
   }
 
   Future<Map<String, dynamic>> submitCleanerAddonRequest({
@@ -10075,6 +10077,7 @@ class FirestoreDataService {
 
   Future<void> _acceptOrderOfferDirect({required String offerId}) async {
     await BackendApiService.instance.postMap('/orders/$offerId/offers/accept');
+    CleanerOrderHistory.instance.accepted(offerId);
   }
 
   Future<Map<String, dynamic>> _scheduleSlotAssignmentSource(

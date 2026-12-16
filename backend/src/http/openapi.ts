@@ -153,6 +153,21 @@ export const openApiSpec = {
         requestBody: jsonBody({ language: 'kk', trainingCompleted: true, notificationsEnabled: true }),
       },
     },
+    '/push/device-token/refresh': {
+      post: {
+        summary: 'Фоновая синхронизация FCM token без обновления сеанса входа',
+        description: 'Требует registrationId/registrationSecret, выдаваемые при регистрации устройства. Для первоначального перехода допустимы действующий refreshToken и userId. Разрешение ограничено одним устройством и отзывается при выходе.',
+        requestBody: jsonBody({ platform: 'ios', token: 'fcm-token', registrationId: 'device-uuid', registrationSecret: 'push-only-secret' }),
+        responses: okError(),
+      },
+    },
+    '/push/device-token/revoke': {
+      post: {
+        summary: 'Отозвать фоновую регистрацию устройства после выхода',
+        requestBody: jsonBody({ registrationId: 'device-uuid', registrationSecret: 'push-only-secret' }),
+        responses: okError(),
+      },
+    },
     '/me/device-tokens': {
       post: {
         ...secured('Сохранить FCM token устройства'),
@@ -211,6 +226,7 @@ export const openApiSpec = {
       get:secured('Текущая и следующая недели работы и статусы согласования'),
       post:{...secured('Отправить неделю работы на одобрение'),requestBody:jsonBody({weekStart:'2026-10-26',days:[],clientRequestId:'unique-key'})},
     },
+    '/admin/notification-target/{type}/{id}': {get: {...secured('Админ: запись, связанная с уведомлением'), parameters:[path('type'), path('id')]}},
     '/admin/work-schedules':{get:secured('Заявки на одобрение графиков уборщиц')},
     '/admin/work-schedules/{id}/review':{post:{...secured('Одобрить или отклонить график'),parameters:[path('id')],requestBody:jsonBody({decision:'approved',comment:''})}},
     '/cleaner/profile': {

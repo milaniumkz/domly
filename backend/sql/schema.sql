@@ -347,6 +347,10 @@ CREATE TABLE IF NOT EXISTS device_tokens (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Push-only installation permission outlives login expiry but is revoked on logout.
+ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS registration_revoked_at TIMESTAMPTZ;
+ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS registration_version INTEGER NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS customer_addresses (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
@@ -1568,6 +1572,22 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
   last_error TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- One provider acceptance per recipient, regardless of retries or device count.
+CREATE TABLE IF NOT EXISTS notification_push_acceptances (
+  notification_id UUID NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  accepted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY(notification_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS notification_push_attempts (
+  notification_id UUID NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  attempted BOOLEAN NOT NULL,
+  failed BOOLEAN NOT NULL,
+  PRIMARY KEY(notification_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_history ON notifications(created_at DESC,id DESC);
+
 CREATE INDEX IF NOT EXISTS notification_deliveries_pending
   ON notification_deliveries(available_at,created_at) WHERE delivered_at IS NULL;
 
@@ -2207,6 +2227,7 @@ CREATE TABLE IF NOT EXISTS admin_push_campaigns (
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
  UNIQUE(created_by,request_key)
 );
+ALTER TABLE admin_push_campaigns ADD COLUMN IF NOT EXISTS is_promotion BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_admin_push_campaigns_created ON admin_push_campaigns(created_at DESC,id);
 CREATE INDEX IF NOT EXISTS idx_notifications_campaign_dedupe ON notifications(dedupe_key) WHERE dedupe_key IS NOT NULL;
 

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification sounds are selected by name from Dart and remote FCM payloads. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/domly_promo_f_092,@raw/domly_order_alarm" />

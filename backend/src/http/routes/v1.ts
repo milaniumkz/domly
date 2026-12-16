@@ -1,4 +1,6 @@
 import { giftAccount, giftInput, giftsEnabled, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
+import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
+import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
 import {adminFinanceRouter} from './adminFinance';
 import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
@@ -10,6 +12,7 @@ import {assertCleanerCapacity} from '../../modules/cleanerCapacity';
 import {saveCleanerVerificationDraft,cleanerVerificationFields} from '../../modules/cleanerVerificationDrafts';
 import {customerCrmRouter} from './customerCrm';
 import {appendGiftMonths,refreshPackageUsage,validatePackagePeriod,bookingPeriod,packageBookingCapacity,paidMonthBoundary} from '../../modules/packageUsage';
+import {withNativeQuarterlyGift} from '../../modules/nativeQuarterlyGift';
 import {publicCatalogPackage, acceptPackageTerms, validatePackageBody, isPostRenovation, isManuallyDispatchedCleaning, isSingleCleaning, packageAllowsAddons} from '../../modules/packageTerms';
 import {apartmentNumber} from '../../modules/addressFields';
 import {rejectAreaDocument} from '../../modules/areaRejection';
@@ -34,7 +37,7 @@ import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
 import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
 import {revokeRealtimeSessions} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
-import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueAssistantMessage, acceptMoonChatEvent, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
+import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueAssistantMessage, acceptMoonChatEvent, verifyMoonChatWebhook, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
 import {validatePromotionBody} from '../../modules/promotionValidation';
 import {saveOrderReview} from '../../modules/orderReviews';
 import {canonicalMediaUrl, httpsMediaUrl, mediaLinksMiddleware, verifyMediaLink, storageKey} from '../../modules/mediaLinks';
@@ -42,7 +45,7 @@ import { transitionOrder, releaseCleanerAssignment } from '../../modules/orderLi
 import {confirmArea,explainAreaReviewError} from '../../modules/areaVerification';
 import { verifyCleaner } from '../../modules/cleanerVerification';
 import { qualifyReferral, referralDiscount } from '../../modules/referrals';
-import { packageQuote } from '../../modules/packageQuote';
+import { firstQuarterlyDiscountPercent, hasPurchasedQuarterly, lockQuarterlyCheckout, packageQuote } from '../../modules/packageQuote';
 import { mobileRouter } from './mobile';
 import {botRouter} from './bot';
 import {botOrderingRouter} from './botOrdering';
@@ -171,7 +174,18 @@ export function buildV1Router(deps: {
     ok(res,await ensureAssistantChat(deps.db,req.user!.id));
   }));
   router.post('/integrations/moon-ai/messages',asyncHandler(async(req,res)=>{
-    verifyMoonToken(req.headers);
+    if (verifyMoonChatWebhook(req.headers,req.moonWebhookBody)==='staged') {
+      const event=req.body;
+      const isProbe=event?.source==='domly_preflight' && event.event_type==='agent_message'
+        && typeof event.external_thread_id==='string'
+        && /^[0-9a-f-]{36}$/i.test(event.external_thread_id)
+        && event.thread_id===`api:domly_preflight:${event.external_thread_id}`;
+      if (event?.event_type==='test' || isProbe) {
+        ok(res,{accepted:true,staged:true});
+        return;
+      }
+      throw new ApiError(403,'moon_staged_probe_only','Ключ MoonAI 1.1 принимает только тестовые события.');
+    }
     ok(res,await acceptMoonChatEvent(deps.db,deps.notifications,req.body));
   }));
 
@@ -239,7 +253,7 @@ export function buildV1Router(deps: {
   };
 
   const normalizeMoonAiKaspiStatus = (payload: Record<string, unknown>) => {
-    const received = String(payload.status ?? '').toLowerCase().trim();
+    const received = String(payload?.status ?? '').toLowerCase().trim();
     const raw = received==='cancel'?'cancelled':received;
     if (!['invoice_sent','paid','rejected','cancelled'].includes(raw)) throw new ApiError(400,'invalid_payment_status','Неизвестный статус Moon AI.');
     return raw as 'invoice_sent'|'paid'|'rejected'|'cancelled';
@@ -268,6 +282,7 @@ export function buildV1Router(deps: {
       bodyRu: 'Вам поступил новый заказ на подтверждение.',
       targetType: 'order_offer',
       targetId: orderId,
+      offerExpiresAt: new Date(memberOffer.expires_at).toISOString(),
       dedupeKey: `order-offer-${orderId}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
     });
     return offer;
@@ -604,24 +619,33 @@ export function buildV1Router(deps: {
     ok(res, {userId:req.user!.id,...user?.settings,language:user?.language ?? 'ru'});
   }));
 
+  router.post('/push/device-token/refresh', asyncHandler(async (req,res)=>{
+    ok(res,await refreshPushRegistration(deps.db,req.body));
+  }));
+  router.post('/push/device-token/revoke', asyncHandler(async (req,res)=>{
+    ok(res,await revokePushRegistration(deps.db,req.body));
+  }));
+
   router.post('/me/device-tokens', auth(), asyncHandler(async (req, res) => {
     const row = await deps.db.transaction(async tx => {
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`push:${req.body.token}`]);
       await tx.query('DELETE FROM assistant_installation_tokens WHERE token=$1', [req.body.token]);
       return first((await tx.query(
       `INSERT INTO device_tokens (user_id, platform, token) VALUES ($1,$2,$3)
-       ON CONFLICT (token) DO UPDATE SET user_id=$1, platform=$2, enabled=TRUE, updated_at=NOW()
-       RETURNING id`,
+       ON CONFLICT (token) DO UPDATE SET user_id=$1, platform=$2, enabled=TRUE, registration_revoked_at=NULL, updated_at=NOW()
+       RETURNING id,registration_version`,
       [req.user!.id, req.body.platform, req.body.token],
       )).rows);
     });
-    ok(res, row, 201);
+    const grant=['customer','cleaner'].includes(req.user!.role)
+      ?pushRegistrationGrant((row as any).id,req.user!.id,req.user!.authVersion??0,(row as any).registration_version):{};
+    ok(res, {...row,...grant}, 201);
   }));
 
   router.delete('/me/device-tokens/:token', auth(), asyncHandler(async (req, res) => {
     const decodedToken = decodeURIComponent(String(req.params.token));
     const row = first((await deps.db.query(
-      `UPDATE device_tokens SET enabled=FALSE, updated_at=NOW()
+      `UPDATE device_tokens SET enabled=FALSE, registration_revoked_at=NOW(),registration_version=registration_version+1, updated_at=NOW()
        WHERE user_id=$1 AND token=$2
        RETURNING id`,
       [req.user!.id, decodedToken],
@@ -1193,8 +1217,34 @@ export function buildV1Router(deps: {
     ok(res, { ok: true, cleanerId: req.user!.id, status: 'pending', ...submitted }, 201);
   }));
 
-  router.get('/catalog/packages', asyncHandler(async (_req, res) => {
-    ok(res, (await deps.db.query(`SELECT * FROM catalog_packages WHERE active=TRUE ORDER BY cleaning_count, base_price`)).rows.map(publicCatalogPackage));
+  router.get('/catalog/packages', (req,res,next)=>req.header('authorization')?auth()(req,res,next):next(), asyncHandler(async (req, res) => {
+    const {rows} = await deps.db.query(`
+      SELECT pkg.*, COALESCE(gifts.offers, '[]'::jsonb) AS gift_offers
+      FROM catalog_packages pkg
+      LEFT JOIN LATERAL (
+        SELECT jsonb_agg(jsonb_build_object(
+          'months', COALESCE(p.presentation->'giftMonths', '1'::jsonb),
+          'matchingMonthly', p.presentation->'giftMatchingMonthly',
+          'cleanings', p.reward_value
+        )) AS offers
+        FROM promotions p
+        WHERE p.package_id=pkg.id AND p.reward_type='gift_cleanings'
+          AND p.active AND p.deleted_at IS NULL
+          AND (p.starts_at IS NULL OR p.starts_at<=NOW())
+          AND (p.ends_at IS NULL OR p.ends_at>=NOW())
+      ) gifts ON TRUE
+      WHERE pkg.active ORDER BY pkg.cleaning_count, pkg.base_price`);
+    res.set('Cache-Control', 'no-store');
+    const nativeClient = /^Dart\//i.test(req.get('user-agent') ?? '');
+    res.vary('User-Agent');
+    const first = req.user?.role === 'customer' && !await hasPurchasedQuarterly(deps.db,req.user.id);
+    ok(res, rows.map(row => {
+      const pkg=publicCatalogPackage(row);
+      if (row.features?.isQuarterly === true) {
+        pkg.features.discountPercent=first ? firstQuarterlyDiscountPercent : 0;
+      }
+      return nativeClient ? withNativeQuarterlyGift(pkg) : pkg;
+    }));
   }));
 
   router.get('/catalog/addons', asyncHandler(async (_req, res) => {
@@ -1644,10 +1694,12 @@ export function buildV1Router(deps: {
       [req.body.addressId, req.user!.id],
     )).rows);
     if (!address?.area) throw new ApiError(400, 'area_required', 'Заполните площадь квартиры в профиле.');
-    const quote = await packageQuote(deps.db, {...req.body, area: Number(address.area), customerId: req.user!.id});
-    const termsAcceptance = acceptPackageTerms(quote.packageSnapshot, req.body.acceptedTermsVersion);
-    const total = quote.monthlyPrice;
+    const quarterly = pkg.features?.isQuarterly === true;
     const persistPurchase=async()=>{
+      if (quarterly) await lockQuarterlyCheckout(deps.db,req.user!.id);
+      const quote = await packageQuote(deps.db, {...req.body, area: Number(address.area), customerId: req.user!.id});
+      const termsAcceptance = acceptPackageTerms(quote.packageSnapshot, req.body.acceptedTermsVersion);
+      const total = quote.monthlyPrice;
       if(reserveBeforePayment){
         await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[req.user!.id]);
         await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
@@ -1674,9 +1726,9 @@ export function buildV1Router(deps: {
         invoicePhone:req.body.invoicePhone,
         payload:{kind:'package_purchase',mInfo:formatPaymentAddress(address),quote},
       });
-      return {customerPackage,payment};
+      return {customerPackage,payment,total};
     };
-    const {customerPackage,payment}=reserveBeforePayment?await deps.db.atomic(persistPurchase):await persistPurchase();
+    const {customerPackage,payment,total}=(reserveBeforePayment||quarterly)?await deps.db.atomic(persistPurchase):await persistPurchase();
     await deps.notifications.createAdminEvent({
       event: 'new_payment',
       titleRu: 'Новая заявка на оплату',
@@ -1946,6 +1998,7 @@ export function buildV1Router(deps: {
         bodyRu: 'Вам поступил новый заказ на подтверждение.',
         targetType: 'order_offer',
         targetId: (nextOffer as any).order_id,
+        offerExpiresAt: new Date(memberOffer.expires_at).toISOString(),
         dedupeKey: `order-offer-${(nextOffer as any).order_id}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
       });
     } else {
@@ -1982,6 +2035,7 @@ export function buildV1Router(deps: {
         bodyRu: 'Вам поступил новый заказ на подтверждение.',
         targetType: 'order_offer',
         targetId: String(req.params.id),
+        offerExpiresAt: new Date(memberOffer.expires_at).toISOString(),
         dedupeKey: `order-offer-${String(req.params.id)}-${memberOffer.cleaner_id}-${new Date(memberOffer.expires_at).toISOString()}`,
       });
     } else {
@@ -3178,7 +3232,19 @@ export function buildV1Router(deps: {
 
   router.post('/payments/moon-ai/kaspi-status', asyncHandler(async (req, res) => {
     verifyMoonToken(req.headers);
-    const status = normalizeMoonAiKaspiStatus(req.body);
+    let status: ReturnType<typeof normalizeMoonAiKaspiStatus>;
+    try {
+      status = normalizeMoonAiKaspiStatus(req.body);
+    } catch (error) {
+      const value=req.body?.status;
+      const knownFields=['status','paymentStatus','data','payload','phone','amount','dateTime','paymentId'];
+      await recordAudit('payment.webhook.moon_ai_invalid_status','payment',null,{
+        fields:knownFields.filter(field=>Object.hasOwn(req.body??{},field)),
+        statusType:value===null?'null':Array.isArray(value)?'array':typeof value,
+        statusLength:typeof value==='string'?value.length:undefined,
+      });
+      throw error;
+    }
     const result = await matchMoonPaymentStatus(deps.db, {
       phone: String(req.body.phone ?? ''), amount: Number(req.body.amount), status,
       dateTime: String(req.body.dateTime ?? ''),
@@ -3985,6 +4051,7 @@ export function buildV1Router(deps: {
   }));
 
   router.get('/notifications/unread-count', auth(), asyncHandler(async (req, res) => {
+    res.set('Cache-Control','no-store');
     const row = first<{ count: string }>((await deps.db.query(
       `SELECT COUNT(*)::text AS count
        FROM notifications n
@@ -3995,14 +4062,21 @@ export function buildV1Router(deps: {
     ok(res, { count: Number(row?.count ?? 0) });
   }));
 
+  router.get('/admin/notification-target/:type/:id', auth(['admin','superadmin']), asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,await adminNotificationTarget(deps.db,String(req.params.type),String(req.params.id)));
+  }));
+
   router.get('/admin/notifications', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const { limit, offset } = pageParams(req.query);
     ok(res, (await deps.db.query(
       `SELECT n.*, COALESCE(n.read_at, nr.read_at) AS read_at
        FROM notifications n
        LEFT JOIN notification_reads nr ON nr.notification_id=n.id AND nr.user_id=$1
-       WHERE (n.user_id IS NULL AND n.role IN ('admin','superadmin')) OR n.user_id=$1
-       ORDER BY COALESCE(n.read_at, nr.read_at) NULLS FIRST, n.created_at DESC
+       WHERE n.dedupe_key IS NULL OR NOT starts_with(n.dedupe_key,'admin-push:')
+       ORDER BY CASE WHEN ((n.user_id IS NULL AND n.role IN ('admin','superadmin')) OR n.user_id=$1)
+         AND COALESCE(n.read_at, nr.read_at) IS NULL THEN 0 ELSE 1 END,
+         n.created_at DESC,n.id DESC
        LIMIT $2 OFFSET $3`,
       [req.user!.id, limit, offset],
     )).rows);
@@ -4432,7 +4506,7 @@ export function buildV1Router(deps: {
       throw new ApiError(400, 'invalid_preorder_status', 'Эту предварительную запись уже нельзя оплатить.');
     }
     if (!preorder.package_id) throw new ApiError(400, 'package_required', 'Выберите пакет для предварительной записи.');
-    const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number }>((await deps.db.query(
+    const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number; features?: { isQuarterly?: boolean } }>((await deps.db.query(
       `SELECT * FROM catalog_packages WHERE id=$1 AND active=TRUE`,
       [preorder.package_id],
     )).rows);
@@ -4454,23 +4528,30 @@ export function buildV1Router(deps: {
       : null;
     const area = Number(address?.verified_area ?? address?.area ?? preorder.area ?? 0);
     if (!area || area <= 0) throw new ApiError(400, 'area_required', 'Укажите площадь квартиры.');
-    const total = deps.pricing.calculatePackage(Number(pkg.base_price), Number(pkg.price_per_m2), area, pkg.cleaning_count, pkg.months);
-    const customerPackage = first<{ id: string }>((await deps.db.query(
-      `INSERT INTO customer_packages (customer_id, package_id, address_id, total_cleanings, available_cleanings, months, status, purchase_config)
-       VALUES ($1,$2,$3,$4,$4,$5,'pending_payment',$6) RETURNING *`,
-      [req.user!.id, pkg.id, preorder.address_id, pkg.cleaning_count, pkg.months,{packageSnapshot:pkg,addressSnapshot:address,area,monthlyPrice:total}],
-    )).rows);
-    const payment = await deps.payments.createPayment({
-      customerId: req.user!.id,
-      customerPackageId: customerPackage!.id,
-      provider: req.body.provider ?? 'kaspi',
-      applyReferralDiscount: false,
-      amount: total,
-      useBonus: req.body.useBonus === true,
-      requestedBonus: Number(req.body.requestedBonus ?? 0),
-      invoicePhone: req.body.invoicePhone,
-      payload: { kind: 'preorder_package_purchase', preorderId: preorder.id, mInfo: formatPaymentAddress(address) },
-    });
+    const quarterly = pkg.features?.isQuarterly === true;
+    const createPreorderPayment=async()=>{
+      if (quarterly) await lockQuarterlyCheckout(deps.db,req.user!.id);
+      const quote = quarterly ? await packageQuote(deps.db,{packageId:pkg.id,area,customerId:req.user!.id}) : null;
+      const total = quote?.monthlyPrice ?? deps.pricing.calculatePackage(Number(pkg.base_price), Number(pkg.price_per_m2), area, pkg.cleaning_count, pkg.months);
+      const customerPackage = first<{ id: string }>((await deps.db.query(
+        `INSERT INTO customer_packages (customer_id, package_id, address_id, total_cleanings, available_cleanings, months, status, purchase_config)
+         VALUES ($1,$2,$3,$4,$4,$5,'pending_payment',$6) RETURNING *`,
+        [req.user!.id, pkg.id, preorder.address_id, quote?.cleaningCount ?? pkg.cleaning_count, pkg.months,{...quote,packageSnapshot:pkg,addressSnapshot:address,area,monthlyPrice:total}],
+      )).rows);
+      const payment = await deps.payments.createPayment({
+        customerId: req.user!.id,
+        customerPackageId: customerPackage!.id,
+        provider: req.body.provider ?? 'kaspi',
+        applyReferralDiscount: false,
+        amount: total,
+        useBonus: req.body.useBonus === true,
+        requestedBonus: Number(req.body.requestedBonus ?? 0),
+        invoicePhone: req.body.invoicePhone,
+        payload: { kind: 'preorder_package_purchase', preorderId: preorder.id, mInfo: formatPaymentAddress(address) },
+      });
+      return {total,customerPackage,payment};
+    };
+    const {total,customerPackage,payment}=quarterly?await deps.db.atomic(createPreorderPayment):await createPreorderPayment();
     await deps.notifications.createAdminEvent({
       event: 'new_payment',
       titleRu: 'Новая заявка на оплату',

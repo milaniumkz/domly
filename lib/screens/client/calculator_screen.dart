@@ -499,7 +499,9 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
 
   Future<void> _selectQuarterlyVisits() async {
     final selected = await showQuarterlyVisitsDialog(context,
-        selectedVisits: _quarterlyVisitsPerMonth);
+        selectedVisits: _quarterlyVisitsPerMonth,
+        package: _selectedPackage,
+        packages: _data.customerPackagesStream());
     if (selected != null && mounted) {
       setState(() => _quarterlyVisitsPerMonth = selected);
       _refreshQuote();

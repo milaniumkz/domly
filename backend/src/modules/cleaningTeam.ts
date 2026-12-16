@@ -146,12 +146,13 @@ export async function teamOffers(db: Queryable, order: any, exclude: string[], t
     if (!member.cleaner_id) {
       const candidate=(await db.query<any>(`SELECT u.id FROM app_users u JOIN cleaner_profiles cp ON cp.user_id=u.id
         WHERE u.role='cleaner' AND u.status='approved' AND u.deleted_at IS NULL AND NOT u.store_review_only AND cp.verification_status='approved'
-          AND NOT(u.id=ANY($7::uuid[])) AND NOT EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=$1 AND m.cleaner_id=u.id)
+          AND NOT EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=$1 AND m.cleaner_id=u.id)
+          AND NOT EXISTS(SELECT 1 FROM order_offers f WHERE f.order_id=$1 AND f.cleaner_id=u.id AND f.status='declined')
           AND domly_cleaner_slot_allowed(u.id,$2::date,$3::time,$4::time,$5::int,$6::numeric,$1::uuid)
           AND NOT EXISTS(SELECT 1 FROM cleaner_order_workloads w WHERE w.cleaner_id=u.id AND w.id<>$1 AND w.status NOT IN ('cancelled','completed','draft')
             AND w.scheduled_date+w.start_time<cleaning_end_at($2::date,$3::time,$4::time,$5::int)
             AND cleaning_end_at(w.scheduled_date,w.start_time,w.end_time,w.estimated_duration_minutes)>$2::date+$3::time)
-        ORDER BY u.created_at,u.id LIMIT 1`,[order.id,order.scheduled_date,order.start_time,order.end_time,order.estimated_duration_minutes,member.allocated_area,exclude])).rows[0];
+        ORDER BY (u.id=ANY($7::uuid[])),u.created_at,u.id LIMIT 1`,[order.id,order.scheduled_date,order.start_time,order.end_time,order.estimated_duration_minutes,member.allocated_area,exclude])).rows[0];
       if (!candidate) continue;
       member.cleaner_id=candidate.id;
       await db.query("UPDATE order_team_members SET cleaner_id=$2,updated_at=NOW() WHERE id=$1",[member.id,candidate.id]);

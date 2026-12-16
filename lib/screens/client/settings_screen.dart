@@ -1,6 +1,7 @@
 import '../../theme/domly_palette.dart';
 import '../../services/ui_preferences.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../app/app_scope.dart';
 import '../../app/auth_gate.dart';
@@ -646,6 +647,7 @@ class _SettingsOptionTile extends StatelessWidget {
 
 class _AboutAppCard extends StatelessWidget {
   _AboutAppCard();
+  static final _packageInfo = PackageInfo.fromPlatform();
 
   @override
   Widget build(BuildContext context) {
@@ -681,11 +683,16 @@ class _AboutAppCard extends StatelessWidget {
             ),
           ),
           SizedBox(height: 3),
-          Text(
-            "DomLY 1.0.0".tr(),
-            style: TextStyle(
-              color: DomlyPalette.foreground(_SettingsScreenState._foreground),
-              fontSize: 14,
+          FutureBuilder<PackageInfo>(
+            future: _packageInfo,
+            builder: (context, snapshot) => Text(
+              snapshot.hasData
+                  ? 'DomLY ${snapshot.data!.version} (${snapshot.data!.buildNumber})'
+                  : 'DomLY',
+              style: TextStyle(
+                color: DomlyPalette.foreground(_SettingsScreenState._foreground),
+                fontSize: 14,
+              ),
             ),
           ),
         ],

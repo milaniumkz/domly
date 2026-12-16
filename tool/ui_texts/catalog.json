@@ -280,10 +280,10 @@
     ]
   },
   {
-    "key": "t_ae79691bdf053777",
-    "source": "DomLY 1.0.0",
+    "key": "t_8db005e518539e31",
+    "source": "DomLY Акции",
     "locations": [
-      "lib/screens/client/settings_screen.dart"
+      "lib/services/notification_service.dart"
     ]
   },
   {
@@ -382,6 +382,13 @@
     ]
   },
   {
+    "key": "t_20faa80be85274da",
+    "source": "{count} уборка в подарок",
+    "locations": [
+      "lib/ui/quarterly_visits_dialog.dart"
+    ]
+  },
+  {
     "key": "t_c13022ccad3b0530",
     "source": "{count} уборки в месяц",
     "locations": [
@@ -389,8 +396,22 @@
     ]
   },
   {
+    "key": "t_998aa90ea1ac9b81",
+    "source": "{count} уборки в подарок",
+    "locations": [
+      "lib/ui/quarterly_visits_dialog.dart"
+    ]
+  },
+  {
     "key": "t_00d6f41531140fde",
     "source": "{count} уборок в месяц",
+    "locations": [
+      "lib/ui/quarterly_visits_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_37c67576365c0fa3",
+    "source": "{count} уборок в подарок",
     "locations": [
       "lib/ui/quarterly_visits_dialog.dart"
     ]
@@ -672,8 +693,8 @@
     ]
   },
   {
-    "key": "t_2ad13b557dc9d3e6",
-    "source": "{p0} ₸ за м² · {p1}/мес · {p2} мес · -{p3}%",
+    "key": "t_a7888edd152bc872",
+    "source": "{p0} ₸ за м² · {p1}/мес · {p2} мес",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
     ]
@@ -722,8 +743,8 @@
     ]
   },
   {
-    "key": "t_2773a5fc5f5a7f12",
-    "source": "{p0}/мес · {p1} мес · -{p2}%",
+    "key": "t_a91cb6ac334ff4a4",
+    "source": "{p0}/мес · {p1} мес",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
     ]
@@ -6943,6 +6964,13 @@
     ]
   },
   {
+    "key": "t_ff389b6b060dbd7c",
+    "source": "Не удалось отметить уведомления",
+    "locations": [
+      "lib/screens/common/notifications_screen.dart"
+    ]
+  },
+  {
     "key": "t_77911dcbbe7ffcd1",
     "source": "Не удалось отправить данные. Закройте клавиатуру и нажмите кнопку ещё раз.",
     "locations": [
@@ -9881,6 +9909,7 @@
     "key": "t_c096faba602ce37b",
     "source": "Попробуйте ещё раз.",
     "locations": [
+      "lib/screens/common/notifications_screen.dart",
       "lib/ui/domly_ui.dart",
       "lib/utils/user_error_message.dart"
     ]
@@ -10595,6 +10624,13 @@
     "source": "Прочитано",
     "locations": [
       "lib/screens/common/chat_screen.dart"
+    ]
+  },
+  {
+    "key": "t_d9aa2d74e0e9cc27",
+    "source": "Прочитать все",
+    "locations": [
+      "lib/screens/common/notifications_screen.dart"
     ]
   },
   {

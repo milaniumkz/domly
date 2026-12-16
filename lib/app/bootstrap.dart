@@ -1,3 +1,4 @@
+import '../services/cleaner_order_history.dart';
 import '../services/client_telemetry.dart';
 import '../services/assistant_guest_service.dart';
 import 'dart:async';
@@ -13,6 +14,7 @@ import '../localization/translation_controller.dart';
 import '../services/auth_service.dart';
 import '../services/session_store.dart';
 import '../services/notification_service.dart';
+import '../services/push_token_sync.dart';
 import '../services/ios_notification_badge.dart';
 import '../ui/domly_loading_screen.dart';
 import '../utils/app_logger.dart';
@@ -193,6 +195,7 @@ Future<void> _initializeFirebase(AppConfig config) async {
 }
 
 void _attachNotificationBootstrap(AppConfig config) {
+  if (!config.adminSurface) PushTokenSync.instance.start(config.flavor);
   String? initializedForUserId;
   Future<void> initializeForResolvedUserId() async {
     unawaited(IosNotificationBadge.refresh());
@@ -207,10 +210,12 @@ void _attachNotificationBootstrap(AppConfig config) {
       return;
     }
     if (initializedForUserId == userId) return;
+    if (!config.adminSurface) unawaited(PushTokenSync.instance.sync());
     if (config.flavor == AppFlavor.customer && !config.adminSurface) {
       await AssistantGuestService.instance.bindToCustomer();
     }
     initializedForUserId = userId;
+    if (config.flavor == AppFlavor.pro) CleanerOrderHistory.instance.start();
     try {
       await NotificationService(
         userId: userId,

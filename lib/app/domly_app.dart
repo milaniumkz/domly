@@ -102,6 +102,7 @@ class _DomlyAppState extends State<DomlyApp> {
   bool _firstRunTutorialInFlight = false;
   late bool _lastAuthenticated;
   String? _bootRequestedRoute;
+  Map<String, dynamic>? _pendingAdminPush;
   RouteSettings _bootRequestedSettings = const RouteSettings();
   String? _tutorialHandledForUserId;
   StreamSubscription<Map<String, dynamic>>? _notificationTapSubscription;
@@ -207,7 +208,16 @@ class _DomlyAppState extends State<DomlyApp> {
           _bootRequestedSettings = RouteSettings(name: gift.route, arguments: gift.arguments);
           _navigatorKey.currentState?.pushNamed(gift.route, arguments: gift.arguments);
         }
+        if (config.adminSurface) _pendingAdminPush = payload;
         return;
+      }
+      final notificationId = payload['notificationId']?.toString();
+      if (notificationId != null &&
+          RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$', caseSensitive: false)
+              .hasMatch(notificationId)) {
+        unawaited(FirestoreDataService.instance
+            .markNotificationRead(notificationId)
+            .catchError((Object _) {}));
       }
       final type = (payload['targetType'] ?? payload['target_type'] ?? payload['type'] ?? '').toString();
       if (config.adminSurface) {
@@ -216,7 +226,7 @@ class _DomlyAppState extends State<DomlyApp> {
         _navigatorKey.currentState?.pushNamedAndRemoveUntil(
           '/admin/web',
           (_) => false,
-          arguments: {'section': Uri.parse(targetRoute).queryParameters['section']},
+          arguments: Uri.parse(targetRoute).queryParameters,
         );
         return;
       }
@@ -313,6 +323,9 @@ class _DomlyAppState extends State<DomlyApp> {
             (_) => false,
           );
         }
+        final pending = _pendingAdminPush;
+        _pendingAdminPush = null;
+        if (pending != null) _handleNotificationTap(pending);
         _scheduleFirstRunTutorial();
         return;
       }
@@ -613,10 +626,8 @@ class _DomlyAppState extends State<DomlyApp> {
     if (queryIndex < 0) {
       return '/admin/web';
     }
-    final section = Uri.tryParse(fragment)?.queryParameters['section']?.trim();
-    return section == null || section.isEmpty
-        ? '/admin/web'
-        : '/admin/web?section=$section';
+    final route = Uri.tryParse(fragment);
+    return route?.path == '/admin/web' ? route.toString() : '/admin/web';
   }
 
   String? _incomingRequestedRoute() {
@@ -1439,7 +1450,18 @@ class _DomlyAppState extends State<DomlyApp> {
         return const CleanerMessagesScreen();
       case '/admin':
       case '/admin/web':
-        return AdminWebDashboardScreen(initialSection: _readArgs(settings.arguments)['section']?.toString());
+        final args = _readArgs(settings.arguments);
+        final params = args['notificationType'] == null
+            ? args
+            : Uri.parse(adminNotificationRoute({
+                'type': args['notificationType'],
+                'targetId': args['notificationTargetId'],
+              })).queryParameters;
+        return AdminWebDashboardScreen(
+          initialSection: params['section']?.toString(),
+          initialTarget: params['target']?.toString(),
+          initialTargetId: params['id']?.toString(),
+        );
       case '/video/detail':
         final args = _readArgs(settings.arguments);
         final videoId = _routeParam(

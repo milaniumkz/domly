@@ -1,3 +1,4 @@
+import 'quarterly_visits_dialog.dart' show packageGiftLabel;
 import 'package:flutter/material.dart';
 import '../theme/domly_palette.dart';
 import 'domly_ui.dart';
@@ -119,6 +120,12 @@ class _CalculatorPackageOptionState extends State<CalculatorPackageOption> {
                                     ? DomlyColors.primary
                                     : DomlyColors.foreground))),
                         const SizedBox(height: 6),
+                        if (packageGiftLabel(widget.package, widget.visits)
+                            case final gift?)
+                          Text(gift,
+                              style: TextStyle(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontWeight: FontWeight.w700)),
                         if (total != null && count > 0) ...[
                           Text(
                               'Итого: {price}'

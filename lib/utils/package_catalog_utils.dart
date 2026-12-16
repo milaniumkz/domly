@@ -148,7 +148,7 @@ class PackageCatalogUtils {
     }
 
     final percent = numValue(package['discountPercent'])?.toDouble();
-    if (percent != null && percent > 0) {
+    if (percent != null && percent >= 0) {
       return percent > 1 ? percent / 100 : percent;
     }
 

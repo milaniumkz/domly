@@ -45,20 +45,36 @@ export class WapiOtpService {
 }
 
 export function buildFcmMessage(tokens: string[], title: string, body: string, data: Record<string,string>, badge?: number): admin.messaging.MulticastMessage {
-  const offer = ['order_offer','new_order_offer','scheduled_order_offer'].includes(data.targetType || data.type);
+  const backoffice = data.adminSurface === 'true';
+  const adminParams = new URLSearchParams({
+    notificationType: data.targetType || data.type || '',
+    notificationTargetId: data.targetId || '',
+  });
+  const offer = !backoffice && ['order_offer','new_order_offer','scheduled_order_offer'].includes(data.targetType || data.type);
+  const expiry = offer && data.offerExpiresAt ? Date.parse(data.offerExpiresAt) : NaN;
+  const remaining = Number.isFinite(expiry) ? Math.max(0, expiry - Date.now()) : undefined;
+  const promotion = !offer && data.soundProfile === 'promo_f_092';
   return {
     tokens, notification: {title, body}, data,
+    // These messages display an alert: deliver promptly during Android Doze.
+    android: {priority: 'high' as const},
     apns: {
-      headers: {'apns-push-type': 'alert', 'apns-priority': '10'},
-      payload: {aps: {sound: 'default', badge}},
+      headers: {'apns-push-type': 'alert', 'apns-priority': '10', ...(remaining===undefined?{}:{'apns-expiration':String(Math.floor(expiry/1000))})},
+      payload: {aps: {sound: promotion ? 'domly_promo_f_092.wav' : 'default', badge}},
     },
+    ...(backoffice ? {webpush: {
+      fcmOptions: {link: `${env.publicApiUrl.replace(/\/$/, '')}/admin/#/admin/web?${adminParams}`},
+    }} : {}),
+    ...(promotion ? {android: {priority: 'high' as const, notification: {
+      channelId: 'domly_promotion_v1', sound: 'domly_promo_f_092',
+    }}} : {}),
     ...(offer ? {
-      android: {priority: 'high' as const, notification: {
+      android: {priority: 'high' as const, ...(remaining===undefined?{}:{ttl:remaining}), notification: {
         channelId: 'domly_order_offer_alarm_v2', sound: 'domly_order_alarm',
         priority: 'max' as const, defaultVibrateTimings: true,
       }},
       webpush: {
-        headers: {Urgency: 'high'},
+        headers: {Urgency: 'high', ...(remaining===undefined?{}:{TTL:String(Math.floor(remaining/1000))})},
         notification: {requireInteraction: true},
         fcmOptions: {link: `${env.publicApiUrl.replace(/\/$/, '')}/pro/#/cleaner/orders?focusOrderId=${encodeURIComponent(data.targetId || data.orderId || '')}`},
       },
@@ -98,7 +114,7 @@ export class FcmService {
 
   async sendIosBadge(tokens: string[], badge: number) {
     return this.sendMessage({tokens, apns: {
-      headers: {'apns-push-type': 'alert', 'apns-priority': '10'},
+      headers: {'apns-push-type': 'alert', 'apns-priority': '10', 'apns-collapse-id': 'domly-unread-badge'},
       payload: {aps: {badge}},
     }});
   }
@@ -117,7 +133,8 @@ export class FcmService {
       if (errorCounts.size) console.warn('[fcm] delivery response', Object.fromEntries(errorCounts));
       const invalidTokens = result.responses.flatMap((response,index) =>
         ['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(response.error?.code ?? '') ? [tokens[index]] : []);
-      return { sent: result.successCount, failed: result.failureCount, skipped: false, invalidTokens,
+      const acceptedTokens = result.responses.flatMap((response,index) => response.success ? [tokens[index]] : []);
+      return { acceptedTokens, sent: result.successCount, failed: result.failureCount, skipped: false, invalidTokens,
         retryableFailed: result.failureCount-invalidTokens.length };
     } catch (error) {
       console.warn('[fcm] push failed', error instanceof Error ? error.message : String(error));

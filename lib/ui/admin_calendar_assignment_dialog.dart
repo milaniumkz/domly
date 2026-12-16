@@ -1,3 +1,4 @@
+import '../utils/admin_date_time.dart';
 import 'package:flutter/material.dart';
 import '../services/backend_api_service.dart';
 import '../utils/admin_calendar_data.dart';
@@ -155,7 +156,7 @@ class _AdminCalendarAssignmentDialogState
                     OutlinedButton.icon(
                         onPressed: _saving || _loading ? null : _pickDay,
                         icon: const Icon(Icons.calendar_month),
-                        label: Text('Дата второго заказа: $_day')),
+                        label: Text('Дата второго заказа: ${formatAdminDateInput(DateTime.parse(_day))}')),
                   if (_loading)
                     const Padding(
                         padding: EdgeInsets.all(24),

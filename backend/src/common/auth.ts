@@ -24,6 +24,7 @@ export type AuthUser = {
 declare global {
   namespace Express {
     interface Request {
+      moonWebhookBody?: Buffer;
       user?: AuthUser;
     }
   }

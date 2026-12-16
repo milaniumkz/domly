@@ -66,6 +66,7 @@ export const env = {
   moonAiWebhookToken: process.env.MOON_AI_WEBHOOK_TOKEN ?? '',
   moonAiEnabled: boolEnv('MOON_AI_ENABLED'),
   moonAiChannelUrl: process.env.MOON_AI_CHANNEL_URL ?? '',
+  moonAiStagedWebhookKey: process.env.MOON_AI_V11_STAGED_WEBHOOK_KEY ?? '',
   moonAiChannelApiKey: process.env.MOON_AI_CHANNEL_API_KEY ?? '',
   moonAiSource: process.env.MOON_AI_SOURCE ?? 'domly',
   moonAiRestApiKey: process.env.MOON_AI_REST_API_KEY ?? '',

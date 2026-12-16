@@ -137,16 +137,21 @@ export class AuthService {
     }
     if (input.deviceToken) {
       await this.db.query(
-        `UPDATE device_tokens SET enabled=FALSE, updated_at=NOW()
+        `UPDATE device_tokens SET enabled=FALSE, registration_revoked_at=NOW(),registration_version=registration_version+1, updated_at=NOW()
          WHERE user_id=$1 AND token=$2`,
         [input.userId, input.deviceToken],
       );
+    }
+    if (input.allDevices === true) {
+      await this.db.query('UPDATE device_tokens SET enabled=FALSE,registration_revoked_at=NOW(),registration_version=registration_version+1,updated_at=NOW() WHERE user_id=$1',[input.userId]);
     }
     return { loggedOut: true };
   }
 }
 
 export interface NotificationInput {
+  promotionSound?: boolean;
+  offerExpiresAt?: string;
     userId?: string;
     role?: AuthUser['role'];
     titleRu: string;
@@ -228,9 +233,14 @@ export class NotificationService {
         const active = (await this.db.query(`SELECT 1 FROM order_offers f JOIN service_orders o ON o.id=f.order_id
           WHERE f.order_id=$1 AND f.cleaner_id=$2 AND f.status='offered' AND f.expires_at>NOW()
           AND o.status IN ('pending_assignment','waiting_cleaner') AND o.cleaner_id IS NULL
+          AND ($3::timestamptz IS NULL OR date_trunc('milliseconds',f.expires_at)=$3::timestamptz)
           AND ${cleanerSlotAllowedSql('f.cleaner_id','o.scheduled_date','o.start_time','o.end_time','o.estimated_duration_minutes',"domly_order_cleaner_area(o.id,f.cleaner_id)",'o.id')} LIMIT 1`,
-          [input.targetId,input.userId])).rows.length;
-        if (!active) return; // An offer can expire or be cancelled while delivery is queued.
+          [input.targetId,input.userId,input.offerExpiresAt??null])).rows.length;
+        if (!active) {
+          await this.db.query("INSERT INTO audit_logs(action,entity_type,entity_id,payload) VALUES('order.offer_push_skipped','order',$1,$2)",
+            [input.targetId,{cleanerId:input.userId,notificationId:row.id,reason:'offer_inactive_or_cleaner_unavailable'}]);
+          return;
+        }
       }
       if (row?.user_id) {
         await publishToUser(row.user_id, { type: 'notification', notification: row },options.throwOnError);
@@ -245,6 +255,7 @@ export class NotificationService {
       if (!isCleanerOrderOffer) {
         await sendLocalizedPush(this.db,this.fcm,input,{
           targetType: input.targetType ?? '',targetId: input.targetId ?? '',notificationId: row?.id ?? '',
+          ...(input.promotionSound===true && input.dedupeKey===`admin-push:${input.targetId}` ? {soundProfile:'promo_f_092'} : {}),
         },{requireDelivery:options.throwOnError});
       }
       if (input.userId && input.targetType === 'order_offer') {
@@ -255,6 +266,7 @@ export class NotificationService {
           titleRu: input.titleRu,
           bodyRu: input.bodyRu,
           notificationId: row?.id ?? '',
+          offerExpiresAt: input.offerExpiresAt,
         }, { delay, attempts: 3, removeOnComplete: true, jobId: `notification-${row.id}` });
       }
     } catch (error) {
