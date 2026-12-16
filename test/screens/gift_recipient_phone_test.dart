@@ -154,4 +154,69 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Активировать'), findsNothing);
     expect(find.widgetWithText(OutlinedButton, 'Открыть'), findsOneWidget);
   });
+  testWidgets('explains the gift before asking for a verified area',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SessionStore();
+    await store.saveBackendSession(const BackendSession(
+      accessToken: 'gift-test',
+      refreshToken: 'fixture',
+      userId: 'recipient',
+      role: 'customer',
+    ));
+    final api = BackendApiService.forTesting(
+      sessionStore: store,
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/redeem')) {
+          return http.Response(
+              jsonEncode({
+                'ok': false,
+                'code': 'gift_area_required',
+                'message': 'Подтвердите площадь'
+              }),
+              409,
+              headers: {'content-type': 'application/json; charset=utf-8'});
+        }
+        if (path.endsWith('/addresses')) {
+          return http.Response(
+              jsonEncode({
+                'ok': true,
+                'data': [
+                  {'id': 'test-address'}
+                ],
+              }),
+              200);
+        }
+        final data = path.endsWith('/gifts/my')
+            ? {
+                'received': [
+                  {'id': 'present', 'amount': 10000}
+                ],
+                'sent': [],
+                'balance': 0,
+              }
+            : {'enabled': false};
+        return http.Response(jsonEncode({'ok': true, 'data': data}), 200);
+      }),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: GiftCertificatesScreen(api: api),
+      routes: {
+        '/client/area-confirmation': (_) =>
+            const Scaffold(body: Text('Адрес уборки')),
+      },
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Активировать'));
+    await tester.pumpAndSettle();
+    expect(find.text('Добро пожаловать в DomLY!'), findsOneWidget);
+    expect(find.textContaining('сертификат на 10 000 ₸'), findsOneWidget);
+    expect(
+        find.textContaining('рассчитывает стоимость уборки'), findsOneWidget);
+    expect(find.text('Адрес уборки'), findsNothing);
+    await tester.tap(find.text('Указать адрес и площадь'));
+    await tester.pumpAndSettle();
+    expect(find.text('Адрес уборки'), findsOneWidget);
+  });
 }

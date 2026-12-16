@@ -1304,8 +1304,15 @@
     ]
   },
   {
-    "key": "t_7759cc17a17a5e2a",
-    "source": "Вам подарили сертификат DomLY на {p0}! 1. Установите DomLY или откройте приложение, если оно уже установлено. 2. Зарегистрируйтесь или войдите по номеру {p1}. 3. Добавьте адрес и подтвердите площадь. Подарочный баланс можно использовать на уборку и допуслуги. Открыть подарок https://domly.kz/api/v1/gifts/open/{p2} App Store (iPhone) https://apps.apple.com/kz/app/domly-kz/id6789061543 Google Play (Android) https://play.google.com/store/apps/details?id=com.domly.customer",
+    "key": "t_0cdbd29644aa612e",
+    "source": "Вам подарили сертификат DomLY на {p0}! 1. Установите DomLY или откройте приложение, если оно уже установлено. 2. Зарегистрируйтесь или войдите по номеру {p1}. 3. Откройте и активируйте подарок. Если адрес и площадь ещё не подтверждены, приложение подскажет, как это сделать. Подарком можно оплатить уборку и дополнительные услуги. Открыть подарок https://domly.kz/api/v1/gifts/open/{p2} App Store (iPhone) https://apps.apple.com/kz/app/domly-kz/id6789061543 Google Play (Android) https://play.google.com/store/apps/details?id=com.domly.customer",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_23739913e162ec16",
+    "source": "Вам подарили сертификат на {p0} в DomLY, сервисе уборки дома. Этой суммой можно оплатить уборку и дополнительные услуги целиком или частично.",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
     ]
@@ -1358,6 +1365,13 @@
     "source": "Ваш пакет уборок",
     "locations": [
       "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
+    "key": "t_9b12f0a1682af191",
+    "source": "Ваш подарок от DomLY",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -3164,6 +3178,13 @@
     "locations": [
       "lib/screens/cleaner/cleaner_dashboard_screen.dart",
       "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_d202e2337c561c37",
+    "source": "Добро пожаловать в DomLY!",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -6243,13 +6264,6 @@
     ]
   },
   {
-    "key": "t_d8f020a03b9ac945",
-    "source": "На уборку и дополнительные услуги",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
     "key": "t_c5282fdc59ee6f9b",
     "source": "На этот номер будет выставлен счёт на оплату.",
     "locations": [
@@ -6289,6 +6303,13 @@
     "source": "Надежная",
     "locations": [
       "lib/screens/cleaner/cleaner_bonus_screen.dart"
+    ]
+  },
+  {
+    "key": "t_1f4f7f1bc52348ff",
+    "source": "Нажмите «Активировать», чтобы зачислить сумму на подарочный баланс.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -9440,8 +9461,15 @@
     ]
   },
   {
-    "key": "t_a1857b7ec1275617",
-    "source": "Подарок активирован. Остаток доступен при оплате уборки и допуслуг.",
+    "key": "t_6692d5ed785677e9",
+    "source": "Подарок активирован. Остаток доступен при оплате уборки и дополнительных услуг в DomLY.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_13fffa98e669c635",
+    "source": "Подарок на уборку и дополнительные услуги в DomLY",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
     ]
@@ -9456,13 +9484,6 @@
   {
     "key": "t_f73b0694d1da9258",
     "source": "Подарочный баланс",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
-    "key": "t_490a5d7f47afc49b",
-    "source": "Подарочный сертификат",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
     ]
@@ -9634,13 +9655,6 @@
     ]
   },
   {
-    "key": "t_57d1c3bb865d83a8",
-    "source": "Подтвердите площадь",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
     "key": "t_0f8be47a3580d70a",
     "source": "Подтвердите площадь документом.",
     "locations": [
@@ -9652,13 +9666,6 @@
     "source": "Подтвердите площадь квартиры и получите бонус на доп. услуги",
     "locations": [
       "lib/services/app_config_service.dart"
-    ]
-  },
-  {
-    "key": "t_210361cf4da93f54",
-    "source": "Подтвердите площадь, чтобы использовать подарок на уборку и допуслуги.",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -9679,7 +9686,6 @@
     "key": "t_0467ae4bb88ba4af",
     "source": "Подтвердить",
     "locations": [
-      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/client/package_calendar_screen.dart"
     ]
@@ -10180,8 +10186,8 @@
     ]
   },
   {
-    "key": "t_ab0c5381a1e726ed",
-    "source": "После оплаты отправьте сертификат получателю. Для активации ему нужно подтвердить площадь.",
+    "key": "t_02fb8a6df5e8397a",
+    "source": "После оплаты отправьте сертификат получателю. Если в DomLY ещё нет адреса с подтверждённой площадью, приложение предложит его добавить.",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
     ]
@@ -11363,6 +11369,13 @@
     "source": "Сервис оформления временно недоступен. Попробуйте позже.",
     "locations": [
       "lib/screens/client/package_selection_screen.dart"
+    ]
+  },
+  {
+    "key": "t_b7cb538b44261c68",
+    "source": "Сертификат активирован. Подарок на вашем балансе.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -12850,6 +12863,13 @@
     ]
   },
   {
+    "key": "t_67935d7025470ee6",
+    "source": "Указать адрес и площадь",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_5fd1a0fd0d09fec8",
     "source": "Управлять заморозкой",
     "locations": [
@@ -13642,6 +13662,13 @@
     "source": "Что произошло во время уборки",
     "locations": [
       "lib/screens/common/complaint_screen.dart"
+    ]
+  },
+  {
+    "key": "t_afd58fef1f5154da",
+    "source": "Чтобы зачислить подарок, добавьте адрес уборки и подтвердите площадь. По площади DomLY рассчитывает стоимость уборки. После подтверждения сумма сертификата автоматически поступит на подарочный баланс.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {

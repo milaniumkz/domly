@@ -1196,8 +1196,12 @@ class _DomlyAppState extends State<DomlyApp> {
       final visibleChild = _shouldShowClientNotificationShortcut(settings.name)
           ? _ClientNotificationShortcut(child: child)
           : child;
+      final args = settings.arguments;
+      final verifiesGiftAddress = settings.name == '/client/area-confirmation' &&
+          args is Map && args['fromGift'] == true;
       if (config.flavor == AppFlavor.customer &&
           access == _RouteAccess.customer &&
+          !verifiesGiftAddress &&
           settings.name != '/client/profile' &&
           settings.name != '/client/gifts' &&
           settings.name != '/client/training-order') {
