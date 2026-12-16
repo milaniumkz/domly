@@ -497,7 +497,6 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
           context,
           FirestoreDataService.instance,
           {'fullName': user['full_name'], 'phone': user['phone']},
-          requireCompletion: true,
           stayInCurrentFlow: true,
         );
         if (!saved || !mounted) return;
