@@ -9,7 +9,6 @@ import 'package:share_plus/share_plus.dart';
 import '../../localization/translation_controller.dart';
 import '../../services/backend_api_service.dart';
 import '../../services/firestore_data_service.dart';
-import '../../theme/app_theme.dart';
 import '../../ui/domly_ui.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
 import 'online_payment_view.dart';
@@ -247,36 +246,60 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
         ),
         child: Stack(
           children: [
-            const Positioned.fill(
+            const Positioned(
+              right: 16,
+              top: -14,
+              width: 118,
+              height: 96,
               child: IgnorePointer(
-                child: CustomPaint(painter: _GiftWrapRibbon()),
+                  child: CustomPaint(painter: _GiftSparkles(.58))),
+            ),
+            const Positioned(
+              right: 15,
+              top: 0,
+              bottom: 0,
+              width: 30,
+              child: IgnorePointer(
+                child: CustomPaint(painter: _GiftWrapRibbon(vertical: true)),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 23, 64, 10),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Вам подарили сертификат'.tr(),
-                    style: const TextStyle(
-                      color: _giftCream,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 13, 64, 7),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Вам подарили сертификат'.tr(),
+                        style: const TextStyle(
+                          color: _giftCream,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        _amount(gift['amount']),
+                        style: const TextStyle(
+                          color: _giftCream,
+                          fontSize: 30,
+                          height: 1.12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    _amount(gift['amount']),
-                    style: const TextStyle(
-                      color: _giftCream,
-                      fontSize: 30,
-                      height: 1.12,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  Wrap(spacing: 6, runSpacing: 4, children: [
+                ),
+                const SizedBox(
+                  height: 18,
+                  child: IgnorePointer(
+                      child: CustomPaint(painter: _GiftWrapRibbon())),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 7, 64, 10),
+                  child: Wrap(spacing: 6, runSpacing: 4, children: [
                     DecoratedBox(
                       decoration: const ShapeDecoration(
                         gradient: _giftGoldGradient,
@@ -286,6 +309,9 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
                         style: _giftGoldButtonStyle.copyWith(
                           backgroundColor:
                               const WidgetStatePropertyAll(Colors.transparent),
+                          padding: const WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 12)),
                         ),
                         onPressed: () => _open(id, activate: false),
                         child: Text('Открыть'.tr()),
@@ -298,14 +324,14 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
                           side: const BorderSide(color: _giftGold),
                           minimumSize: const Size(0, 48),
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 12),
+                              horizontal: 12, vertical: 12),
                         ),
                         onPressed: () => _open(id, activate: true),
                         child: Text('Активировать'.tr()),
                       ),
                   ]),
-                ],
-              ),
+                ),
+              ],
             ),
           ],
         ),
@@ -315,41 +341,68 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
 }
 
 class _GiftWrapRibbon extends CustomPainter {
-  const _GiftWrapRibbon();
+  const _GiftWrapRibbon({this.vertical = false});
+
+  final bool vertical;
 
   @override
   void paint(Canvas canvas, Size size) {
     final x = size.width - 30;
-    const y = 14.0;
-    const satinColors = [
-      AppTheme.primaryTerracottaDark,
-      AppTheme.primaryTerracotta,
-      AppTheme.accentTerracotta,
-      AppTheme.primaryTerracottaDark,
-    ];
-    final horizontal = Rect.fromLTWH(0, y - 5, size.width, 10);
-    final vertical = Rect.fromLTWH(x - 8, 0, 16, size.height);
+    final y = size.height / 2;
+    final ribbon = Offset.zero & size;
     canvas.drawRect(
-        horizontal,
-        Paint()
-          ..shader = const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: satinColors,
-          ).createShader(horizontal));
+      ribbon.shift(vertical ? const Offset(-3, 0) : const Offset(0, 3)),
+      Paint()
+        ..color = const Color(0x99000000)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+    );
     canvas.drawRect(
-        vertical,
-        Paint()
-          ..shader =
-              const LinearGradient(colors: satinColors).createShader(vertical));
+      ribbon,
+      Paint()
+        ..shader = LinearGradient(
+          begin: vertical ? Alignment.centerLeft : Alignment.topCenter,
+          end: vertical ? Alignment.centerRight : Alignment.bottomCenter,
+          colors: const [
+            Color(0xff460719),
+            Color(0xff8d1033),
+            Color(0xffce4c68),
+            Color(0xffa11b42),
+            Color(0xff59091f),
+          ],
+          stops: const [0, .18, .46, .68, 1],
+        ).createShader(ribbon),
+    );
+    final shine = Paint();
+    final length = vertical ? size.height : size.width;
+    final width = vertical ? size.width : size.height;
+    for (var i = 0; i < length / 3; i++) {
+      final along = i * 3.0 + (i % 3) * .4;
+      final across = 2 + ((i * 23) % 17) / 17 * (width - 4);
+      final point = vertical ? Offset(across, along) : Offset(along, across);
+      shine.color =
+          const Color(0xffffe5a1).withValues(alpha: .32 + (i % 5) * .13);
+      canvas.drawCircle(point, i % 7 == 0 ? 1.05 : .6, shine);
+      if (i % 19 == 0 && along > 2 && along < length - 2) {
+        canvas.drawLine(
+            point - const Offset(1.7, 0), point + const Offset(1.7, 0), shine);
+        canvas.drawLine(
+            point - const Offset(0, 1.7), point + const Offset(0, 1.7), shine);
+      }
+    }
+    if (vertical) return;
 
     canvas.save();
-    canvas.translate(0, y);
-    canvas.scale(1, .68);
-    canvas.translate(0, -y);
-    final bow = Paint()..color = AppTheme.primaryTerracotta;
+    canvas.translate(x, y);
+    canvas.scale(1.15, .94);
+    canvas.translate(-x, -y);
+    final bow = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xffdb6e83), Color(0xffa71f41), Color(0xff790b29)],
+      ).createShader(Rect.fromLTRB(x - 24, y - 20, x + 24, y + 23));
     final highlight = Paint()
-      ..color = AppTheme.accentTerracotta
+      ..color = const Color(0xfff49aaa)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2;
     for (final direction in [-1, 1]) {
@@ -359,6 +412,7 @@ class _GiftWrapRibbon extends CustomPainter {
             x + direction * 23, y - 7)
         ..quadraticBezierTo(x + direction * 23, y + 5, x, y)
         ..close();
+      canvas.drawShadow(loop.shift(const Offset(0, 2)), Colors.black, 3, true);
       canvas.drawPath(loop, bow);
       canvas.drawPath(loop, highlight);
       final tail = Path()
@@ -372,12 +426,13 @@ class _GiftWrapRibbon extends CustomPainter {
       canvas.drawPath(tail, bow);
     }
     canvas.drawCircle(
-        Offset(x, y), 5.5, Paint()..color = AppTheme.accentTerracotta);
+        Offset(x, y), 5.5, Paint()..color = const Color(0xfff08a9e));
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_GiftWrapRibbon oldDelegate) => false;
+  bool shouldRepaint(_GiftWrapRibbon oldDelegate) =>
+      oldDelegate.vertical != vertical;
 }
 
 class GiftCertificatesScreen extends StatefulWidget {
