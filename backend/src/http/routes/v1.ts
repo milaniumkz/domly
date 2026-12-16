@@ -66,8 +66,9 @@ import { AddressSearchService, normalizeText, PaymentGatewayService, StorageServ
 import { createHash, randomUUID } from 'crypto';
 import { bccConfig, bccReady, bccResultStatus, postBccFields } from '../../modules/bcc';
 import { reconcileBccPayment } from '../../modules/bccPayments';
+import { recoverBccPayments } from '../../modules/bccRecovery';
 
-export function buildV1Router(deps: {
+type V1Dependencies = {
   db: Database;
   authService: AuthService;
   notifications: NotificationService;
@@ -79,7 +80,13 @@ export function buildV1Router(deps: {
   paymentGateway: PaymentGatewayService;
   addressSearch: AddressSearchService;
   wapi: WapiOtpService;
-}) {
+};
+
+export function buildV1Router(deps: V1Dependencies) {
+  return buildV1Runtime(deps).router;
+}
+
+export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = postBccFields) {
   const router = Router();
   const technicalUpload=asyncHandler(async(req,res,next)=>{
     await inspectUpload(deps.db,deps.storage,req);
@@ -5294,7 +5301,23 @@ export function buildV1Router(deps: {
     )).rows);
   }));
 
-  return router;
+  const recoverOnlinePayments = async () => {
+    if (!bccReady() || bccConfig().test) return {checked: 0, errors: {}};
+    return recoverBccPayments(deps.db, async (payment) => {
+      if (payment.status === 'paid') {
+        await applyPaidPayment(payment);
+        return;
+      }
+      const result = await reconcileBccPayment(deps.db,deps.paymentGateway,payment,sendBccRecoveryStatus,true);
+      if (result.payment.status !== 'paid') return;
+      await applyPaidPayment(result.payment);
+      await recordPaymentEvent(deps.db,{
+        paymentId:payment.id,provider:'bcc',eventType:'verified_status',status:'paid',
+        idempotencyKey:`bcc:${payment.id}:paid`,payload:{testMode:false,source:'scheduled_recovery'},
+      });
+    });
+  };
+  return {router, recoverOnlinePayments};
 }
 
 function buildAdminListQuery(section: string, query: any, limit: number, offset: number) {

@@ -21,8 +21,11 @@ export async function readBccPaymentStatus(gateway: PaymentGatewayService, payme
 }
 
 export async function reconcileBccPayment(db: Database, gateway: PaymentGatewayService, payment: any,
-  send: typeof postBccFields = postBccFields) {
+  send: typeof postBccFields = postBccFields, paidOnly = false) {
   const {config,result,status} = await readBccPaymentStatus(gateway,payment,send);
+  if (paidOnly && (config.test || status !== 'paid')) {
+    return {payment,testMode:config.test,bankStatus:status,changed:false};
+  }
   return db.transaction(async tx=>{
     const current = (await tx.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE',[payment.id])).rows[0];
     if (!current) throw new ApiError(404,'not_found','Платёж не найден.');
@@ -33,6 +36,9 @@ export async function reconcileBccPayment(db: Database, gateway: PaymentGatewayS
       if (status==='paid' && !config.test) await tx.query(`
         UPDATE payments SET payload=payload || jsonb_build_object('bccExpiryReview',$2::jsonb) WHERE id=$1`,
         [current.id,{reason:'paid_after_local_expiry',checkedAt:new Date().toISOString()}]);
+      return {payment:current,testMode:config.test,bankStatus:status,changed:false};
+    }
+    if (paidOnly && current.status!=='pending') {
       return {payment:current,testMode:config.test,bankStatus:status,changed:false};
     }
     if (['paid','refunded'].includes(current.status)) return {payment:current,testMode:config.test,bankStatus:status,changed:false};

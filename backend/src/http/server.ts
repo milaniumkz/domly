@@ -31,7 +31,7 @@ import { ScheduleController } from './controllers/ScheduleController';
 import { SchedulerController } from './controllers/SchedulerController';
 import { openApiSpec } from './openapi';
 import { buildRouter } from './routes';
-import { buildV1Router } from './routes/v1';
+import { buildV1Runtime } from './routes/v1';
 
 validateEnvForRuntime();
 
@@ -88,7 +88,7 @@ app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 app.use('/api/tech', technicalRouter(db,storage,readinessRedis));
 const notifications = new NotificationService(db, fcm, queues);
 app.use('/api/v1', telemetryRouter(db, notifications));
-app.use('/api/v1', buildV1Router({
+const v1 = buildV1Runtime({
   db,
   authService: new AuthService(db, wapi),
   notifications,
@@ -100,7 +100,8 @@ app.use('/api/v1', buildV1Router({
   paymentGateway: new PaymentGatewayService(),
   addressSearch: new AddressSearchService(),
   wapi,
-}));
+});
+app.use('/api/v1', v1.router);
 app.use('/api/v1/realtime', buildRealtimeRouter());
 
 app.use('/api/v1/legacy', buildRouter(
@@ -118,7 +119,19 @@ const server = app.listen(env.port, () => {
   logger.info('domly_backend_started', { port: env.port });
 });
 
+let onlinePaymentRecovery: Promise<void> | undefined;
+const bccRecoveryTimer = setInterval(() => {
+  if (onlinePaymentRecovery) return;
+  onlinePaymentRecovery = v1.recoverOnlinePayments().then(({checked,errors}) => {
+    if (Object.keys(errors).length) logger.warn('bcc_payment_recovery_retry', {checked,errors});
+  }).catch(() => {
+    logger.error('bcc_payment_recovery_unavailable');
+  }).finally(() => { onlinePaymentRecovery = undefined; });
+}, 60_000);
+bccRecoveryTimer.unref();
+
 async function shutdown(signal: string) {
+  clearInterval(bccRecoveryTimer);
   logger.info('domly_backend_stopping', { signal });
   server.close(async () => {
     await Promise.all([
