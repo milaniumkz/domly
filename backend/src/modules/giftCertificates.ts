@@ -32,7 +32,7 @@ export async function giftConfig(db: Database) {
     enabled: rows.find(row => row.key === giftSetting)?.value === true,
     ...limits,
     title: wording(settings?.title, 'Подарите близким уборку'),
-    purchaseHint: wording(settings?.purchaseHint, 'После оплаты отправьте сертификат получателю. Для активации ему нужно подтвердить площадь.'),
+    purchaseHint: wording(settings?.purchaseHint, 'После оплаты отправьте сертификат получателю. Если в DomLY ещё нет адреса с подтверждённой площадью, приложение предложит его добавить.'),
   };
 }
 

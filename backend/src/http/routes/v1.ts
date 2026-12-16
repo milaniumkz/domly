@@ -3041,7 +3041,8 @@ export function buildV1Router(deps: {
     res.set({'Cache-Control':'no-store','Content-Type':'text/html; charset=utf-8'});
     res.send(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <title>Подарок DomLY</title><style>body{font:17px system-ui;background:#eff7f1;color:#183b31;max-width:32rem;margin:12vh auto;padding:24px}a{display:block;margin:14px 0;color:#205740}</style>
-      <h1>Вам подарили уборку</h1><p>Войдите в DomLY по номеру, указанному отправителем. Подарок будет доступен в разделе «Подарочные сертификаты».</p>
+      <h1>Вам подарили сертификат DomLY</h1><p>DomLY — сервис уборки дома. Сертификатом можно оплатить уборку и дополнительные услуги.</p>
+      <p>Откройте DomLY и войдите или зарегистрируйтесь по номеру, который указал отправитель. Вы увидите сумму подарка и сможете его активировать.</p>
       <a href="https://domly.kz/customer/#/client/gifts?gift=${id}">Открыть в браузере</a>
       <a href="domly://customer/#/client/gifts?gift=${id}">Открыть в приложении</a><a href="https://apps.apple.com/kz/app/domly-kz/id6789061543">App Store</a>
       <a href="https://play.google.com/store/apps/details?id=com.domly.customer">Google Play</a></html>`);

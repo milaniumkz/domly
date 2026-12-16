@@ -7,9 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../services/backend_api_service.dart';
+import '../../services/firestore_data_service.dart';
 import '../../ui/domly_ui.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
 import 'online_payment_view.dart';
+import 'profile_screen.dart';
 
 String _amount(Object? value) {
   final digits = '${value ?? 0}';
@@ -155,8 +157,9 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
           .toList();
       if (!mounted || request != _request) return;
       setState(() {
-        _gift = received.where((gift) => gift['redeemed_at'] == null).firstOrNull
-            ?? received.firstOrNull;
+        _gift =
+            received.where((gift) => gift['redeemed_at'] == null).firstOrNull ??
+                received.firstOrNull;
       });
     } catch (_) {
       // A temporary connection error should leave the last displayed gift visible.
@@ -166,7 +169,9 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
   Future<void> _open(String id, {required bool activate}) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => GiftCertificatesScreen(
-        openGift: id, activateOnOpen: activate, api: widget.api,
+        openGift: id,
+        activateOnOpen: activate,
+        api: widget.api,
       ),
     ));
     if (mounted) await _refresh();
@@ -188,16 +193,19 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
             Row(children: [
               const Icon(Icons.card_giftcard),
               const SizedBox(width: 10),
-              Expanded(child: Text('Вам подарили ${_amount(gift['amount'])}',
-                style: Theme.of(context).textTheme.titleMedium)),
+              Expanded(
+                  child: Text('Вам подарили ${_amount(gift['amount'])}',
+                      style: Theme.of(context).textTheme.titleMedium)),
             ]),
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 4, children: [
-              OutlinedButton(onPressed: () => _open(id, activate: false),
-                child: const Text('Открыть')),
+              OutlinedButton(
+                  onPressed: () => _open(id, activate: false),
+                  child: const Text('Открыть')),
               if (gift['redeemed_at'] == null)
-                FilledButton(onPressed: () => _open(id, activate: true),
-                  child: const Text('Активировать')),
+                FilledButton(
+                    onPressed: () => _open(id, activate: true),
+                    child: const Text('Активировать')),
             ]),
           ],
         ),
@@ -207,7 +215,8 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
 }
 
 class GiftCertificatesScreen extends StatefulWidget {
-  const GiftCertificatesScreen({super.key, this.openGift, this.activateOnOpen = false, this.api});
+  const GiftCertificatesScreen(
+      {super.key, this.openGift, this.activateOnOpen = false, this.api});
 
   final String? openGift;
   final bool activateOnOpen;
@@ -279,7 +288,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
       _minAmount = config['minAmount'] as int? ?? 1;
       _maxAmount = config['maxAmount'] as int? ?? 1000000;
       _purchaseHint = config['purchaseHint'] as String? ??
-          'После оплаты отправьте сертификат получателю. Для активации ему нужно подтвердить площадь.';
+          'После оплаты отправьте сертификат получателю. Если в DomLY ещё нет адреса с подтверждённой площадью, приложение предложит его добавить.';
       _gifts = gifts;
       _error = null;
     });
@@ -398,16 +407,29 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
     final action = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Подарочный сертификат'),
+        scrollable: true,
+        title: const Text('Ваш подарок от DomLY'),
         content: SizedBox(
-            width: 390,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
+          width: 390,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               _GiftCover(amount: gift['amount']),
-              const SizedBox(height: 12),
-              Text(gift['redeemed_at'] == null
-                  ? 'Подтвердите площадь, чтобы использовать подарок на уборку и допуслуги.'
-                  : 'Подарок активирован. Остаток доступен при оплате уборки и допуслуг.'),
-            ])),
+              const SizedBox(height: 16),
+              if (gift['redeemed_at'] == null) ...[
+                _GiftIntroduction(amount: gift['amount']),
+                const SizedBox(height: 12),
+                const Text(
+                  'Нажмите «Активировать», чтобы зачислить сумму на подарочный баланс.',
+                ),
+              ] else
+                const Text(
+                  'Подарок активирован. Остаток доступен при оплате уборки и дополнительных услуг в DomLY.',
+                ),
+            ],
+          ),
+        ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, 'pdf'),
@@ -428,24 +450,66 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
     try {
       await _api.postMap('/gifts/${gift['id']}/redeem');
       await _reload();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Сертификат активирован. Подарок на вашем балансе.'),
+        ));
+      }
     } on BackendApiException catch (error) {
       if (error.code != 'gift_area_required' || !mounted) rethrow;
       final open = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-                title: const Text('Подтвердите площадь'),
-                content: Text(error.message),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Позже')),
-                  TextButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Подтвердить')),
-                ],
-              ));
-      if (open == true && mounted)
-        await Navigator.pushNamed(context, '/client/area-confirmation');
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('Добро пожаловать в DomLY!'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _GiftIntroduction(amount: gift['amount']),
+              const SizedBox(height: 16),
+              const Text(
+                'Чтобы зачислить подарок, добавьте адрес уборки и подтвердите площадь. '
+                'По площади DomLY рассчитывает стоимость уборки. '
+                'После подтверждения сумма сертификата автоматически поступит на подарочный баланс.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Позже'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Указать адрес и площадь'),
+            ),
+          ],
+        ),
+      );
+      if (open != true || !mounted) return;
+      var addresses = await _api.getList('/addresses');
+      if (!mounted) return;
+      if (addresses.isEmpty) {
+        final user = await _api.me();
+        if (!mounted) return;
+        final saved = await ProfileScreen.openProfileEditor(
+          context,
+          FirestoreDataService.instance,
+          {'fullName': user['full_name'], 'phone': user['phone']},
+          requireCompletion: true,
+          stayInCurrentFlow: true,
+        );
+        if (!saved || !mounted) return;
+        addresses = await _api.getList('/addresses');
+      }
+      if (!mounted || addresses.isEmpty) return;
+      await Navigator.pushNamed(
+        context,
+        '/client/area-confirmation',
+        arguments: {'addressId': addresses.first['id'], 'fromGift': true},
+      );
+      if (mounted) await _reload();
     }
   }
 
@@ -501,7 +565,8 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                       builder: (context, _) {
                         final amount = int.tryParse(_amountInput.text);
                         final showAmount = amount != null &&
-                            amount >= _minAmount && amount <= _maxAmount;
+                            amount >= _minAmount &&
+                            amount <= _maxAmount;
                         return _GiftCover(
                           amount: showAmount ? amount : null,
                           recipientPhone: _phoneInput.text.isEmpty
@@ -607,7 +672,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                                 'Вам подарили сертификат DomLY на ${_amount(gift['amount'])}!\n\n'
                                 '1. Установите DomLY или откройте приложение, если оно уже установлено.\n'
                                 '2. Зарегистрируйтесь или войдите по номеру ${gift['recipient_phone']}.\n'
-                                '3. Добавьте адрес и подтвердите площадь. Подарочный баланс можно использовать на уборку и допуслуги.\n\n'
+                                '3. Откройте и активируйте подарок. Если адрес и площадь ещё не подтверждены, приложение подскажет, как это сделать. Подарком можно оплатить уборку и дополнительные услуги.\n\n'
                                 'Открыть подарок\nhttps://domly.kz/api/v1/gifts/open/$id\n\n'
                                 'App Store (iPhone)\nhttps://apps.apple.com/kz/app/domly-kz/id6789061543\n\n'
                                 'Google Play (Android)\nhttps://play.google.com/store/apps/details?id=com.domly.customer',
@@ -619,6 +684,20 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
         ]),
       ]),
     ));
+  }
+}
+
+class _GiftIntroduction extends StatelessWidget {
+  const _GiftIntroduction({required this.amount});
+
+  final Object? amount;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      'Вам подарили сертификат на ${_amount(amount)} в DomLY, сервисе уборки дома. '
+      'Этой суммой можно оплатить уборку и дополнительные услуги целиком или частично.',
+    );
   }
 }
 
@@ -729,7 +808,8 @@ class _GiftReveal extends StatelessWidget {
                                       fontSize: 37,
                                       fontWeight: FontWeight.bold)),
                               const SizedBox(height: 7),
-                              const Text('На уборку и дополнительные услуги',
+                              const Text(
+                                  'Подарок на уборку и дополнительные услуги в DomLY',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(color: Color(0xfffff5e0))),
                               const SizedBox(height: 25),
@@ -773,10 +853,10 @@ class _GiftCover extends StatelessWidget {
             child: Stack(children: [
               Positioned.fill(
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(width * .04),
-                    child: Image.asset('assets/seasonal/gift_certificate.webp',
-                        fit: BoxFit.fill),
-                  )),
+                borderRadius: BorderRadius.circular(width * .04),
+                child: Image.asset('assets/seasonal/gift_certificate.webp',
+                    fit: BoxFit.fill),
+              )),
               Positioned(
                   left: width * .06,
                   top: width * .249,
