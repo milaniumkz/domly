@@ -1,0 +1,157 @@
+import 'dart:convert';
+
+import 'package:domly/screens/client/gift_certificates_screen.dart';
+import 'package:domly/services/backend_api_service.dart';
+import 'package:domly/services/session_store.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  const formatter = GiftRecipientPhoneFormatter();
+  const empty = TextEditingValue();
+
+  test('keeps the first digit during manual input', () {
+    const typed = TextEditingValue(
+      text: '7',
+      selection: TextSelection.collapsed(offset: 1),
+    );
+    expect(formatter.formatEditUpdate(empty, typed), typed);
+  });
+
+  test('accepts pasted local and eleven-digit recipient numbers', () {
+    for (final number in [
+      '700 123 45 67',
+      '+7 (700) 123-45-67',
+      '8 700 123 45 67',
+    ]) {
+      final result = formatter.formatEditUpdate(
+        empty,
+        TextEditingValue(text: number),
+      );
+      expect(result.text, '7001234567', reason: number);
+    }
+  });
+
+  test('preserves the field when another country prefix is pasted', () {
+    const current = TextEditingValue(text: '700');
+    expect(
+      formatter.formatEditUpdate(
+        current,
+        const TextEditingValue(text: '+1 234 567 8901'),
+      ),
+      current,
+    );
+  });
+
+  testWidgets('checkout previews the draft and sends the displayed phone',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SessionStore();
+    await store.saveBackendSession(const BackendSession(
+      accessToken: 'gift-test',
+      refreshToken: 'fixture',
+      userId: 'buyer',
+      role: 'customer',
+    ));
+    Map<String, dynamic>? purchase;
+    final api = BackendApiService.forTesting(
+        sessionStore: store,
+        client: MockClient((request) async {
+          final path = request.url.path;
+          final Map<String, dynamic> data;
+          if (path.endsWith('/gifts/config')) {
+            data = {'enabled': true, 'minAmount': 1, 'maxAmount': 1000000};
+          } else if (path.endsWith('/gifts/my')) {
+            data = {'sent': [], 'received': [], 'balance': 0};
+          } else {
+            expect(path, endsWith('/gifts'));
+            expect(request.method, 'POST');
+            purchase = jsonDecode(request.body) as Map<String, dynamic>;
+            data = {'id': 'gift'};
+          }
+          return http.Response(jsonEncode({'ok': true, 'data': data}), 200);
+        }));
+    await tester
+        .pumpWidget(MaterialApp(home: GiftCertificatesScreen(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('+7'), findsOneWidget);
+    expect(find.text('+7 XXX XXX XX XX'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '+7 (700) 123-45-67');
+    await tester.enterText(find.byType(TextField).last, '15000');
+    await tester.pump();
+    expect(find.text('+77001234567'), findsOneWidget);
+    expect(find.text('15 000 ₸'), findsOneWidget);
+    expect(purchase, isNull);
+    final submit = find.widgetWithText(FilledButton, 'Создать сертификат');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(purchase?['amount'], 15000);
+    expect(purchase?['recipientPhone'], '+77001234567');
+  });
+
+  testWidgets('received gift can be opened again or activated directly',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SessionStore();
+    await store.saveBackendSession(const BackendSession(
+      accessToken: 'gift-test',
+      refreshToken: 'fixture',
+      userId: 'recipient',
+      role: 'customer',
+    ));
+    var activations = 0;
+    final api = BackendApiService.forTesting(
+        sessionStore: store,
+        client: MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/redeem')) {
+            expect(request.method, 'POST');
+            activations++;
+          }
+          final data = path.endsWith('/gifts/my')
+              ? {
+                  'received': [
+                    {
+                      'id': 'present',
+                      'amount': 10000,
+                      'redeemed_at': activations == 0 ? null : '2026-12-16'
+                    },
+                  ],
+                  'sent': [],
+                  'balance': activations == 0 ? 0 : 10000
+                }
+              : {'enabled': false};
+          return http.Response(jsonEncode({'ok': true, 'data': data}), 200);
+        }));
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: ReceivedGiftHomeCard(api: api))));
+    await tester.pumpAndSettle();
+    expect(find.text('Вам подарили 10 000 ₸'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Активировать'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Открыть'));
+    await tester.pumpAndSettle();
+    expect(find.text('Посмотреть сертификат'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(ClipRRect), matching: find.byType(Image)),
+        findsOneWidget);
+    expect(activations, 0);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Активировать'));
+    await tester.pumpAndSettle();
+    expect(activations, 1);
+    expect(find.text('Посмотреть сертификат'), findsNothing);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(FilledButton, 'Активировать'), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, 'Открыть'), findsOneWidget);
+  });
+}
