@@ -32,6 +32,7 @@ export const openApiSpec = {
   },
   paths: {
     '/gifts/config': {get:{summary:'Доступность покупки подарочных сертификатов',responses:okError()}},
+    '/gifts/checkout-balance': {post:{...secured('Доступный подарочный баланс для оплаты'),responses:okError()}},
     '/gifts/my': {get:{...secured('Мои отправленные и полученные сертификаты'),responses:okError()}},
     '/gifts': {post:{...secured('Создать платёж за сертификат'),requestBody:jsonBody({amount:25000,recipientPhone:'+77000000000',idempotencyKey:'purchase-key'}),responses:okError()}},
     '/gifts/{id}/send': {post:{...secured('Отправить купленный сертификат зарегистрированному получателю'),parameters:[path('id')],responses:okError()}},

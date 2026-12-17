@@ -3299,7 +3299,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       actorKind:'bot',actorName:'MooonAI',customerId:result.payment?.customer_id,
       status, resolution: result.resolution, reviewReason: result.reviewReason, duplicate: result.duplicate,
     });
-    if (result.resolution !== 'matched' && result.reviewReason!=='superseded_kaspi_status') {
+    const deferReview=status==='invoice_sent' && result.reviewReason==='outside_invoice_window';
+    if (!deferReview && result.resolution !== 'matched' && result.reviewReason!=='superseded_kaspi_status') {
       const issues: Record<string,string> = {
         amount_mismatch: 'Сумма из MooonAI отличается от суммы счёта.',
         phone_mismatch: 'Номер из MooonAI отличается от номера, указанного в счёте.',

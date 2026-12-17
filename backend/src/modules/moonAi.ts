@@ -108,6 +108,26 @@ export async function notifyMoonInvoiceFailures(db:Database,notifications:Pick<N
   }
 }
 
+export async function notifyDelayedMoonInvoiceReviews(db:Database,notifications:Pick<NotificationService,'createAdminEvent'>) {
+  await db.atomic(async()=>{
+    const rows=(await db.query(`SELECT c.id,c.amount,p.id AS payment_id
+      FROM moon_ai_payment_callbacks c JOIN payments p
+        ON p.id=(c.payload->>'paymentId')::uuid
+       AND p.payload->'moonAiReview'->>'callbackId'=c.id::text
+      WHERE c.resolution<>'matched' AND c.payload->>'reviewDelayed'='true'
+        AND NOT (c.payload ? 'reviewAlertedAt')
+        AND c.received_at BETWEEN NOW()-INTERVAL '1 day' AND NOW()-INTERVAL '2 minutes'
+        AND p.status='invoice_requested' AND p.paid_at IS NULL
+      ORDER BY c.received_at LIMIT 20 FOR UPDATE OF p SKIP LOCKED`)).rows;
+    for(const row of rows){
+      await notifications.createAdminEvent({event:'new_payment',titleRu:'Kaspi: требуется сверка платежа',
+        bodyRu:`За 2 минуты подтверждение выставления счёта не удалось сопоставить с заявкой на ${Number(row.amount)} ₸.`,
+        targetType:'payment',targetId:row.payment_id,dedupeKey:`moon-match:${row.id}`});
+      await db.query("UPDATE moon_ai_payment_callbacks SET payload=payload||jsonb_build_object('reviewAlertedAt',NOW()) WHERE id=$1",[row.id]);
+    }
+  });
+}
+
 export async function processMoonOutbox(db: Database, send: typeof fetch=fetch, outboxId?:string) {
   if(!moonAiReady()) return {sent:0};
   const url=new URL(env.moonAiChannelUrl);
@@ -345,7 +365,10 @@ async function applyMoonPaymentStatus(db: Database, input: MoonPaymentStatusInpu
       paid_at=CASE WHEN $2='paid' THEN COALESCE($4::timestamptz,paid_at,NOW()) ELSE paid_at END,
       approval_source=CASE WHEN $2='paid' THEN 'moon_ai' ELSE approval_source END,
       approved_at=CASE WHEN $2='paid' THEN COALESCE($4::timestamptz,NOW()) ELSE approved_at END,
-      payload=payload || $5::jsonb,updated_at=NOW() WHERE id=$1 RETURNING *`,
+      payload=(CASE WHEN $2 IN ('invoice_requested','paid')
+        AND payload->'moonAiReview'->>'status'='invoice_sent'
+        AND payload->'moonAiReview'->>'reason'='outside_invoice_window'
+        THEN payload-'moonAiReview' ELSE payload END) || $5::jsonb,updated_at=NOW() WHERE id=$1 RETURNING *`,
       [p.id,input.status,input.externalId,input.eventTime,{moonAi:input.payload}])).rows[0];
     if(input.status==='cancelled')await applyKaspiCancellation(db,updated,input.eventTime);
     if(input.status==='paid') await tx.query("UPDATE moon_ai_outbox SET state='cancelled',failure_code='purchase_paid',finished_at=NOW() WHERE customer_id=$1 AND kind='abandoned_checkout' AND state='pending'",[p.customer_id]);
@@ -420,8 +443,10 @@ export async function matchMoonPaymentStatus(db: Database, input: {
         else reviewReason='outside_invoice_window';
       }
     }
+    const deferReview=input.status==='invoice_sent' && reviewReason==='outside_invoice_window';
     const payload = {phone, amount, status: input.status, dateTime: eventTime,
-      ...(paymentId ? {paymentId} : {}), ...(reviewReason ? {reviewReason} : {})};
+      ...(paymentId ? {paymentId} : {}), ...(reviewReason ? {reviewReason} : {}),
+      ...(deferReview ? {reviewDelayed:true} : {})};
     const callback = (await tx.query(`INSERT INTO moon_ai_payment_callbacks(fingerprint,phone,amount,status,event_time,payment_id,resolution,candidate_ids,payload)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [fingerprint, phone, amount, input.status, eventTime, resolution==='matched'?candidates[0].id:null, resolution, candidateIds, payload])).rows[0];
     if (resolution !== 'matched') {
