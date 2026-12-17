@@ -1711,6 +1711,10 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(deleted.house,'1');assert.equal(Number(deleted.area),100);assert.ok(deleted.address.includes('Тестовая'));
         assert.ok(deleted.package_names.includes('Пакет заказа'));
         await db.query("UPDATE catalog_packages SET name_ru='Изменённый тариф' WHERE id=$1",[pkg]);
+        await db.query("UPDATE customer_addresses SET area=110,verified_area=110 WHERE id=$1",[address]);
+        const verified=(await request('/admin/users/'+owner+'/purchases')).json.data.purchases.find((p:any)=>p.id===purchase);
+        assert.equal(Number(verified.current_verified_area),110);
+        assert.equal(Number(verified.purchased_address.area),100);
         await db.query("UPDATE customer_addresses SET house='2',area=200 WHERE id=$1",[address]);
         const purchaseHistory=await request('/admin/users/'+owner+'/purchases');
         assert.equal(purchaseHistory.status,200);
@@ -1719,6 +1723,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(saved.package_name,'Пакет заказа');
         assert.equal(saved.purchased_address.street,'Тестовая');assert.equal(saved.purchased_address.house,'1');
         assert.equal(Number(saved.purchased_address.area),100);assert.equal(saved.available_cleanings,4);
+        assert.equal(saved.current_verified_area,null);
         assert.equal(saved.payments.length,2);assert.equal(saved.orders.length,2);
         assert.ok(saved.payments.some((p:any)=>p.status==='paid'&&Number(p.amount)===800));
         assert.equal((await request('/admin/users/'+owner+'/purchases','GET',undefined,true)).status,403);

@@ -1870,7 +1870,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           'Этаж':'${address['floor'] ?? '—'}',
           'Домофон':'${address['intercom'] ?? '—'}',
           'Площадь при покупке':'${config['area'] ?? address['area'] ?? '—'} м²',
-          'Подтверждённая площадь':'${address['verified_area'] ?? '—'} м²',
+          'Подтверждено при покупке':address['verified_area']==null?'—':'${address['verified_area']} м²',
+          'Подтверждено сейчас':purchase['current_verified_area']==null?'—':'${purchase['current_verified_area']} м²',
           'Комментарий':'${address['access_comment'] ?? '—'}',
         }),
         for(final payment in payments)_detailSection('Платёж №${payment['numeric_id'] ?? payment['id']}',{
