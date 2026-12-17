@@ -4,6 +4,7 @@ import {NotificationService} from '../../modules/domainServices';
 import {cleanerAreaNorm,cleanerDailyAreaMaximum} from '../../modules/cleanerCapacity';
 import {Router} from 'express';
 import {auth} from '../../common/auth';
+import {idempotent,idempotentTransaction} from '../../common/idempotency';
 import {ApiError,asyncHandler,ok} from '../../common/api';
 import {Database} from '../../infrastructure/db/Database';
 
@@ -75,8 +76,12 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
  router.post('/admin/calendar/cleaners/:id/shift',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
   ok(res,await dispatchShift(db,notifications,req.user!.id,String(req.params.id),req.body));
  }));
- router.post('/admin/calendar/cleaners/:id/week',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
-  ok(res,await dispatchWeek(db,notifications,req.user!.id,String(req.params.id),req.body));
+ router.post('/admin/calendar/cleaners/:id/week',auth(['admin','superadmin']),(req,res,next)=>{
+  if (req.body?.preview === true) return next();
+  return idempotent(db,`admin_calendar_week:${req.params.id}`,{recoverPending:true})(req,res,next);
+ },asyncHandler(async(req,res)=>{
+  const save=()=>dispatchWeek(db,notifications,req.user!.id,String(req.params.id),req.body);
+  ok(res,await idempotentTransaction(db,req,save,200));
  }));
  router.post('/admin/calendar/work-schedules/:id/review',auth(['admin','superadmin']),asyncHandler(async(req,res)=>{
   ok(res,await reviewDispatchSchedule(db,notifications,req.user!.id,String(req.params.id),req.body));
