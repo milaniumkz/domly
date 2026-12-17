@@ -3492,6 +3492,13 @@
     ]
   },
   {
+    "key": "t_5b1fe878c65c136f",
+    "source": "Доплата после подтверждения площади",
+    "locations": [
+      "lib/screens/client/payment_history_screen.dart"
+    ]
+  },
+  {
     "key": "t_f33aa70ee2d83b75",
     "source": "Допов: {p0}",
     "locations": [
@@ -4528,6 +4535,13 @@
     "locations": [
       "lib/screens/cleaner/cleaner_dashboard_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_58aaf956a5f4a88f",
+    "source": "Запрос отправлен. Проверьте счета в Kaspi.kz.",
+    "locations": [
+      "lib/screens/client/payment_history_screen.dart"
     ]
   },
   {
@@ -8168,6 +8182,7 @@
     "key": "t_c0885d0fc7286090",
     "source": "Оплатить",
     "locations": [
+      "lib/screens/client/payment_history_screen.dart",
       "lib/ui/customer_home_reference.dart"
     ]
   },
