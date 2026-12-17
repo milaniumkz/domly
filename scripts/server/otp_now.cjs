@@ -23,8 +23,8 @@ async function main(){
     ].find(([,rule])=>rule.test(body))?.[0];
     let summary=null;
     if(!r.ok){
-      const parsed=JSON.parse(body||'{}');
-      summary=String(parsed.message??parsed.error??parsed.errorMessage??'')
+      let parsed={}; try{parsed=JSON.parse(body||'{}');}catch{}
+      summary=String(parsed.message??parsed.error??parsed.errorMessage??body.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim())
         .replaceAll(e.GREEN_API_TOKEN,'[credential]').replace(/https?:\/\/\S+|[a-zA-Z0-9_-]{18,}|\d{4,}/g,'[redacted]').slice(0,180);
     }
     return {http:r.status,data:r.ok?JSON.parse(body):null,reason:reason??null,summary};
@@ -40,6 +40,11 @@ async function main(){
     result.settings={http:alt.http,reason:alt.reason,summary:alt.summary};
     const legacy=await request('getStateInstance','https://api.green-api.com/waInstance'+e.GREEN_API_INSTANCE_ID);
     result.global={http:legacy.http,state:legacy.data?.stateInstance??null,summary:legacy.summary};
+    const prefix=String(e.GREEN_API_INSTANCE_ID).slice(0,4);
+    if(/^\d{4}$/.test(prefix)&&prefix!=='7700'){
+      const regional=await request('getStateInstance','https://'+prefix+'.api.greenapi.com/waInstance'+e.GREEN_API_INSTANCE_ID);
+      result.regional={http:regional.http,state:regional.data?.stateInstance??null,summary:regional.summary};
+    }
    }
   }
   console.log('OTP_HEALTH='+JSON.stringify(result));
