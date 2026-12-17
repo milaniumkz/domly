@@ -2735,6 +2735,39 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
       }
     });
+    await t.test('approval bills the original tariff difference once and exposes it to the customer',async()=>{
+      const address=randomUUID(),check=randomUUID(),catalog=randomUUID(),packageId=randomUUID(),purchase=randomUUID();
+      const quote={area:60,monthlyPrice:7200,pricingSnapshot:{basePrice:0,pricePerM2:120,cleaningCount:1,discountRate:0,referralDiscountPercent:0}};
+      try {
+        await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Repricing Test','1',60)",[address,customer]);
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price,price_per_m2) VALUES($1,'Repricing Test',1,1,0,999)",[catalog]);
+        await db.query("INSERT INTO customer_packages(id,customer_id,address_id,package_id,total_cleanings,available_cleanings,status,purchase_config) VALUES($1,$2,$3,$4,1,1,'active',$5)",[packageId,customer,address,catalog,quote]);
+        await db.query("INSERT INTO payments(id,customer_id,customer_package_id,provider,status,amount) VALUES($1,$2,$3,'kaspi','paid',7200)",[purchase,customer,packageId]);
+        await db.query('UPDATE customer_packages SET purchase_payment_id=$2 WHERE id=$1',[packageId,purchase]);
+        await db.query("INSERT INTO quality_check_requests(id,customer_id,address_id,requested_area) VALUES($1,$2,$3,70)",[check,customer,address]);
+        const approval=await request('/admin/quality-checks/'+check,'PATCH',{status:'approved',approvedArea:70,recalculationAmount:0});
+        assert.equal(approval.status,200,JSON.stringify(approval.json));
+        const repeat=await request('/admin/quality-checks/'+check+'/approve','POST',{approvedArea:70,recalculationAmount:1});
+        assert.equal(repeat.status,200);
+        const history=await request('/payments/my','GET',undefined,true);
+        const topups=history.json.data.filter((p:any)=>p.payload.originalPaymentId===purchase);
+        assert.equal(topups.length,1);
+        assert.equal(Number(topups[0].amount),1200);
+        assert.equal(topups[0].status,'pending');
+        const notices=await request('/notifications','GET',undefined,true);
+        assert.equal(notices.json.data.filter((n:any)=>n.target_id===topups[0].id && n.target_type==='area_recalculation_payment').length,1);
+        assert.equal(Number((await db.query('SELECT amount FROM payments WHERE id=$1',[purchase])).rows[0].amount),7200);
+      } finally {
+        await db.query("DELETE FROM notifications WHERE dedupe_key IN (SELECT 'area-topup:'||id::text FROM payments WHERE payload->>'originalPaymentId'=$1)",[purchase]);
+        await db.query('DELETE FROM area_package_adjustments WHERE customer_package_id=$1',[packageId]);
+        await db.query("UPDATE customer_packages SET purchase_payment_id=NULL WHERE id=$1",[packageId]);
+        await db.query("DELETE FROM payments WHERE id=$1::uuid OR payload->>'originalPaymentId'=$1::text",[purchase]);
+        await db.query('DELETE FROM quality_check_requests WHERE id=$1',[check]);
+        await db.query('DELETE FROM customer_packages WHERE id=$1',[packageId]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[catalog]);
+        await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
+      }
+    });
     await t.test('dispatched order reaches cleaner and acceptance keeps it in cleaner orders',async()=>{
       const order=randomUUID();
       const token=signAccessToken({id:cleaner,role:'cleaner',phone:'fixture'});
