@@ -6,6 +6,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../services/backend_api_service.dart';
 import '../utils/admin_calendar_data.dart';
 import '../utils/user_error_message.dart';
@@ -166,8 +167,13 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
     try {
       dynamic result;
       if (allowedPost) {
-        result = await BackendApiService.instance.postMap(path,
-            body: Map<String, dynamic>.from(data['body'] as Map? ?? {}));
+        final body = Map<String, dynamic>.from(data['body'] as Map? ?? {});
+        if (path.endsWith('/week') &&
+            (body['preview'] == true || body['idempotencyKey'] is String)) {
+          result = await _saveWeekWithRetry(path, body);
+        } else {
+          result = await BackendApiService.instance.postMap(path, body: body);
+        }
         BackendApiService.instance.dataRevision.value++;
       } else {
         final query =
@@ -189,6 +195,31 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
           'requestId': data['requestId'],
           'error': UserErrorMessage.message(error)
         });
+    }
+  }
+
+  Future<Map<String, dynamic>> _saveWeekWithRetry(
+      String path, Map<String, dynamic> body) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await BackendApiService.instance
+            .postMap(path, body: body)
+            .timeout(const Duration(seconds: 15));
+      } catch (error) {
+        final temporary = error is http.ClientException ||
+            error is TimeoutException ||
+            (error is BackendApiException &&
+                const {502, 503, 504}.contains(error.statusCode));
+        if (!temporary) rethrow;
+        if (attempt > 0 || !mounted) {
+          throw const BackendApiException(
+            code: 'schedule_connection_lost',
+            message: 'Связь прервалась. Повторите запрос: введённый график сохранён в форме.',
+            statusCode: 503,
+          );
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
     }
   }
 

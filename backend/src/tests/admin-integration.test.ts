@@ -187,7 +187,10 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal((await db.query('SELECT count(*)::int AS n FROM cleaner_working_days WHERE cleaner_id=$1',[worker])).rows[0].n,7);
         const body={days:changed,expectedRevision:check.json.data.revision};
         assert.equal((await request(path,'POST',body)).status,409);
-        const save=await request(path,'POST',{...body,override:true,reason:'Согласован выходной, заказ будет передан'});assert.equal(save.status,200,JSON.stringify(save.json));
+        const saveBody={...body,override:true,reason:'Согласован выходной, заказ будет передан',idempotencyKey:randomUUID()};
+        const save=await request(path,'POST',saveBody);assert.equal(save.status,200,JSON.stringify(save.json));
+        const replay=await request(path,'POST',saveBody);
+        assert.equal(replay.status,200);assert.deepEqual(replay.json,save.json);
         const saved=(await db.query('SELECT work_date::text AS day,start_time::text,request_id FROM cleaner_working_days WHERE cleaner_id=$1 ORDER BY work_date',[worker])).rows;
         assert.equal(saved.length,6);assert.ok(saved.every(r=>r.day!==dates[1]&&r.start_time==='10:30:00'));assert.equal(new Set(saved.map(r=>r.request_id)).size,1);
         assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[order])).rows[0].cleaner_id,worker);
