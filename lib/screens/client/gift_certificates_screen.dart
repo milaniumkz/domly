@@ -9,6 +9,8 @@ import 'package:share_plus/share_plus.dart';
 import '../../localization/translation_controller.dart';
 import '../../services/backend_api_service.dart';
 import '../../services/firestore_data_service.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/domly_palette.dart';
 import '../../ui/domly_ui.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
 import 'online_payment_view.dart';
@@ -88,71 +90,54 @@ class GiftEntryButton extends StatelessWidget {
                 label: 'Подарить уборку',
                 onPressed: open),
           );
+        final range = 'От {p0} до {p1}'.tr(params: {
+          'p0': _amount(config['minAmount'] ?? 1),
+          'p1': _amount(config['maxAmount'] ?? 1000000),
+        });
         return Card(
           margin: const EdgeInsets.only(bottom: 12),
-          color: const Color(0xffd8ead7),
+          color: _giftForest,
           elevation: 0,
           clipBehavior: Clip.antiAlias,
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ExcludeSemantics(
-                      child: Image.asset(
-                        'assets/seasonal/ornaments.webp',
-                        width: 48,
-                        height: 38,
-                        fit: BoxFit.contain,
-                      ),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: InkWell(
+            onTap: open,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(
+                children: [
+                  ExcludeSemantics(
+                    child: Image.asset(
+                      'assets/seasonal/gift_box.webp',
+                      width: 45,
+                      height: 45,
+                      fit: BoxFit.contain,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: Column(
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          config['title'] as String? ??
-                              'Подарите близким уборку',
+                          config['title'] as String? ?? 'Подарите уборку'.tr(),
                           style: const TextStyle(
-                            fontSize: 19,
+                            color: Colors.white,
+                            fontSize: 16,
                             fontWeight: FontWeight.w800,
-                            color: _giftForest,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'От {p0} до {p1}'.tr(params: {
-                            'p0': _amount(config['minAmount'] ?? 1),
-                            'p1': _amount(config['maxAmount'] ?? 1000000),
-                          }),
-                          style: const TextStyle(color: _giftForest),
-                        ),
-                      ],
-                    )),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Center(
-                  child: FilledButton(
-                    style: _giftGoldButtonStyle,
-                    onPressed: open,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: Text('Выбрать сумму'.tr())),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.chevron_right, size: 20),
+                        const SizedBox(height: 2),
+                        Text(range, style: const TextStyle(color: _giftCream)),
                       ],
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right,
+                      color: AppTheme.primaryTerracotta),
+                ],
+              ),
             ),
           ),
         );
@@ -741,97 +726,101 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Подарочные сертификаты'), actions: [
-          IconButton(
-              onPressed: _busy ? null : () => _run(_reload),
-              icon: const Icon(Icons.refresh),
-              tooltip: 'Обновить')
-        ]),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (_error != null) Text(_error!),
-                  if (_enabled) ...[
-                    TextField(
-                        controller: _phoneInput,
-                        keyboardType: TextInputType.phone,
-                        autofillHints: const [AutofillHints.telephoneNumber],
-                        inputFormatters: const [GiftRecipientPhoneFormatter()],
-                        decoration: const InputDecoration(
-                          labelText: 'Номер получателя',
-                          prefixIcon: Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 12),
-                            child: Text('+7'),
-                          ),
-                          prefixIconConstraints: BoxConstraints(),
-                        )),
-                    const SizedBox(height: 8),
-                    TextField(
-                        controller: _amountInput,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(7)
-                        ],
-                        decoration: InputDecoration(labelText: _amountRange)),
-                    const SizedBox(height: 8),
-                    Text(_purchaseHint),
-                    const SizedBox(height: 12),
-                    AnimatedBuilder(
-                      animation: _previewFields,
-                      builder: (context, _) {
-                        final amount = int.tryParse(_amountInput.text);
-                        final showAmount = amount != null &&
-                            amount >= _minAmount &&
-                            amount <= _maxAmount;
-                        return _GiftCover(
-                          amount: showAmount ? amount : null,
-                          recipientPhone: _phoneInput.text.isEmpty
-                              ? '+7 XXX XXX XX XX'
-                              : '+7${_phoneInput.text}',
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                        onPressed: _busy ? null : () => _run(_purchase),
-                        child: const Text('Создать сертификат')),
-                  ],
-                  if (_items('received').isNotEmpty ||
-                      (_gifts['balance'] as num? ?? 0) > 0)
-                    ListTile(
-                        title: const Text('Подарочный баланс'),
-                        trailing: Text(_amount(_gifts['balance'])),
-                        subtitle: const Text(
-                            'Применяется при оплате уборки и допуслуг')),
-                  for (final gift in _items('received'))
-                    Card(
-                        child: ListTile(
-                      title: Text('Вам подарили ${_amount(gift['amount'])}'),
-                      subtitle: Text(gift['redeemed_at'] == null
-                          ? 'Готов к активации'
-                          : 'Активирован'),
-                      onTap: () => _showGift(gift),
-                      trailing: gift['redeemed_at'] != null
-                          ? IconButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _run(() => _download(gift['id'])),
-                              icon: const Icon(Icons.download),
-                              tooltip: 'Скачать сертификат')
-                          : TextButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _run(() => _redeem(gift)),
-                              child: const Text('Активировать')),
-                    )),
-                  for (final gift in _items('sent')) _sentGift(gift),
+  Widget build(BuildContext context) {
+    TranslationScope.watch(context);
+    return Scaffold(
+      appBar: AppBar(title: Text('Выбрать подарок'.tr()), actions: [
+        IconButton(
+            onPressed: _busy ? null : () => _run(_reload),
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Обновить')
+      ]),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (_error != null) Text(_error!),
+                if (_enabled) ...[
+                  const _GiftPurchaseGuide(),
+                  const SizedBox(height: 16),
+                  TextField(
+                      controller: _phoneInput,
+                      keyboardType: TextInputType.phone,
+                      autofillHints: const [AutofillHints.telephoneNumber],
+                      inputFormatters: const [GiftRecipientPhoneFormatter()],
+                      decoration: const InputDecoration(
+                        labelText: 'Номер получателя',
+                        prefixIcon: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text('+7'),
+                        ),
+                        prefixIconConstraints: BoxConstraints(),
+                      )),
+                  const SizedBox(height: 8),
+                  TextField(
+                      controller: _amountInput,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(7)
+                      ],
+                      decoration: InputDecoration(labelText: _amountRange)),
+                  const SizedBox(height: 8),
+                  Text(_purchaseHint),
+                  const SizedBox(height: 12),
+                  AnimatedBuilder(
+                    animation: _previewFields,
+                    builder: (context, _) {
+                      final amount = int.tryParse(_amountInput.text);
+                      final showAmount = amount != null &&
+                          amount >= _minAmount &&
+                          amount <= _maxAmount;
+                      return _GiftCover(
+                        amount: showAmount ? amount : null,
+                        recipientPhone: _phoneInput.text.isEmpty
+                            ? '+7 XXX XXX XX XX'
+                            : '+7${_phoneInput.text}',
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                      onPressed: _busy ? null : () => _run(_purchase),
+                      child: const Text('Создать сертификат')),
                 ],
-              ),
-      );
+                if (_items('received').isNotEmpty ||
+                    (_gifts['balance'] as num? ?? 0) > 0)
+                  ListTile(
+                      title: const Text('Подарочный баланс'),
+                      trailing: Text(_amount(_gifts['balance'])),
+                      subtitle: const Text(
+                          'Применяется при оплате уборки и допуслуг')),
+                for (final gift in _items('received'))
+                  Card(
+                      child: ListTile(
+                    title: Text('Вам подарили ${_amount(gift['amount'])}'),
+                    subtitle: Text(gift['redeemed_at'] == null
+                        ? 'Готов к активации'
+                        : 'Активирован'),
+                    onTap: () => _showGift(gift),
+                    trailing: gift['redeemed_at'] != null
+                        ? IconButton(
+                            onPressed: _busy
+                                ? null
+                                : () => _run(() => _download(gift['id'])),
+                            icon: const Icon(Icons.download),
+                            tooltip: 'Скачать сертификат')
+                        : TextButton(
+                            onPressed:
+                                _busy ? null : () => _run(() => _redeem(gift)),
+                            child: const Text('Активировать')),
+                  )),
+                for (final gift in _items('sent')) _sentGift(gift),
+              ],
+            ),
+    );
+  }
 
   Widget _sentGift(Map<String, dynamic> gift) {
     final id = gift['id'];
@@ -904,6 +893,54 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
         ]),
       ]),
     ));
+  }
+}
+
+class _GiftPurchaseGuide extends StatelessWidget {
+  const _GiftPurchaseGuide();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: DomlyPalette.surface(const Color(0xfffbf6e9)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Как работает сертификат'.tr(),
+              style: Theme.of(context)
+                  .textTheme
+                  .titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          Text('Вы дарите сумму, а близкий сам выбирает, на что её потратить.'
+              .tr()),
+          const SizedBox(height: 8),
+          for (final label in [
+            'Разовая уборка или несколько уборок',
+            'Один или несколько пакетов',
+            'Дополнительные услуги',
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.check_circle,
+                      size: 17, color: AppTheme.primaryGreen),
+                  const SizedBox(width: 7),
+                  Expanded(child: Text(label.tr())),
+                ],
+              ),
+            ),
+          const Divider(),
+          Text('Баланс можно тратить частями.'.tr()),
+        ],
+      ),
+    );
   }
 }
 

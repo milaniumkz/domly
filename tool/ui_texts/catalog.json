@@ -1002,6 +1002,13 @@
     ]
   },
   {
+    "key": "t_fdb580d54def7f8c",
+    "source": "Баланс можно тратить частями.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_7f7dccd3cc050d9d",
     "source": "Баланс, начисления и выводы",
     "locations": [
@@ -1977,6 +1984,13 @@
     ]
   },
   {
+    "key": "t_8bc981257d48c6d3",
+    "source": "Вы дарите сумму, а близкий сам выбирает, на что её потратить.",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_49ed5fc7f4246666",
     "source": "Вы действительно хотите отменить эту уборку? После отмены она вернется в доступные уборки пакета, и вы сможете выбрать другую дату и время.",
     "locations": [
@@ -2395,17 +2409,17 @@
     ]
   },
   {
+    "key": "t_ac9ed260b57802c2",
+    "source": "Выбрать подарок",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_743988cb4dec9656",
     "source": "Выбрать районы",
     "locations": [
       "lib/screens/cleaner/cleaner_service_area_notice.dart"
-    ]
-  },
-  {
-    "key": "t_76acaf18211743dd",
-    "source": "Выбрать сумму",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -3511,6 +3525,7 @@
     "locations": [
       "lib/screens/client/calculator_screen.dart",
       "lib/screens/client/client_home_screen.dart",
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/services/app_config_service.dart"
     ]
@@ -5230,6 +5245,13 @@
     "locations": [
       "lib/screens/client/bonus_screen.dart",
       "lib/services/firestore_data_service.dart"
+    ]
+  },
+  {
+    "key": "t_cb4c390a1ace884d",
+    "source": "Как работает сертификат",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -7800,6 +7822,13 @@
     ]
   },
   {
+    "key": "t_21010fe65d289394",
+    "source": "Один или несколько пакетов",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
     "key": "t_0a0f150905b0b081",
     "source": "Одобрен",
     "locations": [
@@ -9440,17 +9469,17 @@
     ]
   },
   {
-    "key": "t_f28c14c013bd08b0",
-    "source": "Подарите близким уборку",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
     "key": "t_ebbbc22e8766e8df",
     "source": "Подарите друзьям чистый дом",
     "locations": [
       "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
+    "key": "t_8707ffd2a9fab254",
+    "source": "Подарите уборку",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -9470,13 +9499,6 @@
   {
     "key": "t_13fffa98e669c635",
     "source": "Подарок на уборку и дополнительные услуги в DomLY",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
-    "key": "t_8af8c22876bd131e",
-    "source": "Подарочные сертификаты",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
     ]
@@ -10968,6 +10990,13 @@
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/package_selection_screen.dart",
       "lib/services/firestore_data_service.dart"
+    ]
+  },
+  {
+    "key": "t_9b4019ce4ec5eeab",
+    "source": "Разовая уборка или несколько уборок",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
