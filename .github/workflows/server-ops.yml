@@ -5,13 +5,13 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: github.ref == 'refs/heads/ops/gift-whatsapp-template'
+    if: github.ref == 'refs/heads/ops/new-year-whatsapp-template'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Submit certificate notification template for moderation
+      - name: Submit the New Year template for moderation
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -25,4 +25,4 @@ jobs:
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/gift_whatsapp_template.cjs
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/new_year_whatsapp_template.cjs
