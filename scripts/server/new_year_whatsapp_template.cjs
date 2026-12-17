@@ -28,7 +28,6 @@ async function main(){
  const findTemplate=async()=> (await request('GET')).templates?.find(row=>row.name===name&&row.language==='ru');
  let saved=await findTemplate();
  if(!saved) throw Error('Registered New Year template is missing');
- if(saved.components?.body?.text!==text) throw Error('Registered template text has changed');
  if(saved.status==='PENDING') {
    await request('POST',{},'/refresh-statuses');
    saved=await findTemplate();
