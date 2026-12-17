@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: github.ref == 'refs/heads/ops/area-payment-check'
+    if: github.ref == 'refs/heads/ops/area-payment-preflight'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 12
