@@ -1,17 +1,17 @@
-name: Scoped checkout diagnostics
+name: Calendar save diagnostics
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   audit:
-    if: github.ref == 'refs/heads/ops/scoped-checkout-status'
+    if: github.ref == 'refs/heads/ops/calendar-week-diagnostics'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Audit payment without modifying the database
+      - name: Audit calendar saves without modifying the database
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -25,4 +25,4 @@ jobs:
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/bcc_backlog_audit.cjs
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/calendar_week_audit.cjs
