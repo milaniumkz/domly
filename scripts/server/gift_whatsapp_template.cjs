@@ -17,7 +17,7 @@ async function main(){
  const list=await request('GET');
  let template=(list.templates??[]).find(row=>row.name===name&&row.language==='ru');
  if(template?.status==='PENDING') {
-   await request('POST',undefined,'/refresh-statuses');
+   await request('POST',{},'/refresh-statuses');
    template=(await request('GET')).templates?.find(row=>row.name===name&&row.language==='ru') ?? template;
  }
  if(!template) template=await request('POST',{name,language:'ru',category:'UTILITY',components:{body:{text,parameters:[
