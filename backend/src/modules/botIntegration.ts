@@ -74,9 +74,11 @@ async function requestForCustomer(tx:Queryable,input:any,userId:string) {
 function money(n:number){return Math.round(n*100)/100;}
 export function areaQuote(snapshot:any,area:number) {
   const base=Math.round((snapshot.basePrice+snapshot.pricePerM2*area)*snapshot.cleaningCount);
-  const addonTotal=(snapshot.addons??[]).reduce((sum:number,a:any)=>sum+Math.round(a.unitPrice*(['per_m2','per_sqm'].includes(a.pricingType)?area:1)*a.quantity*(a.pricingType==='per_visit'?snapshot.cleaningCount:1)),0);
+  const addonTotal=(snapshot.addons??[]).filter((a:any)=>!a.separate).reduce((sum:number,a:any)=>sum+Math.round(a.unitPrice*(['per_m2','per_sqm'].includes(a.pricingType)?area:1)*a.quantity*(a.pricingType==='per_visit'?snapshot.cleaningCount:1)),0);
   const discount=Math.round(base*snapshot.discountRate);
-  return Math.max(0,base+addonTotal-discount-Math.round((base+addonTotal-discount)*snapshot.referralDiscountPercent/100));
+  const afterDiscount=base+addonTotal-discount;
+  const afterTier=afterDiscount-Math.round(afterDiscount*Number(snapshot.tierDiscountPercent??0)/100);
+  return Math.max(0,afterTier-Math.round(afterTier*snapshot.referralDiscountPercent/100));
 }
 async function recalculate(tx:Queryable,userId:string,q:any,address:any,area:number,eventId:string) {
   const packages=(await tx.query(`SELECT cp.*,p.amount AS paid_cash,p.bonus_amount AS paid_bonus,p.status AS purchase_status

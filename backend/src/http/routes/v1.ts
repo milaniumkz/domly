@@ -43,6 +43,7 @@ import {validatePromotionBody} from '../../modules/promotionValidation';
 import {saveOrderReview} from '../../modules/orderReviews';
 import {canonicalMediaUrl, httpsMediaUrl, mediaLinksMiddleware, verifyMediaLink, storageKey} from '../../modules/mediaLinks';
 import { transitionOrder, releaseCleanerAssignment } from '../../modules/orderLifecycle';
+import {createAreaTopups,notifyAreaTopups} from '../../modules/areaTopups';
 import {confirmArea,explainAreaReviewError} from '../../modules/areaVerification';
 import { verifyCleaner } from '../../modules/cleanerVerification';
 import { qualifyReferral, referralDiscount } from '../../modules/referrals';
@@ -799,12 +800,13 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       [req.params.id],
     )).rows);
     if (!user) throw new ApiError(404, 'not_found', 'Клиент не найден.');
-    const address = await deps.db.transaction(async client=>{
+    const {address,topups} = await deps.db.transaction(async client=>{
       const address=await confirmArea(client,String(req.params.id),null,area);
       if (!address) throw new ApiError(404,'address_not_found','У клиента не заполнен адрес.');
-      return address;
+      return {address,topups:await createAreaTopups(client,String(req.params.id),address,area)};
     });
-    await deps.notifications.create({
+    await notifyAreaTopups(deps.notifications,String(req.params.id),area,topups);
+    if (!topups.length) await deps.notifications.create({
       userId: String(req.params.id),
       titleRu: 'Площадь подтверждена',
       bodyRu: `Подтверждённая площадь квартиры: ${area} м².`,
@@ -3990,7 +3992,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     if (!updates.length) throw new ApiError(400, 'empty_update', 'Нет данных для обновления проверки площади.');
     values.push(req.user!.id);
     const adminParam = values.length;
-    const row = await deps.db.transaction(async client=>{
+    const {row,topups} = await deps.db.transaction(async client=>{
     const previous=(await client.query('SELECT * FROM quality_check_requests WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];
     if(previous && ['rejected','cancelled'].includes(previous.status) && (req.body.status||req.body.reviewStatus)) {
       throw new ApiError(409,'quality_check_closed','Заявка закрыта. Клиент должен загрузить новый документ.');
@@ -4002,56 +4004,51 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       values,
     )).rows);
     if (!updated) throw new ApiError(404, 'not_found', 'Заявка проверки площади не найдена.');
-    if (updated.status==='approved') {
+    if (updated.status==='approved' && updates.some(field=>/^(status|approved_area)=/.test(field))) {
       const area=Number(updated.approved_area??updated.requested_area);
-      await confirmArea(client,updated.customer_id,updated.address_id,area);
-      await client.query('UPDATE quality_check_requests SET approved_area=$2 WHERE id=$1',[updated.id,area]);
+      const address=await confirmArea(client,updated.customer_id,updated.address_id,area);
+      const topups=await createAreaTopups(client,updated.customer_id,address,area,updated.id);
+      updated.recalculation_amount=topups.reduce((sum,p)=>sum+p.amount,0);
+      await client.query('UPDATE quality_check_requests SET approved_area=$2,recalculation_amount=$3 WHERE id=$1',[updated.id,area,updated.recalculation_amount]);
       updated.approved_area=area;
+      return {row:updated,topups};
     }
-    return updated;
+    return {row:updated,topups:[]};
     }).catch(error=>explainAreaReviewError(deps.db,String(req.params.id),error));
+    await notifyAreaTopups(deps.notifications,row.customer_id,Number(row.approved_area),topups);
     await recordAudit('quality_check.updated', 'quality_check', String(req.params.id), { fields: Object.keys(req.body) }, req.user?.id);
     ok(res, row);
   }));
 
   router.post('/admin/quality-checks/:id/approve', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
-    const approval = await deps.db.transaction(async client=>{
+    const {row,topups,changed} = await deps.db.transaction(async client=>{
       const current=first<any>((await client.query('SELECT * FROM quality_check_requests WHERE id=$1 FOR UPDATE',[req.params.id])).rows);
       if (!current) throw new ApiError(404,'not_found','Заявка проверки площади не найдена.');
       if (['rejected','cancelled'].includes(current.status)) throw new ApiError(409,'quality_check_closed','Заявка закрыта. Клиент должен загрузить новый документ.');
       const area=Number(req.body.approvedArea??current.approved_area??current.requested_area);
-      if (current.status === 'approved' && Number(current.approved_area) === area) return {row:current, changed:false};
-      await confirmArea(client,current.customer_id,current.address_id,area);
-      const row=first<any>((await client.query(`UPDATE quality_check_requests SET status='approved',approved_area=$2,admin_id=$3,recalculation_amount=COALESCE($4,0),updated_at=NOW() WHERE id=$1 RETURNING *`,[req.params.id,area,req.user!.id,req.body.recalculationAmount??0])).rows)!;
-      return {row, changed:true};
+      const changed=current.status!=='approved'||Number(current.approved_area)!==area;
+      const address=changed
+        ? await confirmArea(client,current.customer_id,current.address_id,area)
+        : first<any>((await client.query(`SELECT a.* FROM customer_addresses a
+           JOIN app_users u ON u.id=a.user_id WHERE a.id=$1 AND a.user_id=$2 AND a.verified_area=$3
+           FOR UPDATE OF u,a`,[current.address_id,current.customer_id,area])).rows);
+      const topups=await createAreaTopups(client,current.customer_id,address,area,current.id);
+      const amount=topups.reduce((sum,p)=>sum+p.amount,0);
+      if (!changed && (!amount || Number(current.recalculation_amount)===amount)) return {row:current,topups,changed};
+      const row=first<any>((await client.query(`UPDATE quality_check_requests
+        SET status='approved',approved_area=$2,admin_id=$3,recalculation_amount=$4,updated_at=NOW()
+        WHERE id=$1 RETURNING *`,[req.params.id,area,req.user!.id,amount])).rows)!;
+      return {row,topups,changed};
     }).catch(error=>explainAreaReviewError(deps.db,String(req.params.id),error));
-    const row=approval.row;
-    if (approval.changed) await deps.notifications.create({
+    await notifyAreaTopups(deps.notifications,row.customer_id,Number(row.approved_area),topups);
+    if (changed && !topups.length) await deps.notifications.create({
       userId: row.customer_id,
-      titleRu: Number(req.body.recalculationAmount ?? 0) > 0 ? 'Перерасчёт площади' : 'Площадь подтверждена',
-      bodyRu: Number(req.body.recalculationAmount ?? 0) > 0
-        ? `После проверки площади сформирована доплата ${req.body.recalculationAmount} ₸.`
-        : 'Площадь квартиры подтверждена.',
-      targetType: Number(req.body.recalculationAmount ?? 0) > 0 ? 'payments' : 'quality_check',
+      titleRu: 'Площадь подтверждена',
+      bodyRu: 'Площадь квартиры подтверждена.',
+      targetType: 'quality_check',
       targetId: row.id,
     });
-    if (Number(req.body.recalculationAmount ?? 0) > 0) {
-      const address = row.address_id
-        ? first<{ city: string; settlement: string | null; street: string; house: string; apartment: string | null }>((await deps.db.query(
-          `SELECT city, settlement, street, house, apartment FROM customer_addresses WHERE id=$1`,
-          [row.address_id],
-        )).rows)
-        : null;
-      const payment = await deps.payments.createPayment({
-        customerId: row.customer_id,
-        amount: Number(req.body.recalculationAmount),
-        provider: 'kaspi',
-        payload: { kind: 'area_recalculation', qualityCheckId: row.id, mInfo: formatPaymentAddress(address) },
-      });
-      ok(res, { qualityCheck: row, payment });
-      return;
-    }
-    ok(res, row);
+    ok(res,row);
   }));
 
   router.get('/notifications', auth(), asyncHandler(async (req, res) => {

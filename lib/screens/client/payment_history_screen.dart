@@ -2,10 +2,10 @@ import '../../theme/domly_palette.dart';
 import '../../utils/backend_compat.dart';
 import 'package:flutter/material.dart';
 
+import '../../services/backend_api_service.dart';
 import '../../services/firestore_data_service.dart';
 import '../../ui/domly_ui.dart';
 import '../../utils/order_display.dart';
-import '../../localization/translation_controller.dart';
 
 class PaymentHistoryScreen extends StatefulWidget {
   const PaymentHistoryScreen({super.key, this.payments});
@@ -64,10 +64,14 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
                   }
 
                   final payments = List<Map<String, dynamic>>.from(
-                      paymentsSnap.data ?? const [])
-                    ..sort(
-                      (a, b) => _paymentDate(b).compareTo(_paymentDate(a)),
-                    );
+                    paymentsSnap.data ?? const [],
+                  )..sort((a, b) {
+                      final due = _areaTopupPriority(a)
+                          .compareTo(_areaTopupPriority(b));
+                      return due == 0
+                          ? _paymentDate(b).compareTo(_paymentDate(a))
+                          : due;
+                    });
 
                   return SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(15, 0, 15, 120),
@@ -106,7 +110,10 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
                           ...payments.map(
                             (order) => Padding(
                               padding: const EdgeInsets.only(bottom: 12),
-                              child: _PaymentHistoryCard(order: order),
+                              child: _PaymentHistoryCard(
+                                key: ValueKey(order['id']),
+                                order: order,
+                              ),
                             ),
                           ),
                         ],
@@ -121,6 +128,13 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
       ),
     );
   }
+
+  static int _areaTopupPriority(Map<String, dynamic> payment) =>
+      payment['type'] == 'area_recalculation' &&
+              {'pending', 'invoice_requested'}
+                  .contains(payment['paymentStatus'])
+          ? 0
+          : 1;
 
   static DateTime _paymentDate(Map<String, dynamic> order) {
     final value = order['paidAt'] ?? order['createdAt'] ?? order['date'];
@@ -210,7 +224,7 @@ class _PaymentHistoryHeader extends StatelessWidget {
         gradient: LinearGradient(
           colors: [
             DomlyPalette.surface(Color(0xFF439F73)),
-            DomlyPalette.surface(Color(0xFF80D4B0))
+            DomlyPalette.surface(Color(0xFF80D4B0)),
           ],
         ),
         borderRadius: BorderRadius.circular(28),
@@ -225,8 +239,9 @@ class _PaymentHistoryHeader extends StatelessWidget {
               width: 120,
               height: 120,
               decoration: BoxDecoration(
-                color:
-                    DomlyPalette.surface(Colors.white.withValues(alpha: 0.08)),
+                color: DomlyPalette.surface(
+                  Colors.white.withValues(alpha: 0.08),
+                ),
                 shape: BoxShape.circle,
               ),
             ),
@@ -238,8 +253,9 @@ class _PaymentHistoryHeader extends StatelessWidget {
               width: 138,
               height: 138,
               decoration: BoxDecoration(
-                color:
-                    DomlyPalette.surface(Colors.white.withValues(alpha: 0.08)),
+                color: DomlyPalette.surface(
+                  Colors.white.withValues(alpha: 0.08),
+                ),
                 shape: BoxShape.circle,
               ),
             ),
@@ -301,35 +317,82 @@ class _PaymentHistoryHeader extends StatelessWidget {
   }
 }
 
-class _PaymentHistoryCard extends StatelessWidget {
-  const _PaymentHistoryCard({required this.order});
+class _PaymentHistoryCard extends StatefulWidget {
+  const _PaymentHistoryCard({required this.order, super.key});
 
   final Map<String, dynamic> order;
+
+  @override
+  State<_PaymentHistoryCard> createState() => _PaymentHistoryCardState();
+}
+
+class _PaymentHistoryCardState extends State<_PaymentHistoryCard> {
+  bool _sending = false;
+  bool _requested = false;
+
+  Future<void> _pay() async {
+    final payment = widget.order;
+    setState(() => _sending = true);
+    try {
+      await BackendApiService.instance.postMap(
+        '/payments/${payment['paymentId']}/kaspi-invoice',
+        body: {'invoicePhone': payment['kaspiPhone']},
+      );
+      if (!mounted) return;
+      setState(() => _requested = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Запрос отправлен. Проверьте счета в Kaspi.kz.'.tr()),
+        ),
+      );
+    } on BackendApiException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     DomlyPalette.watch(context);
 
+    final order = widget.order;
+    final topup = order['type'] == 'area_recalculation';
+    final canPay = topup &&
+        !_requested &&
+        order['paymentStatus'] == 'pending' &&
+        (order['kaspiPhone'] ?? '').toString().isNotEmpty;
+
     return Container(
-      height: 88,
+      constraints: const BoxConstraints(minHeight: 88),
       padding: const EdgeInsets.fromLTRB(26, 16, 26, 14),
       decoration: BoxDecoration(
         color: DomlyPalette.surface(Colors.white),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-            color: DomlyPalette.border(_PaymentHistoryScreenState._border)),
+          color: DomlyPalette.border(_PaymentHistoryScreenState._border),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
+          if (topup)
+            Text(
+              'Доплата после подтверждения площади'.tr(),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
           Text(
             _PaymentHistoryScreenState._paymentTitle(order).tr(),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: DomlyPalette.foreground(
-                  _PaymentHistoryScreenState._foreground),
+                _PaymentHistoryScreenState._foreground,
+              ),
               fontSize: 15,
               fontWeight: FontWeight.w600,
             ),
@@ -345,6 +408,11 @@ class _PaymentHistoryCard extends StatelessWidget {
               fontWeight: FontWeight.w400,
             ),
           ),
+          if (canPay)
+            FilledButton(
+              onPressed: _sending ? null : _pay,
+              child: Text('Оплатить'.tr()),
+            ),
         ],
       ),
     );
@@ -366,13 +434,15 @@ class _PaymentEmptyCard extends StatelessWidget {
         color: DomlyPalette.surface(Colors.white),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(
-            color: DomlyPalette.border(_PaymentHistoryScreenState._border)),
+          color: DomlyPalette.border(_PaymentHistoryScreenState._border),
+        ),
       ),
       child: Text(
         'История пока пуста'.tr(),
         style: TextStyle(
-          color:
-              DomlyPalette.foreground(_PaymentHistoryScreenState._foreground),
+          color: DomlyPalette.foreground(
+            _PaymentHistoryScreenState._foreground,
+          ),
           fontSize: 16,
           fontWeight: FontWeight.w600,
         ),
