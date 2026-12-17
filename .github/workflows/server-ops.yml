@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Audit area and payment snapshots without modifying the database
+      - name: Reconcile one confirmed purchase after the application release
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -25,4 +25,4 @@ jobs:
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/calendar_week_audit.cjs
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/area_topup_reconcile.cjs
