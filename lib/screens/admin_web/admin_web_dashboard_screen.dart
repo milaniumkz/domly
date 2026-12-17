@@ -1028,7 +1028,10 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           title: 'Сертификаты',
           subtitle: 'Подарочные сертификаты, платежи и активации.',
           icon: Icons.card_giftcard_outlined,
-          builder: () => const AdminCertificatesScreen(),
+          builder: () => AdminCertificatesScreen(
+            key: ValueKey(_focusedCertificateId),
+            focusedId: _focusedCertificateId,
+          ),
         ),
         _AdminSection(
           key: 'cancelled_sales',
@@ -1236,10 +1239,13 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         ),
       ];
 
-  void _dashboardNavigate(String section, {String? orderScope}) => setState(() {
+  String? _focusedCertificateId;
+
+  void _dashboardNavigate(String section, {String? orderScope, String? certificateId}) => setState(() {
     _selectedIndex = _sectionIndexByKey(section);
     _calendarFocusedOrderId = null;
     _dashboardOrderScope = orderScope;
+    _focusedCertificateId = certificateId;
     _searchQuery = '';
     _statusFilter = _clusterFilter = _cleanerFilter = _serviceAreaFilter = _assignmentStatusFilter = 'Все';
     _ordersTabFilter = 'Все заказы';
@@ -4269,6 +4275,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             children: [
               _adminInfoChip('Заказ', orderDisplayId(d, fallback: orderId)),
               _adminInfoChip('Тип', paymentTypeLabel),
+              ..._giftPaymentChips(d),
               _adminInfoChip('KASPI.KZ', (d['kaspiPhone'] ?? '—').toString()),
               _adminInfoChip('Сумма', priceLabel),
               _adminInfoChip('Подтверждение', paymentApprovalLabel(d)),
@@ -4426,6 +4433,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 orderDisplayId(Map<String, dynamic>.from(d), fallback: orderId),
               ),
               _adminInfoChip('Тип', _paymentTypeLabel(d)),
+              ..._giftPaymentChips(d),
               _adminInfoChip('Клиент', customerName),
               _adminInfoChip('Телефон', customerPhone),
               _adminInfoChip('KASPI.KZ', (d['kaspiPhone'] ?? '—').toString()),
@@ -4458,6 +4466,20 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         ],
       ),
     );
+  }
+
+  List<Widget> _giftPaymentChips(Map<String, dynamic> payment) {
+    final id = payment['gift_certificate_id']?.toString();
+    if (id == null || id.isEmpty) return const [];
+    return [
+      _adminInfoChip('Платёж', '№${payment['numeric_id']}'),
+      _adminInfoChip('Телефон получателя', '${payment['gift_recipient_phone']}'),
+      TextButton.icon(
+        onPressed: () => _dashboardNavigate('certificates', certificateId: id),
+        icon: const Icon(Icons.card_giftcard_outlined),
+        label: Text('Открыть сертификат'.tr()),
+      ),
+    ];
   }
 
   String _paymentTypeLabel(Map<String, dynamic> data) {
@@ -4622,7 +4644,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final type = route.queryParameters['target'];
     final id = route.queryParameters['id'];
     if (section == null || _sectionIndexByKey(section) < 0) return;
-    _dashboardNavigate(section);
+    _dashboardNavigate(section, certificateId: type == 'certificate' ? id : null);
+    if (type == 'certificate') return;
     final sectionIndex = _selectedIndex;
     if (type == null || id == null) return;
     if (type == 'chat') {
@@ -4671,6 +4694,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         'text': 'Текст', 'body': 'Описание', 'reason': 'Причина', 'status': 'Статус',
         'amount': 'Сумма', 'city': 'Город', 'address': 'Адрес', 'area': 'Площадь',
         'verified_area': 'Подтверждённая площадь', 'package_name': 'Пакет',
+        'gift_recipient_phone': 'Телефон получателя',
         'created_at': 'Создано', 'week_start': 'Начало недели', 'days': 'Дни',
         'desired_date': 'Дата', 'desired_time': 'Время', 'photo_url': 'Фото',
       };
@@ -4690,6 +4714,11 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           ],
         )),
         actions: [
+          if (row['gift_certificate_id'] case final String certificateId)
+            TextButton(onPressed: () {
+              Navigator.of(dialogContext).pop();
+              _dashboardNavigate('certificates', certificateId: certificateId);
+            }, child: Text('Открыть сертификат'.tr())),
           if (linkedOrderId != null)
             TextButton(onPressed: () {
               Navigator.of(dialogContext).pop();

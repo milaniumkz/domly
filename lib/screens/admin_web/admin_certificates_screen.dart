@@ -34,7 +34,9 @@ const _providers = {
 };
 
 class AdminCertificatesScreen extends StatefulWidget {
-  const AdminCertificatesScreen({super.key});
+  const AdminCertificatesScreen({super.key, this.focusedId});
+
+  final String? focusedId;
 
   @override
   State<AdminCertificatesScreen> createState() =>
@@ -51,6 +53,7 @@ class _AdminCertificatesScreenState extends State<AdminCertificatesScreen> {
   @override
   void initState() {
     super.initState();
+    _query = _search.text = widget.focusedId ?? '';
     _load();
   }
 
@@ -147,7 +150,11 @@ class _AdminCertificatesScreenState extends State<AdminCertificatesScreen> {
               children: [
                 if (items.isEmpty) Text('Сертификаты не найдены'.tr()),
                 for (final item in items)
-                  _CertificateCard(key: ValueKey(item['id']), item: item),
+                  _CertificateCard(
+                    key: ValueKey(item['id']),
+                    item: item,
+                    expanded: item['id'] == widget.focusedId,
+                  ),
                 if (_offset > 0 || data['hasMore'] == true)
                   Wrap(
                     spacing: 8,
@@ -182,7 +189,9 @@ class _AdminCertificatesScreenState extends State<AdminCertificatesScreen> {
 }
 
 class _CertificateCard extends StatelessWidget {
-  const _CertificateCard({super.key, required this.item});
+  const _CertificateCard({super.key, required this.item, required this.expanded});
+
+  final bool expanded;
 
   final Map<String, dynamic> item;
 
@@ -210,6 +219,7 @@ class _CertificateCard extends StatelessWidget {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
+        initiallyExpanded: expanded,
         title: Text('$amount ₸ · $paymentLabel'
             '${activationLabel == null ? '' : ' · $activationLabel'}'),
         subtitle: Text([

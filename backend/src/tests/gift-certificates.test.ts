@@ -120,6 +120,13 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     await db.query("UPDATE payments SET status='pending' WHERE id=$1",[first.payment_id]);
     assert.equal((await request('/gifts/'+first.id+'/pdf')).status,404);
     assert.equal((await request('/payments/'+first.payment_id+'/confirm',admin,{})).status,200);
+    const details = (await (await request('/admin/payments/'+first.payment_id+'/details',admin)).json() as any).data;
+    assert.equal(details.payment.gift_certificate_id,first.id);
+    const history = (await (await request('/admin/payment-history?search='+encodeURIComponent(first.id),admin)).json() as any).data;
+    assert.equal(history.items[0].gift_recipient_phone,phone);
+    const adminNotifications = (await db.query(`SELECT role FROM notifications
+      WHERE target_type='gift_certificate_purchased' AND target_id=$1 AND role IN ('admin','superadmin') ORDER BY role`,[first.id])).rows;
+    assert.deepEqual(adminNotifications.map(row=>row.role),['admin','superadmin']);
     assert.equal((await adminList('awaiting_activation'))[0].id,first.id);
     assert.deepEqual(await adminList('unpaid'),[]);
     const pdf = await request('/gifts/'+first.id+'/pdf');
