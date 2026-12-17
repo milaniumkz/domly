@@ -1719,6 +1719,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         bonusBalance: 0,
         maxBonusToSpend: 0,
         paymentAmount: total,
+              giftBalance: (profile['giftBalance'] as num?)?.toInt() ?? 0,
       );
       if (!mounted || paymentSelection == null) return;
       final paymentMethod = paymentSelection.method;
@@ -1761,6 +1762,9 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           houseId: (profile['houseId'] ?? '').toString(),
           billingPeriodMonths: _billingPeriodMonths,
           bonusToSpend: selectedBonusToSpend,
+          useGiftCertificate: paymentSelection.useGiftCertificate,
+          giftOnly: paymentMethod == DomlyPaymentMethod.bonus,
+
         ),
         message: 'Создаем заявку на оплату...',
       );
@@ -1779,6 +1783,12 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           return;
         }
         if (!mounted) return;
+
+        if (created['paymentStatus'] == 'paid') {
+          await _showSubmissionDialog(title: 'Оплата подтверждена',
+              message: 'Уборка оплачена подарочным сертификатом.');
+          return;
+        }
 
         if (paymentMethod == DomlyPaymentMethod.online) {
           final paymentSession = await PaymentLinkService.runBlocking(

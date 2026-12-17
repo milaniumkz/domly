@@ -69,6 +69,7 @@ test('gift checkout can be switched on and a shareable purchase activates after 
   {skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL}, async () => {
   const db = new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
   const buyer = randomUUID(), recipient = randomUUID(), admin = randomUUID();
+  const checkoutTariff = randomUUID(), checkoutPackage = randomUUID(), checkoutZone = randomUUID(), checkoutHouse = randomUUID();
   const phone = '+77' + randomInt(100000000,999999999);
   const notifications = new NotificationService(db,{} as any);
   const payments = new PaymentService(db,new BonusService(db));
@@ -148,6 +149,27 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     assert.deepEqual(await adminList('awaiting_activation'),[]);
     const referral = (await db.query('SELECT inviter_id FROM user_referrals WHERE customer_id=$1',[recipient])).rows[0];
     assert.equal(referral.inviter_id,buyer);
+    await db.query("INSERT INTO service_zones(id,name_ru,city) VALUES($1,'Сертификат тест','Астана')",[checkoutZone]);
+    await db.query("INSERT INTO connected_houses(id,zone_id,city,street_ru,house) VALUES($1,$2,'Астана','Тест','1')",[checkoutHouse,checkoutZone]);
+    await db.query(`INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price)
+      VALUES($1,'Тест сертификата',1,1,6000)`,[checkoutTariff]);
+    await db.query(`INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status)
+      VALUES($1,$2,$3,$4,1,1,'pending_payment')`,[checkoutPackage,recipient,checkoutTariff,home.id]);
+    const checkout = {customerId:recipient, amount:6000, provider:'kaspi' as const,
+      customerPackageId:checkoutPackage,applyReferralDiscount:false};
+    const cash = await payments.createPayment({...checkout,useGiftCertificate:false});
+    assert.equal(cash.giftSpent,0);
+    assert.equal(cash.payableAmount,6000);
+    await assert.rejects(payments.createPayment({...checkout,giftOnly:true}),{code:'gift_balance_changed'});
+    const fullyCovered = await payments.createPayment({...checkout,amount:4000,giftOnly:true});
+    assert.equal(fullyCovered.payableAmount,0);
+    assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[fullyCovered.payment!.id])).rows[0].status,'paid');
+    await new BonusService(db).refund(recipient,4000,'Тест возврата',undefined,fullyCovered.payment!.id);
+    const partial = await payments.createPayment({...checkout,useGiftCertificate:true});
+    assert.equal(partial.giftSpent,5000);
+    assert.equal(partial.payableAmount,1000);
+    assert.equal((await db.query('SELECT gift_balance FROM app_users WHERE id=$1',[recipient])).rows[0].gift_balance,'0.00');
+
     assert.equal((await request('/admin/settings',admin,{key:'giftCertificatesEnabled',value:false})).status,200);
     assert.equal((await request('/gifts',buyer,input)).status,403);
     assert.equal((await request('/gifts/'+first.id+'/pdf',recipient)).status,200);
@@ -156,7 +178,11 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     await db.query('DELETE FROM user_referrals WHERE customer_id=$1',[recipient]);
     await db.query('DELETE FROM gift_certificates WHERE purchaser_id=$1',[buyer]);
     await db.query('DELETE FROM bonus_transactions WHERE user_id=$1',[recipient]);
-    await db.query('DELETE FROM payments WHERE customer_id=$1',[buyer]);
+    await db.query('DELETE FROM payments WHERE customer_id=ANY($1::uuid[])',[[buyer,recipient]]);
+    await db.query('DELETE FROM customer_packages WHERE id=$1',[checkoutPackage]);
+    await db.query('DELETE FROM catalog_packages WHERE id=$1',[checkoutTariff]);
+    await db.query('DELETE FROM connected_houses WHERE id=$1',[checkoutHouse]);
+    await db.query('DELETE FROM service_zones WHERE id=$1',[checkoutZone]);
     try {
       await db.query('DELETE FROM audit_logs WHERE actor_id=$1',[admin]);
       await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[[buyer,recipient,admin]]);

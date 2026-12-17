@@ -354,7 +354,7 @@ export class BonusService {
     });
   }
 
-  async spend(userId: string, amount: number, reasonRu: string, orderId?: string, paymentId?: string, transaction?: Queryable) {
+  async spend(userId: string, amount: number, reasonRu: string, orderId?: string, paymentId?: string, transaction?: Queryable, giftToSpend?: number) {
     if (amount <= 0) return null;
     const work = async (tx: Queryable) => {
       const user = first<{ bonus_balance: string; gift_balance?: string }>((await tx.query(
@@ -364,7 +364,7 @@ export class BonusService {
       if (!user || Number(user.bonus_balance) < amount) {
         throw new ApiError(400, 'not_enough_bonuses', 'Недостаточно бонусов для оплаты.');
       }
-      const gift = Math.min(amount, Number(user.gift_balance ?? 0));
+      const gift = giftToSpend ?? Math.min(amount, Number(user.gift_balance ?? 0));
       const updated = first<{ bonus_balance: string }>((await tx.query(
         `UPDATE app_users SET bonus_balance=bonus_balance-$2,gift_balance=gift_balance-$3, updated_at=NOW() WHERE id=$1 RETURNING bonus_balance`,
         [userId, amount, gift],
@@ -411,6 +411,8 @@ export class PaymentService {
     customerPackageId?: string;
     applyReferralDiscount?: boolean;
     useBonus?: boolean;
+    useGiftCertificate?: boolean;
+    giftOnly?: boolean;
     requestedBonus?: number;
     maxBonusPercent?: number;
     invoicePhone?: string;
@@ -425,11 +427,15 @@ export class PaymentService {
       const referralAmount = Math.round(input.amount * referralPercent / 100);
       input = {...input, amount: input.amount - referralAmount, payload: {...input.payload, referralDiscountPercent: referralPercent, referralDiscountAmount: referralAmount}};
       const pricing = new PricingService();
-      const gift = input.orderId || input.customerPackageId
-        ? Math.min(input.amount, Number(user?.gift_balance ?? 0)) : 0;
+      const giftBalance = Number(user?.gift_balance ?? 0);
+      const gift = input.useGiftCertificate !== false && (input.orderId || input.customerPackageId)
+        ? Math.min(input.amount, giftBalance) : 0;
+      if (input.giftOnly && gift < input.amount) {
+        throw new ApiError(409,'gift_balance_changed','Сумма или подарочный баланс изменились. Проверьте оплату ещё раз.');
+      }
       const ordinary = input.useBonus
         ? pricing.splitBonus(input.amount - gift, input.requestedBonus ?? input.amount,
-          Math.max(0, Number(user?.bonus_balance ?? 0) - gift), input.maxBonusPercent ?? 50)
+          Math.max(0, Number(user?.bonus_balance ?? 0) - giftBalance), input.maxBonusPercent ?? 50)
         : { bonus: 0, payable: input.amount - gift };
       const split = { bonus: gift + ordinary.bonus, payable: ordinary.payable };
       const payment = first<{ id: string }>((await tx.query(
@@ -448,7 +454,7 @@ export class PaymentService {
         ],
       )).rows);
       if (split.bonus > 0) {
-        await this.bonus.spend(input.customerId, split.bonus, 'Оплата бонусами', input.orderId, payment?.id, tx);
+        await this.bonus.spend(input.customerId, split.bonus, 'Оплата бонусами', input.orderId, payment?.id, tx, gift);
         if (input.orderId) {
           await tx.query(`UPDATE service_orders SET bonus_spent=bonus_spent+$2, payable_amount=$3 WHERE id=$1`, [input.orderId, split.bonus, split.payable]);
         }
