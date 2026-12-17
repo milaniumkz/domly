@@ -47,55 +47,122 @@ void main() {
     );
   });
 
-  testWidgets('checkout previews the draft and sends the displayed phone',
-      (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final store = SessionStore();
-    await store.saveBackendSession(const BackendSession(
-      accessToken: 'gift-test',
-      refreshToken: 'fixture',
-      userId: 'buyer',
-      role: 'customer',
-    ));
-    Map<String, dynamic>? purchase;
-    final api = BackendApiService.forTesting(
-        sessionStore: store,
-        client: MockClient((request) async {
-          final path = request.url.path;
-          final Map<String, dynamic> data;
-          if (path.endsWith('/gifts/config')) {
-            data = {'enabled': true, 'minAmount': 1, 'maxAmount': 1000000};
-          } else if (path.endsWith('/gifts/my')) {
-            data = {'sent': [], 'received': [], 'balance': 0};
-          } else {
-            expect(path, endsWith('/gifts'));
-            expect(request.method, 'POST');
-            purchase = jsonDecode(request.body) as Map<String, dynamic>;
-            data = {'id': 'gift'};
-          }
-          return http.Response(jsonEncode({'ok': true, 'data': data}), 200);
-        }));
-    await tester
-        .pumpWidget(MaterialApp(home: GiftCertificatesScreen(api: api)));
-    await tester.pumpAndSettle();
-    expect(find.text('Как работает сертификат'), findsOneWidget);
-    expect(find.text('Баланс можно тратить частями.'), findsOneWidget);
-    expect(find.text('+7'), findsOneWidget);
-    expect(find.text('+7 XXX XXX XX XX'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, '+7 (700) 123-45-67');
-    await tester.enterText(find.byType(TextField).last, '15000');
-    await tester.pump();
-    expect(find.text('+77001234567'), findsOneWidget);
-    expect(find.text('15 000 ₸'), findsOneWidget);
-    expect(purchase, isNull);
-    final submit = find.widgetWithText(FilledButton, 'Создать сертификат');
-    await tester.scrollUntilVisible(submit, 180,
-        scrollable: find.byType(Scrollable).first);
-    await tester.tap(submit);
-    await tester.pumpAndSettle();
-    expect(purchase?['amount'], 15000);
-    expect(purchase?['recipientPhone'], '+77001234567');
-  });
+  for (final online in [false, true]) {
+    testWidgets(
+        'gift checkout uses the shared ${online ? 'BCC' : 'Kaspi'} flow',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = SessionStore();
+      await store.saveBackendSession(const BackendSession(
+        accessToken: 'gift-test',
+        refreshToken: 'fixture',
+        userId: 'buyer',
+        role: 'customer',
+      ));
+      Map<String, dynamic>? purchase;
+      Map<String, dynamic>? invoice;
+      var openedBcc = false;
+      var refreshed = false;
+      final api = BackendApiService.forTesting(
+          sessionStore: store,
+          client: MockClient((request) async {
+            final path = request.url.path;
+            final Map<String, dynamic> data;
+            if (path.endsWith('/gifts/config')) {
+              data = {'enabled': true, 'minAmount': 1, 'maxAmount': 1000000};
+            } else if (path.endsWith('/gifts/my')) {
+              data = {
+                'sent': [
+                  {'id': 'closed', 'amount': 9191, 'status': 'cancelled'},
+                  if (purchase != null)
+                    {
+                      'id': 'gift',
+                      'amount': 15000,
+                      'recipient_phone': '+77001234567',
+                      'status':
+                          invoice == null ? 'pending' : 'invoice_requested',
+                      'payment_id': 'payment',
+                    },
+                  {
+                    'id': 'paid',
+                    'amount': 25000,
+                    'status': 'paid',
+                    'issued_at': 'now'
+                  },
+                ],
+                'received': [],
+                'balance': 0,
+              };
+            } else if (path.endsWith('/payments/methods')) {
+              data = {'online': true};
+            } else if (path.endsWith('/payments/payment/kaspi-invoice')) {
+              invoice = jsonDecode(request.body) as Map<String, dynamic>;
+              data = {};
+            } else if (path.endsWith('/payments/payment/bcc-session')) {
+              openedBcc = true;
+              data = {'alreadyPaid': true};
+            } else if (path.endsWith('/gifts/gift/refresh-payment')) {
+              refreshed = true;
+              data = {'refreshed': true};
+            } else {
+              expect(path, endsWith('/gifts'));
+              expect(request.method, 'POST');
+              purchase = jsonDecode(request.body) as Map<String, dynamic>;
+              data = {'id': 'gift', 'payment_id': 'payment'};
+            }
+            return http.Response(jsonEncode({'ok': true, 'data': data}), 200);
+          }));
+      await tester
+          .pumpWidget(MaterialApp(home: GiftCertificatesScreen(api: api)));
+      await tester.pumpAndSettle();
+      expect(find.text('Как работает сертификат'), findsOneWidget);
+      expect(find.text('Баланс можно тратить частями.'), findsOneWidget);
+      expect(find.text('+7'), findsOneWidget);
+      expect(find.text('+7 XXX XXX XX XX'), findsOneWidget);
+      await tester.enterText(
+          find.byType(TextField).first, '+7 (700) 123-45-67');
+      await tester.enterText(find.byType(TextField).last, '15000');
+      await tester.pump();
+      expect(find.text('+77001234567'), findsOneWidget);
+      expect(find.text('15 000 ₸'), findsOneWidget);
+      expect(purchase, isNull);
+      final submit = find.widgetWithText(FilledButton, 'Создать сертификат');
+      await tester.scrollUntilVisible(submit, 180,
+          scrollable: find.byType(Scrollable).first);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(purchase?['amount'], 15000);
+      expect(purchase?['recipientPhone'], '+77001234567');
+      expect(find.text('Выберите способ оплаты'), findsOneWidget);
+      expect(find.text('Онлайн-платёж'), findsOneWidget);
+      expect(invoice, isNull);
+      if (online) {
+        await tester.tap(find.text('Онлайн-платёж'));
+        await tester.pumpAndSettle();
+        expect(openedBcc, isTrue);
+        expect(invoice, isNull);
+      } else {
+        await tester.tap(find.text('Kaspi.kz'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).last, '+7 701 222 33 44');
+        await tester.tap(find.text('Выставить счёт'));
+        await tester.pumpAndSettle();
+        expect(invoice?['invoicePhone'], '77012223344');
+        expect(openedBcc, isFalse);
+      }
+      expect(refreshed, isTrue);
+      final status = find.text('Ожидает оплаты');
+      await tester.scrollUntilVisible(status, 180,
+          scrollable: find.byType(Scrollable).first);
+      expect(status, findsOneWidget);
+      expect(find.textContaining('9 191'), findsNothing);
+      await tester.scrollUntilVisible(find.text('Поделиться'), 100,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.text('Скачать PDF для печати'), findsOneWidget);
+      await store.clearBackendSession();
+      await tester.pump(const Duration(seconds: 3));
+    });
+  }
 
   testWidgets('holiday purchase banner opens the gift page at mobile width',
       (tester) async {

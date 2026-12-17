@@ -2567,13 +2567,6 @@
     ]
   },
   {
-    "key": "t_0f9c857ea137ee35",
-    "source": "Выставить счёт Kaspi",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
     "key": "t_5fa551d687ca0f75",
     "source": "Выставить счёт по номеру телефона",
     "locations": [
@@ -4648,6 +4641,7 @@
     "source": "Заявка отправлена",
     "locations": [
       "lib/screens/client/calculator_screen.dart",
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/house_waitlist_screen.dart",
       "lib/screens/client/package_selection_screen.dart",
       "lib/ui/customer_home_reference.dart"
@@ -6382,6 +6376,7 @@
     "locations": [
       "lib/screens/cleaner/cleaner_checklist_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart",
+      "lib/screens/client/online_payment_screen.dart",
       "lib/screens/client/payment_terms_screen.dart",
       "lib/screens/common/legal_document_screen.dart",
       "lib/ui/domly_ui.dart",
@@ -7043,6 +7038,7 @@
     "key": "t_6dc6dfb9f7cd49da",
     "source": "Не удалось открыть оплату",
     "locations": [
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/online_payment_screen.dart",
       "lib/ui/home_order_actions.dart"
     ]
@@ -7902,6 +7898,7 @@
     "key": "t_ebe56c496f43f1b4",
     "source": "Ожидает оплаты",
     "locations": [
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/orders_screen.dart"
     ]
   },
@@ -8122,6 +8119,7 @@
     "source": "Оплата подтверждена",
     "locations": [
       "lib/screens/client/calculator_screen.dart",
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/package_selection_screen.dart",
       "lib/screens/common/order_payment_retry.dart",
       "lib/services/firestore_data_service.dart",
@@ -8150,13 +8148,6 @@
     ]
   },
   {
-    "key": "t_b58609ef27475b7c",
-    "source": "Оплата сертификата",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
-    ]
-  },
-  {
     "key": "t_a30c87a0597e2514",
     "source": "Оплатили",
     "locations": [
@@ -8182,6 +8173,7 @@
     "key": "t_c0885d0fc7286090",
     "source": "Оплатить",
     "locations": [
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/payment_history_screen.dart",
       "lib/ui/customer_home_reference.dart"
     ]
@@ -8199,13 +8191,6 @@
     "source": "Оплатить бонусами: доступно {p0} ₸",
     "locations": [
       "lib/screens/common/kaspi_invoice_request_dialog.dart"
-    ]
-  },
-  {
-    "key": "t_1795c4e21d61031d",
-    "source": "Оплатить онлайн",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -8531,6 +8516,7 @@
     "locations": [
       "lib/screens/client/calculator_screen.dart",
       "lib/screens/client/client_home_screen.dart",
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/client/package_calendar_screen.dart",
       "lib/screens/client/package_selection_screen.dart"
@@ -8863,6 +8849,7 @@
     "source": "Отправляем заявку на счёт...",
     "locations": [
       "lib/screens/client/calculator_screen.dart",
+      "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/client/package_selection_screen.dart"
     ]
@@ -9294,13 +9281,6 @@
     "source": "Планы уборок пока пусты",
     "locations": [
       "lib/screens/cleaner/cleaner_dashboard_screen.dart"
-    ]
-  },
-  {
-    "key": "t_ec1c183850b090af",
-    "source": "Платёж закрыт",
-    "locations": [
-      "lib/screens/client/gift_certificates_screen.dart"
     ]
   },
   {
@@ -11513,6 +11493,13 @@
   {
     "key": "t_ff1eaacd0cdb0cf5",
     "source": "Скачать PDF",
+    "locations": [
+      "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_849c5e8bb2f48069",
+    "source": "Скачать PDF для печати",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
     ]
