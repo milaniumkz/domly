@@ -53,11 +53,13 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
   int paymentAmount = 0,
   int alreadyPaidBonus = 0,
   int? giftBalance,
+  bool allowKaspi = true,
+  BackendApiService? api,
 }) async {
   bool onlineAvailable = false;
   bool onlineTest = false;
   try {
-    final methods = await BackendApiService.instance
+    final methods = await (api ?? BackendApiService.instance)
         .getMap('/payments/methods', authenticated: false);
     onlineAvailable = methods['online'] == true;
     onlineTest = methods['onlineTest'] == true;
@@ -190,7 +192,8 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                     style: const TextStyle(
                         fontSize: 17, fontWeight: FontWeight.w800)),
               ],
-              if (bonusBalance > 0 || (paymentAmount > 0 && availableGift == 0)) ...[
+              if (bonusBalance > 0 ||
+                  (paymentAmount > 0 && availableGift == 0)) ...[
                 const SizedBox(height: 6),
                 Text('Бонусов на балансе: {amount} ₸'
                     .tr(params: {'amount': '$bonusBalance'})),
@@ -284,13 +287,14 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                   enabled: onlineAvailable,
                   method: DomlyPaymentMethod.online,
                 ),
-                const SizedBox(height: 10),
-                option(
-                  icon: Icons.phone_iphone,
-                  title: 'Kaspi.kz',
-                  subtitle: 'Выставить счёт по номеру телефона',
-                  method: DomlyPaymentMethod.kaspi,
-                ),
+                if (allowKaspi) const SizedBox(height: 10),
+                if (allowKaspi)
+                  option(
+                    icon: Icons.phone_iphone,
+                    title: 'Kaspi.kz',
+                    subtitle: 'Выставить счёт по номеру телефона',
+                    method: DomlyPaymentMethod.kaspi,
+                  ),
               ],
             ],
           )),

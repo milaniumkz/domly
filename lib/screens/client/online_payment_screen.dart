@@ -11,11 +11,13 @@ class OnlinePaymentScreen extends StatelessWidget {
     required this.orderId,
     required this.paymentHtml,
     this.actionUrl,
+    this.onClose,
   });
 
   final String orderId;
   final String paymentHtml;
   final String? actionUrl;
+  final VoidCallback? onClose;
 
   static OnlinePaymentScreen fromArgs(Object? args) {
     final map = args is Map ? Map<String, dynamic>.from(args) : {};
@@ -23,6 +25,18 @@ class OnlinePaymentScreen extends StatelessWidget {
       orderId: (map['orderId'] ?? '').toString(),
       paymentHtml: (map['paymentHtml'] ?? '').toString(),
       actionUrl: map['actionUrl']?.toString(),
+    );
+  }
+
+  void _close(BuildContext context) {
+    if (!context.mounted) return;
+    if (onClose != null) {
+      onClose!();
+      return;
+    }
+    Navigator.of(context).pushNamedAndRemoveUntil(
+      '/client/orders',
+      (route) => false,
     );
   }
 
@@ -36,12 +50,7 @@ class OnlinePaymentScreen extends StatelessWidget {
         title: Text('Онлайн-платёж'.tr()),
         leading: IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () {
-            Navigator.of(context).pushNamedAndRemoveUntil(
-              '/client/orders',
-              (route) => false,
-            );
-          },
+          onPressed: () => _close(context),
         ),
       ),
       body: paymentHtml.trim().isEmpty
@@ -55,24 +64,13 @@ class OnlinePaymentScreen extends StatelessWidget {
           : OnlinePaymentView(
               html: paymentHtml,
               baseUrl: actionUrl,
-              onReturned: () {
-                if (!context.mounted) return;
-                Navigator.of(context).pushNamedAndRemoveUntil(
-                  '/client/orders',
-                  (route) => false,
-                );
-              },
+              onReturned: () => _close(context),
             ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         child: DomlySecondaryButton(
-          label: 'Вернуться к заказам'.tr(),
-          onPressed: () {
-            Navigator.of(context).pushNamedAndRemoveUntil(
-              '/client/orders',
-              (route) => false,
-            );
-          },
+          label: onClose == null ? 'Вернуться к заказам'.tr() : 'Назад'.tr(),
+          onPressed: () => _close(context),
         ),
       ),
     );

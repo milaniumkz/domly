@@ -9,11 +9,12 @@ import 'package:share_plus/share_plus.dart';
 import '../../localization/translation_controller.dart';
 import '../../services/backend_api_service.dart';
 import '../../services/firestore_data_service.dart';
+import '../../services/payment_link_service.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/domly_palette.dart';
 import '../../ui/domly_ui.dart';
 import '../common/kaspi_invoice_request_dialog.dart';
-import 'online_payment_view.dart';
+import 'online_payment_screen.dart';
 import 'profile_screen.dart';
 
 String _amount(Object? value) {
@@ -412,12 +413,12 @@ class GiftCertificatesScreen extends StatefulWidget {
 
 class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
   late final _api = widget.api ?? BackendApiService.instance;
+  late final AppLifecycleListener _lifecycle;
   final _amountInput = TextEditingController();
   final _phoneInput = TextEditingController();
   late final _previewFields = Listenable.merge([_phoneInput, _amountInput]);
   Map<String, dynamic> _gifts = {};
   bool _enabled = false;
-  bool _onlineAvailable = false;
   int _minAmount = 1;
   int _maxAmount = 1000000;
   String _purchaseHint = '';
@@ -435,6 +436,9 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (!_loading) _run(_reload);
+    });
     _initialize();
   }
 
@@ -467,11 +471,10 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
     if (!mounted) return;
     setState(() {
       _enabled = config['enabled'] == true;
-      _onlineAvailable = config['online'] == true;
       _minAmount = config['minAmount'] as int? ?? 1;
       _maxAmount = config['maxAmount'] as int? ?? 1000000;
       _purchaseHint = config['purchaseHint'] as String? ??
-          'После оплаты отправьте сертификат получателю. Если в DomLY ещё нет адреса с подтверждённой площадью, приложение предложит его добавить.';
+          'После оплаты получателю автоматически отправится уведомление в DomLY или сообщение в WhatsApp.';
       _gifts = gifts;
       _error = null;
     });
@@ -512,42 +515,70 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
               .toRadixString(16)
               .padLeft(2, '0')).join();
     }
-    await _api.postMap('/gifts', body: {
+    final gift = await _api.postMap('/gifts', body: {
       'amount': amount,
       'recipientPhone': phone,
       'idempotencyKey': _requestKey,
     });
+    if (!mounted) return;
     _fingerprint = null;
     _amountInput.clear();
     _phoneInput.clear();
-    await _reload();
+    await _choosePayment({...gift, 'amount': amount});
   }
 
-  Future<void> _pay(Map<String, dynamic> gift, {required bool online}) async {
-    final paymentId = gift['payment_id'];
-    if (online) {
-      final payment = await _api.postMap('/payments/$paymentId/bcc-session');
-      final html = payment['paymentHtml']?.toString() ?? '';
-      if (html.isNotEmpty && mounted) {
-        await Navigator.of(context).push<void>(MaterialPageRoute(
-          builder: (context) => Scaffold(
-            appBar: AppBar(title: const Text('Оплата сертификата')),
-            body: OnlinePaymentView(
-                html: html,
-                baseUrl: payment['actionUrl']?.toString(),
-                onReturned: () {
-                  if (context.mounted) Navigator.of(context).pop();
-                }),
-          ),
-        ));
+  Future<void> _choosePayment(Map<String, dynamic> gift) async {
+    try {
+      final selection = await showPaymentMethodOptionsDialog(
+        context,
+        paymentAmount: num.tryParse('${gift['amount']}')?.toInt() ?? 0,
+        allowKaspi: gift['provider'] != 'bcc',
+        api: _api,
+      );
+      if (selection == null || !mounted) return;
+      final paymentId = gift['payment_id'];
+      if (selection.method == DomlyPaymentMethod.kaspi) {
+        final phone = await showKaspiInvoiceRequestDialog(context);
+        if (phone == null || !mounted) return;
+        await PaymentLinkService.runBlocking(
+          context,
+          task: () => _api.postMap('/payments/$paymentId/kaspi-invoice',
+              body: {'invoicePhone': phone}),
+          message: 'Отправляем заявку на счёт...',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Заявка отправлена'.tr())),
+          );
+        }
+      } else if (selection.method == DomlyPaymentMethod.online) {
+        final session = await PaymentLinkService.runBlocking(
+          context,
+          task: () => _api.postMap('/payments/$paymentId/bcc-session'),
+          message: 'Открываем онлайн-оплату...',
+        );
+        if (!mounted) return;
+        if (session['alreadyPaid'] != true) {
+          final html = session['paymentHtml']?.toString() ?? '';
+          if (html.trim().isEmpty) {
+            throw StateError('Не удалось открыть оплату'.tr());
+          }
+          await Navigator.of(context).push<void>(MaterialPageRoute(
+            builder: (routeContext) => OnlinePaymentScreen(
+              orderId: '$paymentId',
+              paymentHtml: html,
+              actionUrl: session['actionUrl']?.toString(),
+              onClose: () {
+                if (routeContext.mounted) Navigator.of(routeContext).pop();
+              },
+            ),
+          ));
+        }
       }
-    } else {
-      final phone = await showKaspiInvoiceRequestDialog(context);
-      if (phone == null) return;
-      await _api.postMap('/payments/$paymentId/kaspi-invoice',
-          body: {'invoicePhone': phone});
+      if (mounted) await _api.postMap("/gifts/${gift['id']}/refresh-payment");
+    } finally {
+      if (mounted) await _reload();
     }
-    await _refreshGift(gift['id']);
   }
 
   Future<void> _refreshGift(Object? id) async {
@@ -697,6 +728,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _amountInput.dispose();
     _phoneInput.dispose();
     super.dispose();
@@ -793,7 +825,10 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                                 _busy ? null : () => _run(() => _redeem(gift)),
                             child: const Text('Активировать')),
                   )),
-                for (final gift in _items('sent')) _sentGift(gift),
+                for (final gift in _items('sent'))
+                  if (['pending', 'invoice_requested', 'paid']
+                      .contains(gift['status']))
+                    _sentGift(gift),
               ],
             ),
     );
@@ -807,27 +842,20 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
       padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('${_amount(gift['amount'])} · ${gift['recipient_phone']}'),
+        Text((gift['status'] == 'paid'
+                ? 'Оплата подтверждена'
+                : 'Ожидает оплаты')
+            .tr()),
         Wrap(spacing: 8, children: [
-          if (!issued && gift['status'] == 'pending') ...[
-            if (gift['provider'] != 'bcc')
-              TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(() => _pay(gift, online: false)),
-                  child: const Text('Выставить счёт Kaspi')),
-            if (_onlineAvailable)
-              TextButton(
-                  onPressed:
-                      _busy ? null : () => _run(() => _pay(gift, online: true)),
-                  child: const Text('Оплатить онлайн')),
-          ],
-          if (!issued &&
-              ['pending', 'invoice_requested', 'paid'].contains(gift['status']))
+          if (gift['status'] == 'pending')
+            TextButton(
+                onPressed:
+                    _busy ? null : () => _run(() => _choosePayment(gift)),
+                child: Text('Оплатить'.tr())),
+          if (!issued)
             TextButton(
                 onPressed: _busy ? null : () => _run(() => _refreshGift(id)),
                 child: const Text('Проверить оплату')),
-          if (['cancelled', 'rejected', 'refunded'].contains(gift['status']))
-            const Text('Платёж закрыт'),
           if (issued && gift['registered'] == true) ...[
             if (gift['sent_at'] != null)
               const Text('Сертификат отправлен')
@@ -840,10 +868,12 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                             await _reload();
                           }),
                   child: const Text('Отправить сертификат')),
-          ] else if (issued) ...[
+          ],
+          if (issued)
             TextButton(
                 onPressed: _busy ? null : () => _run(() => _download(id)),
-                child: const Text('Скачать сертификат')),
+                child: Text('Скачать PDF для печати'.tr())),
+          if (issued && (gift['registered'] != true || gift['sent_at'] != null))
             Builder(
                 builder: (context) => TextButton(
                     onPressed: _busy
@@ -866,7 +896,6 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                               );
                             }),
                     child: const Text('Поделиться'))),
-          ],
         ]),
       ]),
     ));

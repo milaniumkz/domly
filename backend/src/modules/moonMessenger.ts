@@ -3,6 +3,9 @@ import {ApiError} from '../common/api';
 
 export const signupWelcomeText = 'Здравствуйте! 👋 Я Анара из поддержки DomLY. Вижу, вы только что установили приложение. Разобрались, как оно работает, или подсказать, какой вариант уборки лучше выбрать под вашу квартиру, чтобы сэкономить?';
 export const signupWelcomeTemplate = 'domly_welcome_anara_formal_20261126';
+export const giftCertificateTemplate = 'domly_gift_certificate';
+const giftCertificateText = 'Вам подарили сертификат DomLY на {{1}} ₸. Откройте подарок: https://domly.kz/api/v1/gifts/open/{{2}}\nВойдите или зарегистрируйтесь по номеру, на который пришло это сообщение. Сертификатом можно оплатить уборку и дополнительные услуги.';
+
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const moonV11Rest = () => env.moonAiRestApiKey.startsWith('mai_');
@@ -23,11 +26,15 @@ export class MoonMessengerError extends ApiError {
 }
 
 // Native messenger conversations never share the application's API-channel thread.
-export async function sendMessengerFollowup(input:{id:string;kind:string;text:string;phone:string},send:typeof fetch=fetch) {
+export async function sendMessengerFollowup(input:{id:string;kind:string;text:string;phone:string;gift?:{id:string;amount:number}},send:typeof fetch=fetch) {
   if(!moonMessengerReady())throw new MoonMessengerError('whatsapp_not_configured',true);
   const phone=messengerPhone(input.phone);
   if(!phone)throw new MoonMessengerError('whatsapp_phone_unavailable');
   const modern=moonV11Rest();
+  const isGift=input.kind==='gift_certificate';
+  const gift=input.gift;
+  if(isGift && (!gift || !uuid.test(gift.id) || !Number.isInteger(gift.amount) || gift.amount<=0))
+    throw new MoonMessengerError('whatsapp_gift_invalid');
   const host=modern?'https://app.moonai.kz':'https://core.mooonai.com';
   const base=`${host}/api/v1/organizations/${env.moonAiOrganizationId}/agents/${env.moonAiAgentId}`;
   async function request(path:string,method='GET',body?:unknown) {
@@ -51,14 +58,14 @@ export async function sendMessengerFollowup(input:{id:string;kind:string;text:st
   const thread=modern && threads[0]?.id ? await request(`/threads/${encodeURIComponent(threads[0].id)}`) : threads[0];
   if(thread && thread.status!=='active')throw new MoonMessengerError('whatsapp_conversation_paused');
   const reference=`domly:${input.kind}:${input.id}`;
-  const intro=['address_reverification','package_renewal'].includes(input.kind) ? input.text : input.kind==='area_verification'
+  const intro=isGift && gift ? giftCertificateText.replace('{{1}}',String(gift.amount)).replace('{{2}}',gift.id) : ['address_reverification','package_renewal'].includes(input.kind) ? input.text : input.kind==='area_verification'
     ? 'Перед уборкой нужно подтвердить площадь квартиры. Пришлите в этот WhatsApp-чат чёткий технический план с адресом и общей площадью квартиры. Либо откройте мобильное приложение DomLY → Профиль → Подтвердить площадь → Фото технического плана, прикрепите чёткий снимок и нажмите «Подтвердить площадь». Если не хотите отправлять документ, напишите — согласуем дату и время проверки отделом качества до уборки.'
     : input.kind==='inactive_signup'
     ? signupWelcomeText
     : 'Вы начали оформление уборки в DomLY, но оплата пока не завершена. Можем помочь с оформлением или оплатой.';
   if(thread && Date.parse(thread.free_form_window_expires_at ?? '')>Date.now()+30000) {
     const result=await request(`/threads/${encodeURIComponent(thread.id)}/messages`,'POST',{
-      data:{text:input.kind==='inactive_signup'?signupWelcomeText:`Здравствуйте! ${intro} Напишите нам, если нужна помощь.`},message_type:'text',from_type:'manager',
+      data:{text:isGift ? intro : input.kind==='inactive_signup'?signupWelcomeText:`Здравствуйте! ${intro} Напишите нам, если нужна помощь.`},message_type:'text',from_type:'manager',
     });
     if(!result?.id)throw new MoonMessengerError('whatsapp_response_unknown');
     // MooonAI pauses AI after a manager message; resume the previously active bot.
@@ -67,14 +74,14 @@ export async function sendMessengerFollowup(input:{id:string;kind:string;text:st
   }
   const isSignup=input.kind==='inactive_signup';
   const configuredTemplate=env.moonAiWabaTemplateId;
-  if((!isSignup && !(modern ? /^[a-z0-9_-]+$/i.test(configuredTemplate) : /^\d+$/.test(configuredTemplate)))||!moonChannelIdValid(env.moonAiWabaChannelId))
+  if((!isSignup && !isGift && !(modern ? /^[a-z0-9_-]+$/i.test(configuredTemplate) : /^\d+$/.test(configuredTemplate)))||!moonChannelIdValid(env.moonAiWabaChannelId))
     throw new MoonMessengerError('whatsapp_template_not_configured',true);
   const templates=await request(`/channels/${env.moonAiWabaChannelId}/whatsapp-templates?status=APPROVED`);
   const template=(templates?.templates ?? []).find((item:any)=>
-    (isSignup?item.name===signupWelcomeTemplate:String(item.id)===configuredTemplate || (modern && item.name===configuredTemplate)) && item.status==='APPROVED');
+    (isGift ? item.name===giftCertificateTemplate && item.language==='ru' : isSignup?item.name===signupWelcomeTemplate:String(item.id)===configuredTemplate || (modern && item.name===configuredTemplate)) && item.status==='APPROVED');
   if(!template)throw new MoonMessengerError('whatsapp_template_not_approved',true);
   const templateId=modern ? String(template.id) : Number(template.id);
-  const variables=isSignup?{}:{'1':intro};
+  const variables=isGift && gift ? {'1':String(gift.amount),'2':gift.id} : isSignup?{}:{'1':intro};
   if(thread) {
     const result=await request(`/threads/${encodeURIComponent(thread.id)}/whatsapp-template`,'POST',{template_id:templateId,variables});
     if(!result?.thread_id)throw new MoonMessengerError('whatsapp_response_unknown');

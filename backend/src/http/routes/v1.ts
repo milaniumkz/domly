@@ -38,7 +38,7 @@ import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
 import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
 import {revokeRealtimeSessions} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
-import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueAssistantMessage, acceptMoonChatEvent, verifyMoonChatWebhook, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
+import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueGiftWhatsApp, queueAssistantMessage, acceptMoonChatEvent, verifyMoonChatWebhook, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
 import {validatePromotionBody} from '../../modules/promotionValidation';
 import {saveOrderReview} from '../../modules/orderReviews';
 import {canonicalMediaUrl, httpsMediaUrl, mediaLinksMiddleware, verifyMediaLink, storageKey} from '../../modules/mediaLinks';
@@ -425,9 +425,14 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     if (payment.payload?.kind === 'gift_certificate') {
       const gift = await issueGift(deps.db, payment.id);
       if (gift) {
+        if (gift.share_enabled) {
+          await queueGiftWhatsApp(deps.db,payment.customer_id,payment.id,gift.id);
+        } else {
+          await sendGift(deps.db,deps.notifications,payment.customer_id,gift.id);
+        }
         await deps.notifications.create({
           userId: payment.customer_id, titleRu:'Сертификат готов',
-          bodyRu:'Откройте DomLY, чтобы отправить подарочный сертификат.',
+          bodyRu:'Откройте DomLY, чтобы посмотреть сертификат или скачать PDF.',
           targetType:'gift_certificate_purchased', targetId:gift.id,
           dedupeKey:`gift-paid-${gift.id}`,
         });
