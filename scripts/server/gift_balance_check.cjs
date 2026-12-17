@@ -17,7 +17,7 @@ async function main(){
   const verifiedAddress=customer && (await db.query('SELECT 1 FROM customer_addresses WHERE user_id=$1 AND verified_area>0 LIMIT 1',[customer.id])).rows.length>0;
   const latestPurchases=customer && (await db.query(`
     SELECT p.numeric_id,p.status,p.amount,p.provider,p.payload->>'kind' AS kind,p.created_at,
-      COALESCE((SELECT SUM(-b.gift_amount) FROM bonus_transactions b WHERE b.related_payment_id=p.id AND b.type='spend'),0) AS gift_spent
+      COALESCE((SELECT SUM(-b.gift_amount) FROM bonus_transactions b WHERE b.payment_id=p.id AND b.type='spend'),0) AS gift_spent
     FROM payments p WHERE p.customer_id=$1 ORDER BY p.created_at DESC LIMIT 8`,[customer.id])).rows;
   console.log('GIFT_ELIGIBILITY='+JSON.stringify({accounts:accounts.map(({id,...a})=>a),gifts,verifiedAddress,latestPurchases}));
  } finally {await db.close();}
