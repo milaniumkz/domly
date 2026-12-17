@@ -474,7 +474,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
       _minAmount = config['minAmount'] as int? ?? 1;
       _maxAmount = config['maxAmount'] as int? ?? 1000000;
       _purchaseHint = config['purchaseHint'] as String? ??
-          'После оплаты отправьте сертификат получателю. Если в DomLY ещё нет адреса с подтверждённой площадью, приложение предложит его добавить.';
+          'После оплаты получателю автоматически отправится уведомление в DomLY или сообщение в WhatsApp.';
       _gifts = gifts;
       _error = null;
     });

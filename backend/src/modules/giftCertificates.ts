@@ -32,7 +32,7 @@ export async function giftConfig(db: Database) {
     enabled: rows.find(row => row.key === giftSetting)?.value === true,
     ...limits,
     title: wording(settings?.title, 'Подарите уборку'),
-    purchaseHint: wording(settings?.purchaseHint, 'После оплаты отправьте сертификат получателю. Если в DomLY ещё нет адреса с подтверждённой площадью, приложение предложит его добавить.'),
+    purchaseHint: wording(settings?.purchaseHint, 'После оплаты получателю автоматически отправится уведомление в DomLY или сообщение в WhatsApp.'),
   };
 }
 
@@ -51,7 +51,7 @@ export async function issueGift(db: Database, paymentId: string) {
       SELECT 1 FROM app_users u WHERE u.phone=g.recipient_phone AND u.role='customer' AND u.is_phone_verified
         AND u.deleted_at IS NULL AND NOT u.store_review_only)
     WHERE payment_id=$1 AND issued_at IS NULL
-      AND EXISTS (SELECT 1 FROM payments p WHERE p.id=g.payment_id AND p.status='paid') RETURNING g.id`, [paymentId])).rows[0];
+      AND EXISTS (SELECT 1 FROM payments p WHERE p.id=g.payment_id AND p.status='paid') RETURNING g.id,g.share_enabled`, [paymentId])).rows[0];
 }
 
 export async function sendGift(db: Database, notifications: NotificationService, purchaserId: string, giftId: string) {

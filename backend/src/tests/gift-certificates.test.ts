@@ -121,6 +121,9 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     await db.query("UPDATE payments SET status='pending' WHERE id=$1",[first.payment_id]);
     assert.equal((await request('/gifts/'+first.id+'/pdf')).status,404);
     assert.equal((await request('/payments/'+first.payment_id+'/confirm',admin,{})).status,200);
+    assert.equal((await request('/gifts/'+first.id+'/refresh-payment',buyer,{})).status,200);
+    const deliveries = (await db.query(`SELECT kind,state,payload FROM moon_ai_outbox WHERE payment_id=$1`,[first.payment_id])).rows;
+    assert.deepEqual(deliveries,[{kind:'gift_certificate',state:'pending',payload:{giftId:first.id}}]);
     const details = (await (await request('/admin/payments/'+first.payment_id+'/details',admin)).json() as any).data;
     assert.equal(details.payment.gift_certificate_id,first.id);
     const history = (await (await request('/admin/payment-history?search='+encodeURIComponent(first.id),admin)).json() as any).data;
@@ -149,6 +152,16 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     assert.deepEqual(await adminList('awaiting_activation'),[]);
     const referral = (await db.query('SELECT inviter_id FROM user_referrals WHERE customer_id=$1',[recipient])).rows[0];
     assert.equal(referral.inviter_id,buyer);
+    const registeredGift=(await (await request('/gifts',buyer,
+      {amount:800,recipientPhone:phone,idempotencyKey:'gift-registered-'+buyer})).json() as any).data;
+    assert.equal((await request('/payments/'+registeredGift.payment_id+'/confirm',admin,{})).status,200);
+    assert.equal((await db.query("SELECT id FROM notifications WHERE user_id=$1 AND dedupe_key=$2",
+      [recipient,'gift-'+registeredGift.id])).rows.length,1);
+    assert.equal((await request('/gifts/'+registeredGift.id+'/send',buyer,{})).status,200);
+    assert.equal((await db.query('SELECT id FROM notifications WHERE user_id=$1 AND target_id=$2',
+      [recipient,registeredGift.id])).rows.length,1);
+    assert.equal((await db.query('SELECT id FROM moon_ai_outbox WHERE payment_id=$1',[registeredGift.payment_id])).rows.length,0);
+    assert.ok((await db.query('SELECT sent_at FROM gift_certificates WHERE id=$1',[registeredGift.id])).rows[0].sent_at);
     await db.query("INSERT INTO service_zones(id,name_ru,city) VALUES($1,'Сертификат тест','Астана')",[checkoutZone]);
     await db.query("INSERT INTO connected_houses(id,zone_id,city,street_ru,house) VALUES($1,$2,'Астана','Тест','1')",[checkoutHouse,checkoutZone]);
     await db.query(`INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price)
@@ -176,6 +189,9 @@ test('gift checkout can be switched on and a shareable purchase activates after 
   } finally {
     await db.query("DELETE FROM app_settings WHERE key IN ('giftCertificatesEnabled','giftCertificatesPresentation')");
     await db.query('DELETE FROM user_referrals WHERE customer_id=$1',[recipient]);
+    await db.query('DELETE FROM moon_ai_outbox WHERE customer_id=$1',[buyer]);
+    await db.query('DELETE FROM chat_participants WHERE user_id=$1',[buyer]);
+    await db.query("DELETE FROM chats WHERE customer_id=$1 AND type='assistant'",[buyer]);
     await db.query('DELETE FROM gift_certificates WHERE purchaser_id=$1',[buyer]);
     await db.query('DELETE FROM bonus_transactions WHERE user_id=$1',[recipient]);
     await db.query('DELETE FROM payments WHERE customer_id=ANY($1::uuid[])',[[buyer,recipient]]);

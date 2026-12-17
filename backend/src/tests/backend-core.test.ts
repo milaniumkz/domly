@@ -1423,7 +1423,7 @@ test('MoonAI 1.1 webhook authenticates the original body and refuses the legacy 
 });
 
 test('MoonAI 1.1 WhatsApp uses new REST host and string template identifiers',async()=>{
- const {sendMessengerFollowup}=await import('../modules/moonMessenger');
+ const {giftCertificateTemplate,sendMessengerFollowup}=await import('../modules/moonMessenger');
  const keys=['moonAiEnabled','moonAiRestApiKey','moonAiOrganizationId','moonAiAgentId','moonAiWabaChannelId','moonAiWabaTemplateId'] as const;
  const previous=Object.fromEntries(keys.map(k=>[k,env[k]]));
  const id='98765432-8765-4321-8765-0123456789ab';
@@ -1444,5 +1444,20 @@ test('MoonAI 1.1 WhatsApp uses new REST host and string template identifiers',as
    return Response.json({status:'active'});
   }) as typeof fetch);
   assert.equal(called.length,4);
+  await sendMessengerFollowup({id:'fixture',kind:'gift_certificate',text:'',phone:'77010000000',gift:{id,amount:15000}},
+   (async (url,options)=>{
+    const {pathname}=new URL(String(url));
+    if(pathname.endsWith('/threads'))return Response.json({results:[]});
+    if(pathname.endsWith('/whatsapp-templates'))return Response.json({templates:[
+      {id,language:'ru',name:giftCertificateTemplate,status:'APPROVED'},
+    ]});
+    if(pathname.endsWith('/whatsapp-chat/initiate')){
+      assert.deepEqual(JSON.parse(String(options?.body)),{
+        phone:'+77010000000',template_id:id,variables:{'1':'15000','2':id},wait_for_delivery:false,
+      });
+      return Response.json({thread_id:id,delivery_status:'enqueued'});
+    }
+    return Response.json({status:'active'});
+   }) as typeof fetch);
  }finally{Object.assign(env,previous);}
 });

@@ -75,6 +75,13 @@ export async function scheduleCheckoutFollowup(db: Database, payment: any) {
     VALUES($1,$2,$3,'abandoned_checkout',$4,$5,NOW()+INTERVAL '5 minutes') ON CONFLICT(dedupe_key) DO NOTHING`,
     [payment.customer_id,chat.id,payment.id,`followup:${payment.id}`,{text:`Служебное событие DomLY: клиент начал оформление покупки, но не завершил оплату за 5 минут. Вежливо уточни, нужна ли помощь с оформлением или оплатой. Не создавай новый счёт без запроса клиента и не утверждай, что покупка оплачена.`}]);
 }
+export async function queueGiftWhatsApp(db: Database, customerId: string, paymentId: string, giftId: string) {
+  const chat=await ensureAssistantChat(db,customerId);
+  await db.query(`INSERT INTO moon_ai_outbox(customer_id,chat_id,payment_id,kind,dedupe_key,payload)
+    VALUES($1,$2,$3,'gift_certificate',$4,$5) ON CONFLICT(dedupe_key) DO NOTHING`,
+    [customerId,chat.id,paymentId,`gift-whatsapp:${giftId}`,{giftId}]);
+}
+
 export async function queueAssistantMessage(db: Queryable, chatId: string, customerId: string, messageId: string, text: string, fileUrl?: string) {
   if(!moonAiReady()) throw new ApiError(503,'integration_not_configured','Помощник временно недоступен.');
   await db.query(`INSERT INTO moon_ai_outbox(customer_id,chat_id,kind,dedupe_key,payload) VALUES($1,$2,'message',$3,$4) ON CONFLICT(dedupe_key) DO NOTHING`,
@@ -188,9 +195,19 @@ export async function processMoonOutbox(db: Database, send: typeof fetch=fetch, 
     let apiTransportFailure=false;
     try {
       if(!['invoice','message'].includes(row.kind)) {
-        const customer=(await db.query('SELECT phone,settings FROM app_users WHERE id=$1',[row.customer_id])).rows[0];
+        const gift=row.kind==='gift_certificate' ? (await db.query(`
+          SELECT g.id,g.amount,g.recipient_phone
+          FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
+          WHERE g.id=$1 AND g.payment_id=$2 AND g.issued_at IS NOT NULL
+            AND g.share_enabled AND p.status='paid'`,[row.payload.giftId,row.payment_id])).rows[0] : null;
+        if(row.kind==='gift_certificate' && !gift) {
+          await db.query("UPDATE moon_ai_outbox SET state='cancelled',failure_code='gift_unavailable',finished_at=NOW() WHERE id=$1",[row.id]);
+          continue;
+        }
+        const customer=gift ? null : (await db.query('SELECT phone,settings FROM app_users WHERE id=$1',[row.customer_id])).rows[0];
         if(customer?.settings?.whatsappOptOut===true)throw new MoonMessengerError('whatsapp_opted_out');
-        const delivery=await sendMessengerFollowup({id:row.id,kind:row.kind,text:row.payload.text,phone:customer?.phone ?? ''},send);
+        const delivery=await sendMessengerFollowup({id:row.id,kind:row.kind,text:row.payload.text,phone:gift?.recipient_phone ?? customer?.phone ?? '',
+          gift:gift ? {id:gift.id,amount:Number(gift.amount)} : undefined},send);
         await db.query(`UPDATE moon_ai_outbox SET state='sent',provider_thread_id=$2,finished_at=NOW(),failure_code=NULL,
           payload=payload || $3::jsonb WHERE id=$1`,[row.id,delivery.threadId,{deliveryChannel:delivery.channel,messengerDelivery:delivery}]);
         sent++;continue;
