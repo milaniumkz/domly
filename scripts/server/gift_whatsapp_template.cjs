@@ -4,8 +4,8 @@ async function main(){
  const e=process.env;
  if(!e.MOON_AI_REST_API_KEY?.startsWith('mai_') || !e.MOON_AI_WABA_CHANNEL_ID) throw Error('MoonAI 1.1 WABA configuration missing');
  const url=`https://app.moonai.kz/api/v1/organizations/${e.MOON_AI_ORGANIZATION_ID}/agents/${e.MOON_AI_AGENT_ID}/channels/${e.MOON_AI_WABA_CHANNEL_ID}/whatsapp-templates`;
- async function request(method,body){
-   const response=await fetch(url,{method,headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`,'Content-Type':'application/json'},
+ async function request(method,body,suffix=''){
+   const response=await fetch(url+suffix,{method,headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`,'Content-Type':'application/json'},
      ...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
    const result=await response.json();
    if(!response.ok) {
@@ -16,6 +16,10 @@ async function main(){
  }
  const list=await request('GET');
  let template=(list.templates??[]).find(row=>row.name===name&&row.language==='ru');
+ if(template?.status==='PENDING') {
+   await request('POST',undefined,'/refresh-statuses');
+   template=(await request('GET')).templates?.find(row=>row.name===name&&row.language==='ru') ?? template;
+ }
  if(!template) template=await request('POST',{name,language:'ru',category:'UTILITY',components:{body:{text,parameters:[
   {position:1,name:'amount',example_value:'15000'},
   {position:2,name:'certificate_id',example_value:'a5076803-de5e-4f67-9286-585d7d4a2cd0'},
