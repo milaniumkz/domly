@@ -2757,6 +2757,9 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const notices=await request('/notifications','GET',undefined,true);
         assert.equal(notices.json.data.filter((n:any)=>n.target_id===topups[0].id && n.target_type==='area_recalculation_payment').length,1);
         assert.equal(Number((await db.query('SELECT amount FROM payments WHERE id=$1',[purchase])).rows[0].amount),7200);
+        const corrected=await request('/admin/quality-checks/'+check+'/approve','POST',{approvedArea:60});
+        assert.equal(corrected.status,200);
+        assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[topups[0].id])).rows[0].status,'cancelled');
       } finally {
         await db.query("DELETE FROM notifications WHERE dedupe_key IN (SELECT 'area-topup:'||id::text FROM payments WHERE payload->>'originalPaymentId'=$1)",[purchase]);
         await db.query('DELETE FROM area_package_adjustments WHERE customer_package_id=$1',[packageId]);

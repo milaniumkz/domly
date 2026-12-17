@@ -30,8 +30,8 @@ export async function createAreaTopups(tx: Queryable, userId: string, address: a
       total: Number(quote.monthlyPrice),
       snapshot: quote.pricingSnapshot,
     };
-    if (!(area > baseline.area)) continue;
     if (!baseline.snapshot || areaQuote(baseline.snapshot, baseline.area) !== baseline.total) {
+      if (!(area > baseline.area)) continue;
       throw new ApiError(409,'pricing_snapshot_required','Для расчёта доплаты нужна исходная стоимость пакета. Проверьте покупку в разделе «Платежи».');
     }
     const adjustments = (await tx.query(`
