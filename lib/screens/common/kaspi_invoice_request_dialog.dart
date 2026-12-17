@@ -64,6 +64,16 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
     onlineAvailable = methods['online'] == true;
     onlineTest = methods['onlineTest'] == true;
   } catch (_) {}
+  if (giftBalance != null) {
+    try {
+      final gifts = await (api ?? BackendApiService.instance)
+          .postMap('/gifts/checkout-balance');
+      giftBalance = (gifts['balance'] as num?)?.toInt() ?? giftBalance;
+    } on BackendApiException catch (error) {
+      // The cached profile remains usable with servers that predate this endpoint.
+      if (error.statusCode != 404) rethrow;
+    }
+  }
   if (!context.mounted) return null;
   final availableBonus =
       bonusBalance.clamp(0, maxBonusToSpend).clamp(0, paymentAmount).toInt();
@@ -168,7 +178,10 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
               if (availableGift > 0)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('Использовать сертификат'.tr()),
+                  title: Text((availableGift < paymentAmount
+                          ? 'Оплатить сертификатом'
+                          : 'Использовать сертификат')
+                      .tr()),
                   subtitle: Text('С сертификата: {amount} ₸'.tr(
                     params: {'amount': '$availableGift'},
                   )),

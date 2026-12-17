@@ -60,7 +60,7 @@ export async function sendGift(db: Database, notifications: NotificationService,
       JOIN payments p ON p.id=g.payment_id
       JOIN app_users u ON u.phone=g.recipient_phone AND u.role='customer' AND u.is_phone_verified
       AND u.deleted_at IS NULL AND NOT u.store_review_only
-      WHERE g.id=$1 AND g.purchaser_id=$2 AND g.issued_at IS NOT NULL AND p.status='paid'`,
+      WHERE g.id=$1 AND g.purchaser_id=$2 AND g.issued_at IS NOT NULL AND p.status='paid' FOR UPDATE OF u`,
       [giftId,purchaserId])).rows[0];
     if (!gift) throw new ApiError(404,'gift_recipient_unavailable','Получатель недоступен. Обновите список сертификатов.');
     await notifications.create({
@@ -69,6 +69,7 @@ export async function sendGift(db: Database, notifications: NotificationService,
       targetType:'gift_certificate',targetId:gift.id,dedupeKey:`gift-${gift.id}`,
     });
     await db.query('UPDATE gift_certificates SET sent_at=COALESCE(sent_at,NOW()) WHERE id=$1',[gift.id]);
+    await activateGiftsForVerifiedAddress(db,gift.recipient_id);
     return {sent:true};
   });
 }
@@ -113,10 +114,10 @@ async function creditGift(db: Queryable, user: GiftRecipient, gift: RedeemableGi
   return { balance: Number(balance.gift_balance) };
 }
 
-// The area confirmation transaction already holds the account lock.
+// All callers hold the recipient account lock.
 export async function activateGiftsForVerifiedAddress(db: Queryable, userId: string) {
   const user = await giftAccount(db,userId);
-  if (!user) return;
+  if (!user || !(await db.query('SELECT 1 FROM customer_addresses WHERE user_id=$1 AND verified_area>0 LIMIT 1',[userId])).rows.length) return;
   const gifts = (await db.query<RedeemableGift>(`SELECT g.* FROM gift_certificates g
     JOIN payments p ON p.id=g.payment_id
     WHERE g.recipient_phone=$1 AND g.issued_at IS NOT NULL AND g.redeemed_at IS NULL
