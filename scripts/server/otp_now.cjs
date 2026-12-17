@@ -9,8 +9,8 @@ async function main(){
   const result={provider,recent:rows[0]};
   if(provider==='greenapi'){
    const base='https://7700.api.greenapi.com/waInstance'+e.GREEN_API_INSTANCE_ID;
-   const request=async method=>{
-    const r=await fetch(base+'/'+method+'/'+e.GREEN_API_TOKEN,{signal:AbortSignal.timeout(8000)});
+   const request=async (method,host=base)=>{
+    const r=await fetch(host+'/'+method+'/'+e.GREEN_API_TOKEN,{signal:AbortSignal.timeout(8000)});
     const body=await r.text();
     const reason=[
       ['not_authorized',/not.authori[sz]ed|unauthori[sz]ed|не авториз/i],
@@ -21,16 +21,25 @@ async function main(){
       ['maintenance',/maintenance|starting|initializ|sleep|offline/i],
       ['bad_credentials',/invalid.*token|token.*invalid|incorrect.*token/i],
     ].find(([,rule])=>rule.test(body))?.[0];
-    return {http:r.status,data:r.ok?JSON.parse(body):null,reason:reason??null};
+    let summary=null;
+    if(!r.ok){
+      const parsed=JSON.parse(body||'{}');
+      summary=String(parsed.message??parsed.error??parsed.errorMessage??'')
+        .replaceAll(e.GREEN_API_TOKEN,'[credential]').replace(/https?:\/\/\S+|[a-zA-Z0-9_-]{18,}|\d{4,}/g,'[redacted]').slice(0,180);
+    }
+    return {http:r.status,data:r.ok?JSON.parse(body):null,reason:reason??null,summary};
    };
    const state=await request('getStateInstance');
    result.http=state.http;
    result.state=state.data?.stateInstance??null;
    result.reason=state.reason;
+   result.summary=state.summary;
    result.fallbackEnabled=e.OTP_FAILURE_FALLBACK==='true'||Date.parse(e.OTP_FAILURE_FALLBACK_UNTIL||'')>Date.now();
    if(!state.data){
     const alt=await request('getSettings');
-    result.settings={http:alt.http,reason:alt.reason};
+    result.settings={http:alt.http,reason:alt.reason,summary:alt.summary};
+    const legacy=await request('getStateInstance','https://api.green-api.com/waInstance'+e.GREEN_API_INSTANCE_ID);
+    result.global={http:legacy.http,state:legacy.data?.stateInstance??null,summary:legacy.summary};
    }
   }
   console.log('OTP_HEALTH='+JSON.stringify(result));
