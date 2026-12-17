@@ -64,6 +64,15 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
     onlineAvailable = methods['online'] == true;
     onlineTest = methods['onlineTest'] == true;
   } catch (_) {}
+  if (giftBalance != null) {
+    try {
+      final gifts = await (api ?? BackendApiService.instance)
+          .postMap('/gifts/checkout-balance');
+      giftBalance = (gifts['balance'] as num?)?.toInt() ?? giftBalance;
+    } on BackendApiException {
+      // If the balance lookup fails, checkout still uses the last profile balance.
+    }
+  }
   if (!context.mounted) return null;
   final availableBonus =
       bonusBalance.clamp(0, maxBonusToSpend).clamp(0, paymentAmount).toInt();
@@ -168,9 +177,9 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
               if (availableGift > 0)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('Использовать сертификат'.tr()),
+                  title: Text('Оплатить сертификатом'.tr()),
                   subtitle: Text('С сертификата: {amount} ₸'.tr(
-                    params: {'amount': '$availableGift'},
+                    params: {'amount': '${useGift ? availableGift : 0}'},
                   )),
                   value: useGift,
                   onChanged: (value) => setState(() => useGift = value == true),
@@ -264,7 +273,7 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
               const SizedBox(height: 14),
               if (useGift && availableGift == paymentAmount)
                 DomlyPrimaryButton(
-                  label: 'Оплатить сертификатом',
+                  label: 'Оплатить',
                   icon: Icons.card_giftcard,
                   onPressed: () => Navigator.of(dialogContext).pop(
                     const DomlyPaymentSelection(

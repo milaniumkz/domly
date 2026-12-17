@@ -5001,13 +5001,6 @@
     ]
   },
   {
-    "key": "t_89400fda1d6f5c27",
-    "source": "Использовать сертификат",
-    "locations": [
-      "lib/screens/common/kaspi_invoice_request_dialog.dart"
-    ]
-  },
-  {
     "key": "t_d5fec7479b43780f",
     "source": "История",
     "locations": [
@@ -8175,6 +8168,7 @@
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/client/payment_history_screen.dart",
+      "lib/screens/common/kaspi_invoice_request_dialog.dart",
       "lib/ui/customer_home_reference.dart"
     ]
   },

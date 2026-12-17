@@ -152,16 +152,6 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     assert.deepEqual(await adminList('awaiting_activation'),[]);
     const referral = (await db.query('SELECT inviter_id FROM user_referrals WHERE customer_id=$1',[recipient])).rows[0];
     assert.equal(referral.inviter_id,buyer);
-    const registeredGift=(await (await request('/gifts',buyer,
-      {amount:800,recipientPhone:phone,idempotencyKey:'gift-registered-'+buyer})).json() as any).data;
-    assert.equal((await request('/payments/'+registeredGift.payment_id+'/confirm',admin,{})).status,200);
-    assert.equal((await db.query("SELECT id FROM notifications WHERE user_id=$1 AND dedupe_key=$2",
-      [recipient,'gift-'+registeredGift.id])).rows.length,1);
-    assert.equal((await request('/gifts/'+registeredGift.id+'/send',buyer,{})).status,200);
-    assert.equal((await db.query('SELECT id FROM notifications WHERE user_id=$1 AND target_id=$2',
-      [recipient,registeredGift.id])).rows.length,1);
-    assert.equal((await db.query('SELECT id FROM moon_ai_outbox WHERE payment_id=$1',[registeredGift.payment_id])).rows.length,0);
-    assert.ok((await db.query('SELECT sent_at FROM gift_certificates WHERE id=$1',[registeredGift.id])).rows[0].sent_at);
     await db.query("INSERT INTO service_zones(id,name_ru,city) VALUES($1,'Сертификат тест','Астана')",[checkoutZone]);
     await db.query("INSERT INTO connected_houses(id,zone_id,city,street_ru,house) VALUES($1,$2,'Астана','Тест','1')",[checkoutHouse,checkoutZone]);
     await db.query(`INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price)
@@ -182,6 +172,22 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     assert.equal(partial.giftSpent,5000);
     assert.equal(partial.payableAmount,1000);
     assert.equal((await db.query('SELECT gift_balance FROM app_users WHERE id=$1',[recipient])).rows[0].gift_balance,'0.00');
+    const registeredGift=(await (await request('/gifts',buyer,
+      {amount:800,recipientPhone:phone,idempotencyKey:'gift-registered-'+buyer})).json() as any).data;
+    assert.equal((await request('/payments/'+registeredGift.payment_id+'/confirm',admin,{})).status,200);
+    assert.equal((await db.query("SELECT id FROM notifications WHERE user_id=$1 AND dedupe_key=$2",
+      [recipient,'gift-'+registeredGift.id])).rows.length,1);
+    assert.equal((await request('/gifts/'+registeredGift.id+'/send',buyer,{})).status,200);
+    assert.equal((await db.query('SELECT id FROM notifications WHERE user_id=$1 AND target_id=$2',
+      [recipient,registeredGift.id])).rows.length,1);
+    assert.equal((await db.query('SELECT id FROM moon_ai_outbox WHERE payment_id=$1',[registeredGift.payment_id])).rows.length,0);
+    assert.ok((await db.query('SELECT sent_at FROM gift_certificates WHERE id=$1',[registeredGift.id])).rows[0].sent_at);
+    for (let attempt=0;attempt<2;attempt++) {
+      const checkoutBalance=await request('/gifts/checkout-balance',recipient,{});
+      assert.equal((await checkoutBalance.json() as any).data.balance,800);
+    }
+    assert.equal((await db.query(`SELECT COUNT(*)::int AS count FROM bonus_transactions
+      WHERE payment_id=$1 AND user_id=$2 AND type='accrual'`,[registeredGift.payment_id,recipient])).rows[0].count,1);
 
     assert.equal((await request('/admin/settings',admin,{key:'giftCertificatesEnabled',value:false})).status,200);
     assert.equal((await request('/gifts',buyer,input)).status,403);

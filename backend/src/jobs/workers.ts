@@ -9,7 +9,7 @@ import {sendLocalizedPush} from '../localization';
 import {technicalTick} from '../technical/runtime';
 import {StorageService, PaymentGatewayService} from '../modules/integrations';
 import {observeWorker} from '../technical/jobs';
-import {processMoonOutbox,notifyMoonInvoiceFailures} from '../modules/moonAi';
+import {processMoonOutbox,notifyMoonInvoiceFailures,notifyDelayedMoonInvoiceReviews} from '../modules/moonAi';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { env, validateEnvForRuntime } from '../common/env';
@@ -199,7 +199,7 @@ void maintenanceQueue.add('expire-order-offers', {}, {
   removeOnComplete: true,
 });
 
-workers.push(new Worker('moon-ai', async()=>{try{await recoverAddonCheckouts(db,notificationService);}catch{console.warn('[addon-checkout] Recovery deferred; normal invoice delivery continues');}await processMoonOutbox(db);await notifyMoonInvoiceFailures(db,notificationService);},{connection}));
+workers.push(new Worker('moon-ai', async()=>{try{await recoverAddonCheckouts(db,notificationService);}catch{console.warn('[addon-checkout] Recovery deferred; normal invoice delivery continues');}await processMoonOutbox(db);await notifyMoonInvoiceFailures(db,notificationService);await notifyDelayedMoonInvoiceReviews(db,notificationService);},{connection}));
 void (async()=>{
   for(const job of await moonQueue.getRepeatableJobs())if(job.name==='moon-ai-outbox'&&Number(job.every)!==2000)await moonQueue.removeRepeatableByKey(job.key);
   await moonQueue.add('moon-ai-outbox', {}, {jobId:'moon-ai-outbox',repeat:{every:2000},removeOnComplete:true});

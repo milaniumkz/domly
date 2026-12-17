@@ -1,6 +1,13 @@
+import 'dart:convert';
+
 import 'package:domly/screens/common/kaspi_invoice_request_dialog.dart';
 import 'package:domly/screens/common/order_payment_retry.dart';
 import 'package:domly/services/firestore_data_service.dart';
+import 'package:domly/services/backend_api_service.dart';
+import 'package:domly/services/session_store.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -8,11 +15,22 @@ void main() {
   testWidgets('gift balance shows the exact balance due and can be deselected',
       (tester) async {
     DomlyPaymentSelection? result;
+    SharedPreferences.setMockInitialValues({});
+    final store=SessionStore();
+    await store.saveBackendSession(const BackendSession(
+      accessToken:'checkout-test',refreshToken:'fixture',userId:'buyer',role:'customer',
+    ));
+    final api=BackendApiService.forTesting(sessionStore:store,client:MockClient((request) async {
+      final balance=request.url.path.endsWith('/gifts/checkout-balance');
+      if (balance) expect(request.method,'POST');
+      else expect(request.url.path,endsWith('/payments/methods'));
+      return http.Response(jsonEncode({'ok':true,'data':balance?{'balance':5000}:{'online':true}}),200);
+    }));
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
       builder: (context) => TextButton(
         onPressed: () async {
           result = await showPaymentMethodOptionsDialog(
-            context, paymentAmount: 6000, giftBalance: 5000,
+            context, paymentAmount: 6000, giftBalance: 0, api: api,
           );
         },
         child: const Text('Open'),
@@ -20,14 +38,19 @@ void main() {
     ))));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.text('Использовать сертификат'), findsOneWidget);
+    expect(find.text('Оплатить сертификатом'), findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isTrue);
+    expect(find.text('С сертификата: 5000 ₸'), findsOneWidget);
     expect(find.text('Сумма нового счёта: 1000 ₸'), findsOneWidget);
     await tester.tap(find.byType(CheckboxListTile));
     await tester.pumpAndSettle();
     expect(find.text('Сумма нового счёта: 6000 ₸'), findsOneWidget);
+    expect(find.text('С сертификата: 0 ₸'), findsOneWidget);
     await tester.tap(find.text('Kaspi.kz'));
     await tester.pumpAndSettle();
     expect(result?.useGiftCertificate, isFalse);
+    await store.clearBackendSession();
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('Kaspi preview shows zero after full bonus spend and restores balance on uncheck', (tester) async {

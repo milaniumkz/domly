@@ -223,7 +223,7 @@ test('temporary delivery fallback completes backend login and the code is single
 test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campaigns', {skip: !process.env.DOMLY_INTEGRATION_DATABASE_URL}, async t => {
   const {env}=await import('../common/env');
   const {ensureAssistantChat,queueMoonInvoice,scheduleCheckoutFollowup,scheduleSignupFollowup,processMoonOutbox,
-    acceptMoonChatEvent,acceptMoonPaymentStatus,matchMoonPaymentStatus,ensureGuestSession,guestSession,bindGuestSession,queueAssistantMessage}=await import('../modules/moonAi');
+    acceptMoonChatEvent,acceptMoonPaymentStatus,matchMoonPaymentStatus,notifyDelayedMoonInvoiceReviews,ensureGuestSession,guestSession,bindGuestSession,queueAssistantMessage}=await import('../modules/moonAi');
   const {sendMessengerFollowup}=await import('../modules/moonMessenger');
   const previous={moonAiEnabled:env.moonAiEnabled,moonAiChannelUrl:env.moonAiChannelUrl,moonAiChannelApiKey:env.moonAiChannelApiKey,moonAiWebhookToken:env.moonAiWebhookToken,moonAiSource:env.moonAiSource,
     moonAiRestApiKey:env.moonAiRestApiKey,moonAiOrganizationId:env.moonAiOrganizationId,moonAiAgentId:env.moonAiAgentId,moonAiWabaChannelId:env.moonAiWabaChannelId,moonAiWabaTemplateId:env.moonAiWabaTemplateId};
@@ -312,6 +312,32 @@ test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campai
       await assert.rejects(matchMoonPaymentStatus(db,{...paid,phone:'123'}));
       await assert.rejects(matchMoonPaymentStatus(db,{...paid,amount:NaN}));
       const noMatch=await matchMoonPaymentStatus(db,{...paid,amount:99102});assert.equal(noMatch.resolution,'not_found');assert.equal(noMatch.payment,null);
+    });
+    await t.test('minute-rounded exact invoice acknowledgements match without confirming payment', async () => {
+      const id=randomUUID(),phone='+77000000000',amount=99132;
+      const minute=Math.floor((Date.now()-120000)/60000)*60000;
+      const dateTime=new Date(minute).toISOString(), requested=new Date(minute+14000).toISOString();
+      await db.query(`INSERT INTO payments(id,customer_id,provider,status,amount,invoice_phone,invoice_requested_at)
+        VALUES($1,$2,'kaspi','invoice_requested',$3,$4,$5)`,[id,user,amount,phone,requested]);
+      await db.query(`INSERT INTO moon_ai_outbox(customer_id,chat_id,payment_id,kind,dedupe_key,payload,state,started_at)
+        VALUES($1,$2,$3,'invoice',$4,'{}','sent',$5)`,[user,chatId,id,'minute-fixture:'+id,requested]);
+      const event={phone,amount,dateTime,paymentId:id,status:'invoice_sent' as const};
+      assert.equal((await matchMoonPaymentStatus(db,{...event,paymentId:undefined})).resolution,'not_found');
+      const unresolved=await matchMoonPaymentStatus(db,{...event,dateTime:new Date(minute-60000).toISOString()});
+      assert.equal(unresolved.reviewReason,'outside_invoice_window');
+      const alerts: any[]=[];
+      const notifier={createAdminEvent:async (alert:any)=>{alerts.push(alert);return [];}};
+      await notifyDelayedMoonInvoiceReviews(db,notifier);
+      assert.equal(alerts.filter(a=>a.targetId===id).length,0);
+      await db.query("UPDATE moon_ai_payment_callbacks SET received_at=NOW()-INTERVAL '121 seconds' WHERE id=$1",[unresolved.callbackId]);
+      await notifyDelayedMoonInvoiceReviews(db,notifier);
+      await notifyDelayedMoonInvoiceReviews(db,notifier);
+      assert.equal(alerts.filter(a=>a.targetId===id).length,1);
+      assert.equal((await matchMoonPaymentStatus(db,{...event,status:'paid'})).reviewReason,'outside_invoice_window');
+      const result=await matchMoonPaymentStatus(db,event);
+      assert.equal(result.resolution,'matched');
+      assert.equal(result.payment?.status,'invoice_requested');
+      assert.equal(result.payment?.paid_at,null);
     });
     await t.test('ambiguous phone/amount callbacks never confirm either payment', async () => {
       const ids=[randomUUID(),randomUUID()],dateTime=new Date(Date.now()-30000).toISOString();

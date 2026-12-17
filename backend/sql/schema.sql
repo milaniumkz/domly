@@ -1313,6 +1313,9 @@ CREATE TABLE IF NOT EXISTS moon_ai_payment_callbacks (
  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_moon_invoice_reviews_due ON moon_ai_payment_callbacks(received_at)
+  WHERE payload->>'reviewDelayed'='true' AND NOT (payload ? 'reviewAlertedAt');
+
 
 -- Restore the payment gate for outstanding, unassigned legacy orders.
 WITH corrected AS (
