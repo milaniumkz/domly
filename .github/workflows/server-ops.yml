@@ -1,17 +1,17 @@
-name: Calendar save diagnostics
+name: Area payment diagnostics
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   audit:
-    if: github.ref == 'refs/heads/ops/calendar-week-diagnostics'
+    if: github.ref == 'refs/heads/ops/area-payment-check'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Audit calendar saves without modifying the database
+      - name: Audit area and payment snapshots without modifying the database
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
