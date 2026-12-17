@@ -4,20 +4,22 @@ import json
 import re
 import sys
 import unittest
+from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
-from aggregate_health import PRODUCTION, TOPICS, classify
+from aggregate_health import PRODUCTION, TOPICS, classify, observations
 
 CODES = {
     'HTTP_4XX', 'HTTP_5XX', 'TIMEOUT', 'ERROR', 'RUNNING', 'STOPPED',
     'DISK_FREE_MIB', 'DISK_UNAVAILABLE', 'DISCOVERY_UNAVAILABLE',
     'CONTAINER_MISSING', 'STATE_UNAVAILABLE', 'LOG_READ_OK', 'LOG_UNAVAILABLE',
-    'CHECK_FAILED',
+    'CHECK_FAILED', 'STANDBY',
 }
 KEYS = {'time', 'code', 'component', 'count'}
 
 
 def verified_rows(lines, scope):
-    names = (set(PRODUCTION) if scope == 'production' else {'lab'}) | set(TOPICS) | {'disk', 'server'}
+    names = ((set(PRODUCTION) | {'caddy'}) if scope == 'production' else {'lab'}) | set(TOPICS) | {'disk', 'server'}
     allowed = {f'{scope}.{name}' for name in names}
     for line in lines:
         row = json.loads(line)
@@ -52,6 +54,51 @@ class ReportTests(unittest.TestCase):
             ('2026-12-15T13:00:00+00:00', 'ERROR', 'ai-lab.promotions'): 1,
             ('2026-12-15T13:00:00+00:00', 'ERROR', 'ai-lab.bot'): 1,
         })
+
+    def test_expected_proxy_standby_only_with_positive_caddy_state(self):
+        start = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 16, tzinfo=timezone.utc)
+        cases = (
+            ('active', 0, 'RUNNING', 'STANDBY'),
+            ('inactive', 3, 'STOPPED', 'CONTAINER_MISSING'),
+            ('unknown', 4, 'STATE_UNAVAILABLE', 'CONTAINER_MISSING'),
+        )
+        for stdout, rc, caddy, nginx in cases:
+            with self.subTest(caddy=stdout):
+                def fake_command(args):
+                    return SimpleNamespace(stdout=stdout, returncode=rc) if args[0] == 'systemctl' else (
+                        SimpleNamespace(stdout='', returncode=0)
+                    )
+                with patch('aggregate_health.command', side_effect=fake_command):
+                    report = list(observations('production', '.', start, end))
+                rows = [dict(time=t, code=c, component=k, count=n) for t,c,k,n in report]
+                self.assertEqual(list(verified_rows(map(json.dumps, rows), 'production')), rows)
+                self.assertIn((end.isoformat(), caddy, 'production.caddy', 1), report)
+                self.assertIn((end.isoformat(), nginx, 'production.nginx', 1), report)
+
+    def test_existing_nginx_container_stop_remains_visible_without_caddy(self):
+        start = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 16, tzinfo=timezone.utc)
+        for caddy_on, nginx_on, expected in (
+            (True, False, 'STANDBY'), (False, False, 'STOPPED'), (True, True, 'RUNNING'),
+        ):
+            with self.subTest(caddy_on=caddy_on, nginx_on=nginx_on):
+                def fake_command(args):
+                    if args[0] == 'systemctl':
+                        return SimpleNamespace(stdout='active' if caddy_on else 'inactive',
+                                               returncode=0 if caddy_on else 3)
+                    if args[1] == 'inspect':
+                        return SimpleNamespace(stdout='true' if nginx_on else 'false', returncode=0)
+                    return SimpleNamespace(stdout='abcdefabcdef' if args[-1] == 'nginx' else '',
+                                           returncode=0)
+                proc = MagicMock(stdout=[])
+                proc.wait.return_value = 0
+                with patch('aggregate_health.command', side_effect=fake_command), (
+                    patch('aggregate_health.subprocess.Popen', return_value=proc)
+                ):
+                    report = list(observations('production', '.', start, end))
+                self.assertIn((end.isoformat(), expected, 'production.nginx', 1), report)
+                self.assertIn((end.isoformat(), 'LOG_READ_OK', 'production.nginx', 1), report)
 
     def test_rejects_raw_lines_unknown_values_and_cross_scope(self):
         row = dict(time='2026-12-15T12:00:00+00:00', code='ERROR', component='ai-lab.bot', count=1)

@@ -69,15 +69,31 @@ def observations(scope, app_dir, start, end):
         yield now, 'DISK_FREE_MIB', f'{scope}.disk', shutil.disk_usage(disk).free // 1048576
     except OSError:
         yield now, 'DISK_UNAVAILABLE', f'{scope}.disk', 1
+    caddy_active = False
+    if scope == 'production':
+        try:
+            state = command(['systemctl', 'is-active', 'caddy'])
+            caddy_active = state.returncode == 0 and state.stdout.strip() == 'active'
+            caddy_code = 'RUNNING' if caddy_active else (
+                'STOPPED' if state.stdout.strip() in {'inactive', 'failed'} else 'STATE_UNAVAILABLE'
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            caddy_code = 'STATE_UNAVAILABLE'
+        yield now, caddy_code, 'production.caddy', 1
     counts = Counter()
     for service, ids in identifiers.items():
         component = f'{scope}.{service}'
         if not ids:
-            yield now, 'DISCOVERY_UNAVAILABLE' if ids is None else 'CONTAINER_MISSING', component, 1
+            code = 'DISCOVERY_UNAVAILABLE' if ids is None else 'CONTAINER_MISSING'
+            if not ids and ids is not None and service == 'nginx' and caddy_active:
+                code = 'STANDBY'
+            yield now, code, component, 1
             continue
         for container in ids:
             state = command(['docker', 'inspect', '--type', 'container', '--format', '{{.State.Running}}', container])
             code = {'true': 'RUNNING', 'false': 'STOPPED'}.get(state.stdout.strip(), 'STATE_UNAVAILABLE')
+            if service == 'nginx' and caddy_active and code == 'STOPPED':
+                code = 'STANDBY'
             yield now, code, component, 1
             # Both Docker streams stay inside the remote process.
             proc = subprocess.Popen(['timeout', '60s', 'docker', 'logs', '--timestamps', '--since', start.isoformat(),
