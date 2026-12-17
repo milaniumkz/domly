@@ -3,7 +3,7 @@ description: Премиальное приложение для регулярн
 
 publish_to: 'none'
 
-version: 1.0.34+46
+version: 1.0.35+47
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
