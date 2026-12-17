@@ -406,12 +406,11 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     if (payment.status && payment.status !== 'paid') return payment;
     // Serialize with bonus debit/cancellation without acquiring a second pool connection.
     const isGift=payment.payload?.kind==='gift_certificate';
-    const owners=isGift ? (await deps.db.query(`SELECT u.id,u.store_review_only FROM app_users u
+    const owner=isGift ? (await deps.db.query(`SELECT u.id,u.store_review_only FROM app_users u
       WHERE u.id=$1 OR (u.role='customer' AND u.is_phone_verified AND u.deleted_at IS NULL AND NOT u.store_review_only
         AND EXISTS(SELECT 1 FROM gift_certificates g WHERE g.payment_id=$2 AND g.recipient_phone=u.phone))
-      ORDER BY u.id FOR UPDATE OF u`,[payment.customer_id,payment.id])).rows :
-      (await deps.db.query('SELECT id,store_review_only FROM app_users WHERE id=$1 FOR UPDATE',[payment.customer_id])).rows;
-    const owner=owners.find(row=>row.id===payment.customer_id);
+      ORDER BY u.id FOR UPDATE OF u`,[payment.customer_id,payment.id])).rows.find(row=>row.id===payment.customer_id) :
+      first((await deps.db.query('SELECT id,store_review_only FROM app_users WHERE id=$1 FOR UPDATE',[payment.customer_id])).rows);
     if(owner?.store_review_only)return payment;
     if(payment.customer_package_id && (await deps.db.query(
       "SELECT 1 FROM customer_packages WHERE id=$1 AND purchase_config ? 'checkoutOrderId'",[payment.customer_package_id],

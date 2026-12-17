@@ -378,7 +378,8 @@ export async function matchMoonPaymentStatus(db: Database, input: {
       return {resolution: old.resolution as string, duplicate: true, callbackId: old.id as string, candidateIds: old.candidate_ids.length ? old.candidate_ids as string[] : old.payload?.reviewReason && old.payload?.paymentId ? [old.payload.paymentId] : [], payment, reviewReason: old.payload?.reviewReason as string|undefined};
     }
     // Use the original event time, not delivery time: delayed retries cannot
-    // confirm a new invoice created after the bank event.
+    // confirm a new invoice created after the bank event. Acknowledgements
+    // with the exact payment ID may report the start of the dispatch minute.
     const candidates = (await tx.query(`SELECT * FROM payments
       WHERE provider='kaspi' AND regexp_replace(invoice_phone,'[^0-9]','','g')=$1 AND amount=$2
         AND invoice_requested_at IS NOT NULL
@@ -387,7 +388,14 @@ export async function matchMoonPaymentStatus(db: Database, input: {
           WHERE retry.payload->>'retryOfPaymentId'=payments.id::text
           AND regexp_replace(retry.invoice_phone,'[^0-9]','','g')=$1 AND retry.amount=$2
           AND retry.invoice_requested_at<=$3::timestamptz))
-        AND invoice_requested_at<=$3::timestamptz+INTERVAL '1 second'
+        AND (invoice_requested_at<=$3::timestamptz+INTERVAL '1 second'
+          OR ($4='invoice_sent' AND id=$5::uuid
+            AND $3::timestamptz=date_trunc('minute',invoice_requested_at)
+            AND EXISTS(SELECT 1 FROM moon_ai_outbox delivery
+              WHERE delivery.payment_id=payments.id AND delivery.kind='invoice'
+                AND delivery.state IN ('sent','processing')
+                AND delivery.started_at>=invoice_requested_at
+                AND delivery.started_at>=NOW()-INTERVAL '5 minutes')))
         AND (invoice_requested_at>=$3::timestamptz-CASE WHEN $4='invoice_sent' THEN INTERVAL '20 minutes' ELSE INTERVAL '72 hours' END
           OR ($5::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM moon_ai_outbox sent
             WHERE sent.payment_id=payments.id AND sent.kind='invoice' AND sent.state IN ('sent','processing')

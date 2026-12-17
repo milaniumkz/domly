@@ -20,11 +20,14 @@ void main() {
     ))));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.text('Использовать сертификат'), findsOneWidget);
+    expect(find.text('Оплатить сертификатом'), findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isTrue);
+    expect(find.text('С сертификата: 5000 ₸'), findsOneWidget);
     expect(find.text('Сумма нового счёта: 1000 ₸'), findsOneWidget);
     await tester.tap(find.byType(CheckboxListTile));
     await tester.pumpAndSettle();
     expect(find.text('Сумма нового счёта: 6000 ₸'), findsOneWidget);
+    expect(find.text('С сертификата: 0 ₸'), findsOneWidget);
     await tester.tap(find.text('Kaspi.kz'));
     await tester.pumpAndSettle();
     expect(result?.useGiftCertificate, isFalse);

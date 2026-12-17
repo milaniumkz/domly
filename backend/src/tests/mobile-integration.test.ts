@@ -313,6 +313,22 @@ test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campai
       await assert.rejects(matchMoonPaymentStatus(db,{...paid,amount:NaN}));
       const noMatch=await matchMoonPaymentStatus(db,{...paid,amount:99102});assert.equal(noMatch.resolution,'not_found');assert.equal(noMatch.payment,null);
     });
+    await t.test('minute-rounded exact invoice acknowledgements match without confirming payment', async () => {
+      const id=randomUUID(),phone='+77000000000',amount=99132;
+      const minute=Math.floor((Date.now()-120000)/60000)*60000;
+      const dateTime=new Date(minute).toISOString(), requested=new Date(minute+14000).toISOString();
+      await db.query(`INSERT INTO payments(id,customer_id,provider,status,amount,invoice_phone,invoice_requested_at)
+        VALUES($1,$2,'kaspi','invoice_requested',$3,$4,$5)`,[id,user,amount,phone,requested]);
+      await db.query(`INSERT INTO moon_ai_outbox(customer_id,chat_id,payment_id,kind,dedupe_key,payload,state,started_at)
+        VALUES($1,$2,$3,'invoice',$4,'{}','sent',$5)`,[user,chatId,id,'minute-fixture:'+id,requested]);
+      const event={phone,amount,dateTime,paymentId:id,status:'invoice_sent' as const};
+      assert.equal((await matchMoonPaymentStatus(db,{...event,paymentId:undefined})).resolution,'not_found');
+      assert.equal((await matchMoonPaymentStatus(db,{...event,status:'paid'})).reviewReason,'outside_invoice_window');
+      const result=await matchMoonPaymentStatus(db,event);
+      assert.equal(result.resolution,'matched');
+      assert.equal(result.payment?.status,'invoice_requested');
+      assert.equal(result.payment?.paid_at,null);
+    });
     await t.test('ambiguous phone/amount callbacks never confirm either payment', async () => {
       const ids=[randomUUID(),randomUUID()],dateTime=new Date(Date.now()-30000).toISOString();
       for(const id of ids) await db.query("INSERT INTO payments(id,customer_id,provider,status,amount,invoice_phone,invoice_requested_at) VALUES($1,$2,'kaspi','invoice_requested',99103,'+77000000000',NOW()-INTERVAL '2 minutes')",[id,user]);
