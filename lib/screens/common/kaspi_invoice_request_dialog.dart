@@ -26,10 +26,12 @@ class DomlyPaymentSelection {
   const DomlyPaymentSelection({
     required this.method,
     required this.useBonus,
+    this.useGiftCertificate,
   });
 
   final DomlyPaymentMethod method;
   final bool useBonus;
+  final bool? useGiftCertificate;
 }
 
 Future<String?> showKaspiInvoiceRequestDialog(BuildContext context) async {
@@ -50,6 +52,7 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
   int maxBonusToSpend = 0,
   int paymentAmount = 0,
   int alreadyPaidBonus = 0,
+  int? giftBalance,
 }) async {
   bool onlineAvailable = false;
   bool onlineTest = false;
@@ -64,6 +67,8 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
       bonusBalance.clamp(0, maxBonusToSpend).clamp(0, paymentAmount).toInt();
   final canPayFullyWithBonus =
       paymentAmount > 0 && availableBonus >= paymentAmount;
+  final availableGift = (giftBalance ?? 0).clamp(0, paymentAmount).toInt();
+  var useGift = availableGift > 0;
   var useBonus = false;
   return showDialog<DomlyPaymentSelection>(
     context: context,
@@ -84,6 +89,8 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                 ? () => Navigator.of(dialogContext).pop(
                       DomlyPaymentSelection(
                           method: method,
+                          useGiftCertificate:
+                              giftBalance == null ? null : useGift,
                           useBonus:
                               method == DomlyPaymentMethod.online && onlineTest
                                   ? false
@@ -156,6 +163,16 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                   color: DomlyPalette.foreground(DomlyColors.foreground),
                 ),
               ),
+              if (availableGift > 0)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Использовать сертификат'.tr()),
+                  subtitle: Text('С сертификата: {amount} ₸'.tr(
+                    params: {'amount': '$availableGift'},
+                  )),
+                  value: useGift,
+                  onChanged: (value) => setState(() => useGift = value == true),
+                ),
               if (paymentAmount > 0 || alreadyPaidBonus > 0) ...[
                 const SizedBox(height: 12),
                 if (alreadyPaidBonus > 0)
@@ -168,12 +185,12 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                 Text(
                     'Сумма нового счёта: {amount} ₸'.tr(params: {
                       'amount':
-                          '${(paymentAmount - (useBonus ? availableBonus : 0)).clamp(0, paymentAmount)}',
+                          '${(paymentAmount - (useBonus ? availableBonus : 0) - (useGift ? availableGift : 0)).clamp(0, paymentAmount)}',
                     }),
                     style: const TextStyle(
                         fontSize: 17, fontWeight: FontWeight.w800)),
               ],
-              if (bonusBalance > 0 || paymentAmount > 0) ...[
+              if (bonusBalance > 0 || (paymentAmount > 0 && availableGift == 0)) ...[
                 const SizedBox(height: 6),
                 Text('Бонусов на балансе: {amount} ₸'
                     .tr(params: {'amount': '$bonusBalance'})),
@@ -242,25 +259,39 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                 ],
               ],
               const SizedBox(height: 14),
-              option(
-                icon: Icons.credit_card,
-                title:
-                    onlineTest ? 'Онлайн-платёж — тест BCC' : 'Онлайн-платёж',
-                subtitle: onlineAvailable
-                    ? onlineTest
-                        ? 'Только тестовые карты. Покупка не будет оплачена настоящими деньгами; бонусы не используются.'
-                        : 'Оплата картой внутри приложения'
-                    : 'Временно недоступно: банк не настроен на сервере',
-                enabled: onlineAvailable,
-                method: DomlyPaymentMethod.online,
-              ),
-              const SizedBox(height: 10),
-              option(
-                icon: Icons.phone_iphone,
-                title: 'Kaspi.kz',
-                subtitle: 'Выставить счёт по номеру телефона',
-                method: DomlyPaymentMethod.kaspi,
-              ),
+              if (useGift && availableGift == paymentAmount)
+                DomlyPrimaryButton(
+                  label: 'Оплатить сертификатом',
+                  icon: Icons.card_giftcard,
+                  onPressed: () => Navigator.of(dialogContext).pop(
+                    const DomlyPaymentSelection(
+                      method: DomlyPaymentMethod.bonus,
+                      useBonus: false,
+                      useGiftCertificate: true,
+                    ),
+                  ),
+                )
+              else ...[
+                option(
+                  icon: Icons.credit_card,
+                  title:
+                      onlineTest ? 'Онлайн-платёж — тест BCC' : 'Онлайн-платёж',
+                  subtitle: onlineAvailable
+                      ? onlineTest
+                          ? 'Только тестовые карты. Покупка не будет оплачена настоящими деньгами; бонусы не используются.'
+                          : 'Оплата картой внутри приложения'
+                      : 'Временно недоступно: банк не настроен на сервере',
+                  enabled: onlineAvailable,
+                  method: DomlyPaymentMethod.online,
+                ),
+                const SizedBox(height: 10),
+                option(
+                  icon: Icons.phone_iphone,
+                  title: 'Kaspi.kz',
+                  subtitle: 'Выставить счёт по номеру телефона',
+                  method: DomlyPaymentMethod.kaspi,
+                ),
+              ],
             ],
           )),
         );

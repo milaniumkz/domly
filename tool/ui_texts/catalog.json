@@ -4993,6 +4993,13 @@
     ]
   },
   {
+    "key": "t_89400fda1d6f5c27",
+    "source": "Использовать сертификат",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_d5fec7479b43780f",
     "source": "История",
     "locations": [
@@ -8100,6 +8107,8 @@
     "key": "t_e93c3d6092978a85",
     "source": "Оплата подтверждена",
     "locations": [
+      "lib/screens/client/calculator_screen.dart",
+      "lib/screens/client/package_selection_screen.dart",
       "lib/screens/common/order_payment_retry.dart",
       "lib/services/firestore_data_service.dart",
       "lib/utils/customer_home_state.dart"
@@ -8182,6 +8191,13 @@
     "source": "Оплатить онлайн",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c110742c2dec0b04",
+    "source": "Оплатить сертификатом",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
@@ -11194,6 +11210,13 @@
     ]
   },
   {
+    "key": "t_4855e2a31686cd97",
+    "source": "С сертификата: {amount} ₸",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_2d7972eafb6d09a9",
     "source": "Санузел",
     "locations": [
@@ -12541,6 +12564,14 @@
     "source": "Уборка обновлена",
     "locations": [
       "lib/screens/client/orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_e48e58214c8184a1",
+    "source": "Уборка оплачена подарочным сертификатом.",
+    "locations": [
+      "lib/screens/client/calculator_screen.dart",
+      "lib/screens/client/package_selection_screen.dart"
     ]
   },
   {

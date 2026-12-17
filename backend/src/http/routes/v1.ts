@@ -1740,13 +1740,15 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         applyReferralDiscount:false,
         amount:total,
         useBonus:req.body.useBonus===true,
+        useGiftCertificate:req.body.useGiftCertificate !== false,
+        giftOnly:req.body.giftOnly === true,
         requestedBonus:Number(req.body.requestedBonus??0),
         invoicePhone:req.body.invoicePhone,
         payload:{kind:'package_purchase',mInfo:formatPaymentAddress(address),quote},
       });
       return {customerPackage,payment,total};
     };
-    const {customerPackage,payment,total}=(reserveBeforePayment||quarterly)?await deps.db.atomic(persistPurchase):await persistPurchase();
+    const {customerPackage,payment,total}=(reserveBeforePayment||quarterly||req.body.giftOnly===true)?await deps.db.atomic(persistPurchase):await persistPurchase();
     await deps.notifications.createAdminEvent({
       event: 'new_payment',
       titleRu: 'Новая заявка на оплату',

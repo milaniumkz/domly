@@ -1092,6 +1092,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
               bonusBalance: 0,
               maxBonusToSpend: 0,
               paymentAmount: price,
+              giftBalance: (_latestProfile['giftBalance'] as num?)?.toInt() ?? 0,
             );
       if (!mounted || paymentSelection == null) {
         return;
@@ -1146,6 +1147,9 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
           houseId: houseId,
           billingPeriodMonths: billingPeriodMonths,
           bonusToSpend: bonusToSpend,
+          useGiftCertificate: paymentSelection.useGiftCertificate,
+          giftOnly: paymentMethod == DomlyPaymentMethod.bonus,
+
         ),
         message: 'Создаем заявку на оплату...',
       );
@@ -1155,6 +1159,12 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
 
       if (orderId != null && orderId.isNotEmpty) {
         if (!mounted) return;
+        if (result['paymentStatus'] == 'paid') {
+          await _showSubmissionDialog(title: 'Оплата подтверждена',
+              message: 'Уборка оплачена подарочным сертификатом.');
+          return;
+        }
+
         if (paymentMethod == DomlyPaymentMethod.online) {
           final paymentSession = await PaymentLinkService.runBlocking(
             context,

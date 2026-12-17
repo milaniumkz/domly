@@ -466,6 +466,7 @@ class FirestoreDataService {
       'language': user['language'] ?? 'ru',
       'rating': _num(user['rating']),
       'bonusBalance': _num(user['bonus_balance']).round(),
+      'giftBalance': _num(user['gift_balance']).floor(),
       'bonusPoints': _num(user['bonus_balance']).round(),
       'bonuses': _num(user['bonus_balance']).round(),
       'status': user['status'],
@@ -8972,6 +8973,8 @@ class FirestoreDataService {
     String? subscriptionId,
     int billingPeriodMonths = 1,
     int bonusToSpend = 0,
+    bool? useGiftCertificate,
+    bool giftOnly = false,
   }) async {
     final effectiveCustomerId = customerId.trim().isNotEmpty
         ? customerId.trim()
@@ -9201,6 +9204,8 @@ class FirestoreDataService {
             'addonsDetailed': addonsDetailed,
             'useBonus': bonusToSpend > 0,
             'requestedBonus': bonusToSpend,
+            if (useGiftCertificate != null) 'useGiftCertificate': useGiftCertificate,
+            if (giftOnly) 'giftOnly': true,
             if (purchaseAddressId != null && purchaseAddressId.isNotEmpty)
               'addressId': purchaseAddressId,
             'provider': 'manual',
@@ -9218,6 +9223,7 @@ class FirestoreDataService {
           'orderId': paymentId,
           'paymentId': paymentId,
           'customerPackageId': customerPackage['id'],
+          'paymentStatus': paymentData['status'],
           'customerId': effectiveCustomerId,
           'amount': _num(
             result['payableAmount'] ?? paymentData['amount'],

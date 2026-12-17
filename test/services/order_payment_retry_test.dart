@@ -5,6 +5,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('gift balance shows the exact balance due and can be deselected',
+      (tester) async {
+    DomlyPaymentSelection? result;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+      builder: (context) => TextButton(
+        onPressed: () async {
+          result = await showPaymentMethodOptionsDialog(
+            context, paymentAmount: 6000, giftBalance: 5000,
+          );
+        },
+        child: const Text('Open'),
+      ),
+    ))));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Использовать сертификат'), findsOneWidget);
+    expect(find.text('Сумма нового счёта: 1000 ₸'), findsOneWidget);
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    expect(find.text('Сумма нового счёта: 6000 ₸'), findsOneWidget);
+    await tester.tap(find.text('Kaspi.kz'));
+    await tester.pumpAndSettle();
+    expect(result?.useGiftCertificate, isFalse);
+  });
+
   testWidgets('Kaspi preview shows zero after full bonus spend and restores balance on uncheck', (tester) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) => TextButton(
       onPressed: () => showKaspiInvoiceRequestOptionsDialog(context,
