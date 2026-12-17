@@ -50,7 +50,7 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
                   }
                   final loading =
                       paymentsSnap.connectionState == ConnectionState.waiting &&
-                      !paymentsSnap.hasData;
+                          !paymentsSnap.hasData;
                   if (loading) {
                     return Center(
                       child: SizedBox(
@@ -168,8 +168,7 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
     if (order['bccTestMode'] == true && status != 'paid') {
       return 'Реальная покупка ещё не оплачена';
     }
-    final price =
-        (order['price'] as num?)?.toInt() ??
+    final price = (order['price'] as num?)?.toInt() ??
         (order['amount'] as num?)?.toInt() ??
         (order['total'] as num?)?.toInt() ??
         0;
@@ -350,8 +349,7 @@ class _PaymentHistoryCardState extends State<_PaymentHistoryCard> {
 
     final order = widget.order;
     final topup = order['type'] == 'area_recalculation';
-    final canPay =
-        topup &&
+    final canPay = topup &&
         !_requested &&
         order['paymentStatus'] == 'pending' &&
         (order['kaspiPhone'] ?? '').toString().isNotEmpty;
