@@ -18,19 +18,22 @@ async function main(){
  if(!e.MOON_AI_REST_API_KEY?.startsWith('mai_') || !e.MOON_AI_WABA_CHANNEL_ID) throw Error('MoonAI 1.1 WABA configuration missing');
  if(text.length>1024) throw Error('Template exceeds the WhatsApp body limit');
  const url=`https://app.moonai.kz/api/v1/organizations/${e.MOON_AI_ORGANIZATION_ID}/agents/${e.MOON_AI_AGENT_ID}/channels/${e.MOON_AI_WABA_CHANNEL_ID}/whatsapp-templates`;
- async function request(method,body){
-   const response=await fetch(url,{method,headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`,...(body?{'Content-Type':'application/json'}:{})},
+ async function request(method,body,suffix=""){
+   const response=await fetch(url+suffix,{method,headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`,...(body?{'Content-Type':'application/json'}:{})},
      ...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
    const result=await response.json().catch(()=>({}));
    if(!response.ok) throw Error('Template HTTP '+response.status+' '+String(result.detail??result.message??'').slice(0,250));
    return result;
  }
- const list=await request('GET');
- let template=(list.templates??[]).find(row=>row.name===name&&row.language==='ru');
- if(template && template.components?.body?.text!==text) throw Error('Existing template has a different body');
- if(!template) template=await request('POST',{name,language:'ru',category:'MARKETING',components:{body:{text}}});
- const saved=template.name===name?template:(await request('GET')).templates?.find(row=>row.name===name&&row.language==='ru');
- if(!saved) throw Error('Template creation could not be verified');
+ const findTemplate=async()=> (await request('GET')).templates?.find(row=>row.name===name&&row.language==='ru');
+ let saved=await findTemplate();
+ if(!saved) throw Error('Registered New Year template is missing');
+ if(saved.components?.body?.text!==text) throw Error('Registered template text has changed');
+ if(saved.status==='PENDING') {
+   await request('POST',{},'/refresh-statuses');
+   saved=await findTemplate();
+   if(!saved) throw Error('Template was not found after the refresh');
+ }
  console.log('NEW_YEAR_TEMPLATE='+JSON.stringify({name:saved.name,status:saved.status,category:saved.category}));
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
