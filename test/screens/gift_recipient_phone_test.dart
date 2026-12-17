@@ -78,6 +78,8 @@ void main() {
     await tester
         .pumpWidget(MaterialApp(home: GiftCertificatesScreen(api: api)));
     await tester.pumpAndSettle();
+    expect(find.text('Как работает сертификат'), findsOneWidget);
+    expect(find.text('Баланс можно тратить частями.'), findsOneWidget);
     expect(find.text('+7'), findsOneWidget);
     expect(find.text('+7 XXX XXX XX XX'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, '+7 (700) 123-45-67');
@@ -87,7 +89,8 @@ void main() {
     expect(find.text('15 000 ₸'), findsOneWidget);
     expect(purchase, isNull);
     final submit = find.widgetWithText(FilledButton, 'Создать сертификат');
-    await tester.ensureVisible(submit);
+    await tester.scrollUntilVisible(submit, 180,
+        scrollable: find.byType(Scrollable).first);
     await tester.tap(submit);
     await tester.pumpAndSettle();
     expect(purchase?['amount'], 15000);
@@ -112,7 +115,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('От 5 ₸ до 25 000 ₸'), findsOneWidget);
-    await tester.tap(find.text('Выбрать сумму'));
+    await tester.tap(find.text('Подарите уборку'));
     await tester.pumpAndSettle();
     expect(find.text('Покупка подарка'), findsOneWidget);
     expect(tester.takeException(), isNull);
