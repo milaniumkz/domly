@@ -3404,6 +3404,14 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const owner=first((await deps.db.query("SELECT id,deleted_at FROM app_users WHERE id=$1 AND role='customer'",[req.params.id])).rows);
     if(!owner)throw new ApiError(404,'not_found','Клиент не найден.');
     const purchases=(await deps.db.query(`SELECT cp.*,COALESCE(cp.purchase_config->'addressSnapshot',to_jsonb(ca)) AS purchased_address,
+      CASE WHEN ca.user_id=cp.customer_id
+        AND (cp.purchase_config->'addressSnapshot' IS NULL OR
+          (cp.purchase_config#>>'{addressSnapshot,city}' IS NOT DISTINCT FROM ca.city
+           AND cp.purchase_config#>>'{addressSnapshot,settlement}' IS NOT DISTINCT FROM ca.settlement
+           AND cp.purchase_config#>>'{addressSnapshot,street}' IS NOT DISTINCT FROM ca.street
+           AND cp.purchase_config#>>'{addressSnapshot,house}' IS NOT DISTINCT FROM ca.house
+           AND cp.purchase_config#>>'{addressSnapshot,apartment}' IS NOT DISTINCT FROM ca.apartment))
+        THEN ca.verified_area END AS current_verified_area,
       COALESCE(cp.purchase_config#>>'{packageSnapshot,name_ru}',pkg.name_ru,'Пакет') AS package_name,
       COALESCE(cp.purchase_config#>>'{packageSnapshot,name_kk}',pkg.name_kk) AS package_name_kk,
       (SELECT COUNT(*)::int FROM service_orders o WHERE o.customer_package_id=cp.id AND o.status='completed') AS completed_cleanings,
