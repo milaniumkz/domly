@@ -240,7 +240,7 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
                   child: CustomPaint(painter: _GiftSparkles(.58))),
             ),
             const Positioned(
-              right: 15,
+              right: 39,
               top: 0,
               bottom: 0,
               width: 30,
@@ -280,10 +280,28 @@ class _ReceivedGiftHomeCardState extends State<ReceivedGiftHomeCard> {
                 const SizedBox(
                   height: 18,
                   child: IgnorePointer(
-                      child: CustomPaint(painter: _GiftWrapRibbon())),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      clipBehavior: Clip.none,
+                      children: [
+                        CustomPaint(painter: _GiftWrapRibbon()),
+                        Positioned(
+                          top: -25,
+                          right: 4,
+                          width: 100,
+                          height: 100,
+                          child: Image(
+                            image: AssetImage('assets/seasonal/gift_bow.webp'),
+                            fit: BoxFit.contain,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 7, 64, 10),
+                  padding: const EdgeInsets.fromLTRB(14, 7, 104, 10),
                   child: Wrap(spacing: 6, runSpacing: 4, children: [
                     DecoratedBox(
                       decoration: const ShapeDecoration(
@@ -332,8 +350,6 @@ class _GiftWrapRibbon extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final x = size.width - 30;
-    final y = size.height / 2;
     final ribbon = Offset.zero & size;
     canvas.drawRect(
       ribbon.shift(vertical ? const Offset(-3, 0) : const Offset(0, 3)),
@@ -374,45 +390,6 @@ class _GiftWrapRibbon extends CustomPainter {
             point - const Offset(0, 1.7), point + const Offset(0, 1.7), shine);
       }
     }
-    if (vertical) return;
-
-    canvas.save();
-    canvas.translate(x, y);
-    canvas.scale(1.15, .94);
-    canvas.translate(-x, -y);
-    final bow = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xffdb6e83), Color(0xffa71f41), Color(0xff790b29)],
-      ).createShader(Rect.fromLTRB(x - 24, y - 20, x + 24, y + 23));
-    final highlight = Paint()
-      ..color = const Color(0xfff49aaa)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    for (final direction in [-1, 1]) {
-      final loop = Path()
-        ..moveTo(x, y)
-        ..cubicTo(x + direction * 10, y - 21, x + direction * 24, y - 20,
-            x + direction * 23, y - 7)
-        ..quadraticBezierTo(x + direction * 23, y + 5, x, y)
-        ..close();
-      canvas.drawShadow(loop.shift(const Offset(0, 2)), Colors.black, 3, true);
-      canvas.drawPath(loop, bow);
-      canvas.drawPath(loop, highlight);
-      final tail = Path()
-        ..moveTo(x, y)
-        ..quadraticBezierTo(
-            x + direction * 13, y + 4, x + direction * 21, y + 19)
-        ..lineTo(x + direction * 13, y + 17)
-        ..lineTo(x + direction * 10, y + 23)
-        ..quadraticBezierTo(x + direction * 7, y + 10, x, y)
-        ..close();
-      canvas.drawPath(tail, bow);
-    }
-    canvas.drawCircle(
-        Offset(x, y), 5.5, Paint()..color = const Color(0xfff08a9e));
-    canvas.restore();
   }
 
   @override
