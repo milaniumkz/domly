@@ -126,6 +126,8 @@ const _adminTargets = <String, (String, String)>{
   'cleaning_start_confirmed': ('orders', 'order'),
   'cleaning_start_rejected': ('orders', 'order'),
   'cleaning_reminder': ('orders', 'order'),
+  'gift_certificate': ('certificates', 'certificate'),
+  'gift_certificate_purchased': ('certificates', 'certificate'),
   'payment': ('payments', 'payment'),
   'payments': ('payments', 'payment'),
   'area_recalculation_payment': ('payments', 'payment'),

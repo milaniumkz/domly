@@ -23,7 +23,7 @@ export async function adminPaymentHistory(db: Database, query: Record<string, un
     values.push('%'+String(query.search).trim()+'%');
     filters.push(`concat_ws(' ', p.id::text, p.numeric_id::text, p.order_id::text,
       p.status::text, p.amount::text, p.invoice_phone, p.payload::text,
-      u.full_name, u.phone, o.numeric_id::text, pkg.name_ru, pkg.name_kk) ILIKE $${values.length}`);
+      u.full_name, u.phone, o.numeric_id::text, pkg.name_ru, pkg.name_kk, g.id::text, g.recipient_phone) ILIKE $${values.length}`);
   }
   const order = sort === 'asc' ? 'ASC' : 'DESC';
   const result = (await db.query(`
@@ -35,6 +35,7 @@ export async function adminPaymentHistory(db: Database, query: Record<string, un
              ELSE 'waiting' END AS payment_tab
       FROM payments p
       LEFT JOIN app_users u ON u.id=p.customer_id
+      LEFT JOIN gift_certificates g ON g.payment_id=p.id
       LEFT JOIN service_orders o ON o.id=p.order_id
       LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id
       LEFT JOIN catalog_packages pkg ON pkg.id=COALESCE(cp.package_id,o.package_id)
@@ -49,11 +50,12 @@ export async function adminPaymentHistory(db: Database, query: Record<string, un
       SELECT id,created_at FROM matching WHERE $1='all' OR payment_tab=$1
       ORDER BY created_at ${order}, id ${order} LIMIT $2
     ), details AS (
-      SELECT p.*, approver.full_name AS approved_by_name, u.full_name AS customer_name, u.phone AS customer_phone,
+      SELECT p.*, g.id AS gift_certificate_id, g.recipient_phone AS gift_recipient_phone, approver.full_name AS approved_by_name, u.full_name AS customer_name, u.phone AS customer_phone,
         o.numeric_id AS order_number, cp.id AS package_purchase_id, pkg.name_ru AS package_name_ru,
         ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.area, ca.verified_area
       FROM visible v JOIN payments p ON p.id=v.id
       LEFT JOIN app_users u ON u.id=p.customer_id
+      LEFT JOIN gift_certificates g ON g.payment_id=p.id
       LEFT JOIN app_users approver ON approver.id=p.approved_by
       LEFT JOIN service_orders o ON o.id=p.order_id
       LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id

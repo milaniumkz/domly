@@ -423,12 +423,22 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     });
     if (payment.payload?.kind === 'gift_certificate') {
       const gift = await issueGift(deps.db, payment.id);
-      if (gift) await deps.notifications.create({
-        userId: payment.customer_id, titleRu:'Сертификат готов',
-        bodyRu:'Откройте DomLY, чтобы отправить подарочный сертификат.',
-        targetType:'gift_certificate_purchased', targetId:gift.id,
-        dedupeKey:`gift-paid-${gift.id}`,
-      });
+      if (gift) {
+        await deps.notifications.create({
+          userId: payment.customer_id, titleRu:'Сертификат готов',
+          bodyRu:'Откройте DomLY, чтобы отправить подарочный сертификат.',
+          targetType:'gift_certificate_purchased', targetId:gift.id,
+          dedupeKey:`gift-paid-${gift.id}`,
+        });
+        await deps.notifications.createAdminEvent({
+          event:'new_payment', titleRu:'Оплачен подарочный сертификат',
+          titleKk:'Сыйлық сертификаты төленді',
+          bodyRu:`Платёж №${payment.numeric_id} на ${Number(payment.amount)} ₸. Откройте карточку сертификата.`,
+          bodyKk:`№${payment.numeric_id} төлем, ${Number(payment.amount)} ₸. Сертификат карточкасын ашыңыз.`,
+          targetType:'gift_certificate_purchased', targetId:gift.id,
+          dedupeKey:`gift-paid-${gift.id}`,
+        });
+      }
       return payment;
     }
     let bookingExpired = false;
@@ -3465,11 +3475,12 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
 
   router.get('/admin/payments/:id/details', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const payment = first((await deps.db.query(
-      `SELECT p.*, u.full_name AS customer_name, u.phone AS customer_phone, u.email AS customer_email,
+      `SELECT p.*, g.id AS gift_certificate_id, g.recipient_phone AS gift_recipient_phone, u.full_name AS customer_name, u.phone AS customer_phone, u.email AS customer_email,
               o.numeric_id AS order_number, o.scheduled_date, o.start_time, o.end_time,
               cp.total_cleanings, cp.available_cleanings, pkg.name_ru AS package_name_ru
        FROM payments p
        LEFT JOIN app_users u ON u.id=p.customer_id
+       LEFT JOIN gift_certificates g ON g.payment_id=p.id
        LEFT JOIN service_orders o ON o.id=p.order_id
        LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id
        LEFT JOIN catalog_packages pkg ON pkg.id=cp.package_id
@@ -5401,13 +5412,14 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
   }
   if (section === 'payments') {
     filters.push('u.store_review_only IS NOT TRUE');
-    addCommon('p', ['p.numeric_id::text', 'u.full_name', 'u.phone', 'o.numeric_id::text', 'pkg.name_ru']);
+    addCommon('p', ['p.numeric_id::text', 'u.full_name', 'u.phone', 'o.numeric_id::text', 'pkg.name_ru', 'g.id::text', 'g.recipient_phone']);
     return done(
-      `SELECT p.*, approver.full_name AS approved_by_name, u.full_name AS customer_name, u.phone AS customer_phone,
+      `SELECT p.*, g.id AS gift_certificate_id, g.recipient_phone AS gift_recipient_phone, approver.full_name AS approved_by_name, u.full_name AS customer_name, u.phone AS customer_phone,
               o.numeric_id AS order_number, cp.id AS package_purchase_id, pkg.name_ru AS package_name_ru,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.area, ca.verified_area
        FROM payments p
        LEFT JOIN app_users u ON u.id=p.customer_id
+       LEFT JOIN gift_certificates g ON g.payment_id=p.id
        LEFT JOIN app_users approver ON approver.id=p.approved_by
        LEFT JOIN service_orders o ON o.id=p.order_id
        LEFT JOIN customer_packages cp ON cp.id=p.customer_package_id

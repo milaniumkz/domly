@@ -69,6 +69,7 @@ void main() {
       ('order', 'orders', 'order'),
       ('package', 'orders', 'package'),
       ('payment', 'payments', 'payment'),
+      ('gift_certificate_purchased', 'certificates', 'certificate'),
       ('review', 'reviews', 'review'),
       ('complaint', 'complaints', 'complaint'),
       ('user', 'customers', 'customer'),
