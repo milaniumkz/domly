@@ -11,11 +11,27 @@ async function main(){
    const base='https://7700.api.greenapi.com/waInstance'+e.GREEN_API_INSTANCE_ID;
    const request=async method=>{
     const r=await fetch(base+'/'+method+'/'+e.GREEN_API_TOKEN,{signal:AbortSignal.timeout(8000)});
-    return {http:r.status,data:r.ok?await r.json():null};
+    const body=await r.text();
+    const reason=[
+      ['not_authorized',/not.authori[sz]ed|unauthori[sz]ed|не авториз/i],
+      ['blocked_or_banned',/blocked|banned|заблок/i],
+      ['rate_limited',/limit|too many/i],
+      ['quota_or_plan',/tariff|subscription|payment|тариф|оплат/i],
+      ['instance_unavailable',/not found|does not exist|wrong instance|instance id|instanceId|personal host|incorrect host/i],
+      ['maintenance',/maintenance|starting|initializ|sleep|offline/i],
+      ['bad_credentials',/invalid.*token|token.*invalid|incorrect.*token/i],
+    ].find(([,rule])=>rule.test(body))?.[0];
+    return {http:r.status,data:r.ok?JSON.parse(body):null,reason:reason??null};
    };
    const state=await request('getStateInstance');
    result.http=state.http;
    result.state=state.data?.stateInstance??null;
+   result.reason=state.reason;
+   result.fallbackEnabled=e.OTP_FAILURE_FALLBACK==='true'||Date.parse(e.OTP_FAILURE_FALLBACK_UNTIL||'')>Date.now();
+   if(!state.data){
+    const alt=await request('getSettings');
+    result.settings={http:alt.http,reason:alt.reason};
+   }
   }
   console.log('OTP_HEALTH='+JSON.stringify(result));
  }finally{await db.close();}
