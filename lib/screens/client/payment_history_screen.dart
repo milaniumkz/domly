@@ -6,7 +6,6 @@ import '../../services/backend_api_service.dart';
 import '../../services/firestore_data_service.dart';
 import '../../ui/domly_ui.dart';
 import '../../utils/order_display.dart';
-import '../../localization/translation_controller.dart';
 
 class PaymentHistoryScreen extends StatefulWidget {
   const PaymentHistoryScreen({super.key, this.payments});
@@ -66,7 +65,13 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
 
                   final payments = List<Map<String, dynamic>>.from(
                     paymentsSnap.data ?? const [],
-                  )..sort((a, b) => _paymentDate(b).compareTo(_paymentDate(a)));
+                  )..sort((a, b) {
+                      final due = _areaTopupPriority(a)
+                          .compareTo(_areaTopupPriority(b));
+                      return due == 0
+                          ? _paymentDate(b).compareTo(_paymentDate(a))
+                          : due;
+                    });
 
                   return SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(15, 0, 15, 120),
@@ -123,6 +128,13 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
       ),
     );
   }
+
+  static int _areaTopupPriority(Map<String, dynamic> payment) =>
+      payment['type'] == 'area_recalculation' &&
+              {'pending', 'invoice_requested'}
+                  .contains(payment['paymentStatus'])
+          ? 0
+          : 1;
 
   static DateTime _paymentDate(Map<String, dynamic> order) {
     final value = order['paidAt'] ?? order['createdAt'] ?? order['date'];
@@ -306,7 +318,7 @@ class _PaymentHistoryHeader extends StatelessWidget {
 }
 
 class _PaymentHistoryCard extends StatefulWidget {
-  const _PaymentHistoryCard({required this.order});
+  const _PaymentHistoryCard({required this.order, super.key});
 
   final Map<String, dynamic> order;
 
