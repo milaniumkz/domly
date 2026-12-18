@@ -8,8 +8,10 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL});
     const result=await c.query(`
       SELECT NULLIF(BTRIM(full_name),'') AS full_name,phone
       FROM app_users
-      WHERE role='customer' AND deleted_at IS NULL AND NOT store_review_only
+      WHERE role='cleaner' AND deleted_at IS NULL
+        AND (full_name ILIKE '%гул%' OR full_name ILIKE '%gul%')
       ORDER BY full_name NULLS LAST,numeric_id
+      LIMIT 100
     `);
     process.stdout.write(JSON.stringify(result.rows));
   } finally {
