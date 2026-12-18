@@ -19,11 +19,15 @@ async function main(){
 
   }
  }
- if(e.OTP_PROVIDER==='greenapi'&&e.GREEN_API_INSTANCE_ID&&e.GREEN_API_TOKEN){
-   const r=await fetch(`https://7700.api.greenapi.com/waInstance${e.GREEN_API_INSTANCE_ID}/getStateInstance/${e.GREEN_API_TOKEN}`,{redirect:'error',signal:AbortSignal.timeout(8000)}).catch(()=>null);
-   const raw=r?await r.text():'';
-   let state; try{state=JSON.parse(raw).stateInstance;}catch{}
-   out.green={http:r?.status??null,state:state??null,deleted:raw.includes('Instance is deleted')};
+ if(e.OTP_PROVIDER==='greenapi'&&e.GREEN_API_TOKEN){
+   async function greenState(id){
+     const r=await fetch(`https://7700.api.greenapi.com/waInstance${id}/getStateInstance/${e.GREEN_API_TOKEN}`,{redirect:'error',signal:AbortSignal.timeout(8000)}).catch(()=>null);
+     const raw=r?await r.text():'';
+     let state; try{state=JSON.parse(raw).stateInstance;}catch{}
+     return {http:r?.status??null,state:state??null,deleted:raw.includes('Instance is deleted')};
+   }
+   out.greenExisting=await greenState(e.GREEN_API_INSTANCE_ID);
+   out.greenRequested=await greenState(channel);
  }
  if(e.MOON_AI_REST_API_KEY?.startsWith('mai_')){
   const base=`https://app.moonai.kz/api/v1/organizations/${e.MOON_AI_ORGANIZATION_ID}/agents/${e.MOON_AI_AGENT_ID}`;
