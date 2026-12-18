@@ -1,4 +1,8 @@
-const name='domly_new_year_3000';
+const name='domly_new_year_3000_stores';
+const buttons=[
+ {type:'URL',text:'Google Play',url:'https://play.google.com/store/apps/details?id=com.domly.customer'},
+ {type:'URL',text:'App Store',url:'https://apps.apple.com/kz/app/domly-kz/id6789061543'},
+];
 const text=`🎁 DomLY дарит каждому пользователю 3 000 тенге в честь Нового года! 🎄
 
 Новый год — время подарков, и мы хотим порадовать каждого из вас! Забирайте 3 000 тенге на услуги в приложении DomLY и пользуйтесь с удовольствием!
@@ -27,12 +31,16 @@ async function main(){
  }
  const findTemplate=async()=> (await request('GET')).templates?.find(row=>row.name===name&&row.language==='ru');
  let saved=await findTemplate();
- if(!saved) throw Error('Registered New Year template is missing');
+ if(!saved) {
+   await request('POST',{name,language:'ru',category:'MARKETING',components:{body:{text},buttons}});
+   saved=await findTemplate();
+   if(!saved) throw Error('New template could not be verified');
+ }
  if(saved.status==='PENDING') {
    await request('POST',{},'/refresh-statuses');
    saved=await findTemplate();
    if(!saved) throw Error('Template was not found after the refresh');
  }
- console.log('NEW_YEAR_TEMPLATE='+JSON.stringify({name:saved.name,status:saved.status,category:saved.category}));
+ console.log('NEW_YEAR_TEMPLATE='+JSON.stringify({name:saved.name,status:saved.status,category:saved.category,rejected:saved.rejected_reason??null}));
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
