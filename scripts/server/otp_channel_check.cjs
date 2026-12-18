@@ -10,13 +10,20 @@ async function main(){
     endpoint.searchParams.set('profile_id',id);
     try{
      const r=await fetch(endpoint,{headers:{Authorization:e.WAPI_TOKEN},redirect:'error',signal:AbortSignal.timeout(9000)});
-     const d=await r.json().catch(()=>null);
-     return {http:r.status,authorized:d?.authorized??null,appStatus:d?.app_status??null,paymentExpiredAt:d?.payment_expired_at??null,reason:!r.ok?String(d?.error??d?.message??'').slice(0,150):null};
+     const raw=await r.text();
+     let d; try{d=JSON.parse(raw);}catch{}
+     return {http:r.status,authorized:d?.authorized??null,appStatus:d?.app_status??null,paymentExpiredAt:d?.payment_expired_at??null,reason:!r.ok?String(d?.error??d?.message??raw.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ')).replaceAll(e.WAPI_TOKEN,'[credential]').replace(/https?:\/\/\S+|[a-zA-Z0-9_-]{18,}|\d{4,}/g,'[redacted]').slice(0,180):null};
     }catch(error){return {networkError:error.name};}
    }
    [out.wappiReplacement,out.wappiExisting]=await Promise.all([check(channel),check(e.WAPI_PROFILE_ID)]);
 
   }
+ }
+ if(e.OTP_PROVIDER==='greenapi'&&e.GREEN_API_INSTANCE_ID&&e.GREEN_API_TOKEN){
+   const r=await fetch(`https://7700.api.greenapi.com/waInstance${e.GREEN_API_INSTANCE_ID}/getStateInstance/${e.GREEN_API_TOKEN}`,{redirect:'error',signal:AbortSignal.timeout(8000)}).catch(()=>null);
+   const raw=r?await r.text():'';
+   let state; try{state=JSON.parse(raw).stateInstance;}catch{}
+   out.green={http:r?.status??null,state:state??null,deleted:raw.includes('Instance is deleted')};
  }
  if(e.MOON_AI_REST_API_KEY?.startsWith('mai_')){
   const base=`https://app.moonai.kz/api/v1/organizations/${e.MOON_AI_ORGANIZATION_ID}/agents/${e.MOON_AI_AGENT_ID}`;
@@ -39,6 +46,7 @@ async function main(){
   out.templateLookupHttp=templates.http;
   out.templateLookupReason=templates.reason;
   out.configuredTemplateLookupHttp=control?.http??null;
+  out.configuredAuthenticationTemplates=(control?.data?.templates??[]).filter(t=>t.category==='AUTHENTICATION').map(t=>({name:t.name,status:t.status,language:t.language}));
   out.authenticationTemplates=(templates.data?.templates??[]).filter(t=>t.category==='AUTHENTICATION').map(t=>({name:t.name,status:t.status,language:t.language}));
  }
  console.log('OTP_CHANNEL='+JSON.stringify(out));
