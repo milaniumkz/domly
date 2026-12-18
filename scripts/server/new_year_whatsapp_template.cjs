@@ -11,9 +11,11 @@ async function main(){
  await request('POST','/refresh-statuses');
  const data=await request('GET');
  const names=['domly_new_year_3000','domly_new_year_3000_stores'];
- console.log('NEW_YEAR_TEMPLATES='+JSON.stringify(names.map(name=>{
+ const statuses=names.map(name=>{
   const template=(data.templates??[]).find(row=>row.name===name);
   return {name,status:template?.status??'NOT_FOUND',rejected_reason:template?.rejected_reason??null};
- })));
+ });
+ console.log('NEW_YEAR_TEMPLATE='+JSON.stringify(statuses.find(item=>item.name==='domly_new_year_3000_stores')));
+ console.log('NEW_YEAR_TEMPLATES='+JSON.stringify(statuses));
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
