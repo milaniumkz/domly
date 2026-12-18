@@ -6,11 +6,13 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL});
     await c.query('BEGIN READ ONLY');
     await c.query("SET LOCAL statement_timeout='12s'");
     const result=await c.query(`
-      SELECT NULLIF(BTRIM(full_name),'') AS full_name,phone
-      FROM app_users
-      WHERE role='cleaner' AND deleted_at IS NULL
-        AND (full_name ILIKE '%гул%' OR full_name ILIKE '%gul%')
-      ORDER BY full_name NULLS LAST,numeric_id
+      SELECT NULLIF(BTRIM(u.full_name),'') AS full_name,
+             cp.emergency_contact_phone,cp.emergency_contact_relation
+      FROM app_users u
+      LEFT JOIN cleaner_profiles cp ON cp.user_id=u.id
+      WHERE u.role='cleaner' AND u.deleted_at IS NULL
+        AND (u.full_name ILIKE '%гул%' OR u.full_name ILIKE '%gul%')
+      ORDER BY u.full_name NULLS LAST,u.numeric_id
       LIMIT 100
     `);
     process.stdout.write(JSON.stringify(result.rows));
