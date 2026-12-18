@@ -1,0 +1,25 @@
+const channel='cdc43649-3ea7-4ed5-82e1-482c7e807873';
+async function main(){
+ const e=process.env;
+ const out={otpProvider:e.OTP_PROVIDER??'wapi',wapiConfigured:Boolean(e.WAPI_TOKEN&&e.WAPI_PROFILE_ID),wapiUsesRequestedChannel:e.WAPI_PROFILE_ID===channel,moonWabaUsesRequestedChannel:e.MOON_AI_WABA_CHANNEL_ID===channel};
+ if(e.MOON_AI_REST_API_KEY?.startsWith('mai_')){
+  const base=`https://app.moonai.kz/api/v1/organizations/${e.MOON_AI_ORGANIZATION_ID}/agents/${e.MOON_AI_AGENT_ID}`;
+  const get=async path=>{
+   const r=await fetch(base+path,{headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`},redirect:'error',signal:AbortSignal.timeout(12000)});
+   return {http:r.status,data:r.ok?await r.json():null};
+  };
+  const channels=await get('/channels');
+  const list=Array.isArray(channels.data)?channels.data:channels.data?.channels??channels.data?.results??[];
+  const match=list.find(c=>String(c.id)===channel);
+  out.channelLookupHttp=channels.http;
+  out.channelFound=!!match;
+  if(match)out.channel={type:match.channel_type??match.type??match.messenger??null,status:match.status??null};
+  if(match && /business|waba/i.test(String(out.channel.type))){
+   const templates=await get('/channels/'+channel+'/whatsapp-templates');
+   out.templateLookupHttp=templates.http;
+   out.authenticationTemplates=(templates.data?.templates??[]).filter(t=>t.category==='AUTHENTICATION').map(t=>({name:t.name,status:t.status,language:t.language}));
+  }
+ }
+ console.log('OTP_CHANNEL='+JSON.stringify(out));
+}
+main().catch(e=>{console.error(e.code??e.name);process.exitCode=1;});

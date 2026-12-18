@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   audit:
-    if: github.ref == 'refs/heads/ops/otp-now'
+    if: github.ref == 'refs/heads/ops/otp-channel-check'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 12
@@ -25,4 +25,4 @@ jobs:
           printf '%s' "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/otp_now.cjs
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/otp_channel_check.cjs
