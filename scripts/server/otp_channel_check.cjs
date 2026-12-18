@@ -2,12 +2,27 @@ const channel='cdc43649-3ea7-4ed5-82e1-482c7e807873';
 async function main(){
  const e=process.env;
  const out={otpProvider:e.OTP_PROVIDER??'wapi',wapiConfigured:Boolean(e.WAPI_TOKEN&&e.WAPI_PROFILE_ID),wapiUsesRequestedChannel:e.WAPI_PROFILE_ID===channel,moonWabaUsesRequestedChannel:e.MOON_AI_WABA_CHANNEL_ID===channel};
+ if(e.WAPI_TOKEN && e.WAPI_PROFILE_ID){
+  const wapi=new URL(e.WAPI_BASE_URL||'https://wappi.pro/api');
+  if(wapi.protocol==='https:'&&!wapi.username&&!wapi.password){
+   const check=async id=>{
+    const endpoint=new URL(wapi.href.replace(/\/$/,'')+'/sync/profile/status');
+    endpoint.searchParams.set('profile_id',id);
+    try{
+     const r=await fetch(endpoint,{headers:{Authorization:e.WAPI_TOKEN},redirect:'error',signal:AbortSignal.timeout(9000)});
+     const body=await r.json().catch(()=>null);
+     return {http:r.status,status:body?.status??null,connected:body?.connected??null};
+    }catch(error){return {networkError:error.name};}
+   };
+   [out.wappiNew,out.wappiConfiguredProfile]=await Promise.all([check(channel),check(e.WAPI_PROFILE_ID)]);
+  }
+ }
  if(e.MOON_AI_REST_API_KEY?.startsWith('mai_')){
   const base=`https://app.moonai.kz/api/v1/organizations/${e.MOON_AI_ORGANIZATION_ID}/agents/${e.MOON_AI_AGENT_ID}`;
   const get=async path=>{
    const r=await fetch(base+path,{headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`},redirect:'error',signal:AbortSignal.timeout(12000)});
    const body=await r.json().catch(()=>null);
-   return {http:r.status,data:r.ok?body:null,reason:!r.ok?String(body?.detail??body?.message??body?.error??'').slice(0,240):null};
+   return {http:r.status,data:r.ok?body:null,reason:!r.ok?JSON.stringify(body?.errors??body?.detail??body?.message??body?.error??'').slice(0,240):null};
   };
   const channels=await get('/channels');
   const list=Array.isArray(channels.data)?channels.data:channels.data?.channels??channels.data?.results??[];
