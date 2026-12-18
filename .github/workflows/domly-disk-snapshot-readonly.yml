@@ -1,0 +1,119 @@
+name: DomLY disk snapshot (read only)
+on:
+  push:
+    branches: [ops/domly-disk-snapshot-20261218]
+    paths: [.github/workflows/domly-disk-snapshot-readonly.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: domly-disk-snapshot-20261218
+  cancel-in-progress: false
+jobs:
+  snapshot:
+    if: github.ref == 'refs/heads/ops/domly-disk-snapshot-20261218'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read bounded aggregate byte counts
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
+          SSH_KEY_B64: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          temp="$(mktemp -d)"
+          trap 'rm -r -- "$temp"' EXIT
+          printf '%s' "$SSH_KEY_B64" | base64 -d > "$temp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$temp/known_hosts"
+          [[ "$DEPLOY_PATH" =~ ^/[[:alnum:]_./-]+$ ]]
+          cat > "$temp/check.py" <<'PYTHON_CHECK'
+          import datetime, json, os, shutil, subprocess, sys
+          
+          app = sys.argv[1]
+          now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+          baseline = os.stat(app).st_dev
+          seen = set()
+          
+          def emit(name, status, size=None):
+              print(json.dumps(dict(time=now, category=name, status=status, bytes=size)), flush=True)
+          
+          def cmd(args, seconds=5):
+              return subprocess.run(args, capture_output=True, text=True, timeout=seconds, check=True).stdout.strip()
+          
+          def size(name, directory):
+              try:
+                  if not directory.startswith('/') or '\n' in directory or '\0' in directory:
+                      raise ValueError()
+                  s = os.stat(directory)
+                  if s.st_dev != baseline:
+                      return emit(name, 'other_filesystem')
+                  k = (s.st_dev, s.st_ino)
+                  if k in seen:
+                      return emit(name, 'duplicate')
+                  seen.add(k)
+                  out = cmd(['timeout', '18', 'ionice', '-c3', 'nice', '-n', '15', 'du', '-sxB1', '--', directory], 20).split('\t', 1)[0]
+                  if not out.isascii() or not out.isdecimal():
+                      raise ValueError()
+                  emit(name, 'ok', int(out))
+              except (OSError, ValueError, subprocess.SubprocessError):
+                  emit(name, 'unavailable')
+          
+          usage = shutil.disk_usage(app)
+          for k in ('total', 'used', 'free'):
+              emit('filesystem_' + k, 'ok', getattr(usage, k))
+          
+          for name, service, destination in (
+              ('postgres_including_wal', 'postgres', '/var/lib/postgresql/data'),
+              ('minio', 'minio', '/data'),
+              ('backups', 'backup', '/backups'),
+          ):
+              try:
+                  container = cmd(['docker', 'compose', '--project-directory', app, '-p', 'domly-backend', 'ps', '-q', '-a', service])
+                  if not container or not container.isascii() or not all(c in '0123456789abcdef' for c in container):
+                      raise ValueError()
+                  fmt = '{{range .Mounts}}{{if eq .Destination "' + destination + '"}}{{println .Source}}{{end}}{{end}}'
+                  directory = cmd(['docker', 'inspect', '--type', 'container', '--format', fmt, container])
+              except (OSError, ValueError, subprocess.SubprocessError):
+                  emit(name, 'unavailable')
+                  continue
+              size(name, directory)
+          
+          size('host_journal', '/var/log/journal')
+          size('build_cache_metadata', '/var/lib/docker/buildkit')
+          size('docker_container_metadata_and_local_logs', '/var/lib/docker/containers')
+          PYTHON_CHECK
+          python3 -m py_compile "$temp/check.py"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=10 -o "UserKnownHostsFile=$temp/known_hosts" -i "$temp/key" "$VPS_USER@$VPS_HOST" \
+            "PYTHONDONTWRITEBYTECODE=1 python3 - '$DEPLOY_PATH/current'" \
+            < "$temp/check.py" > "$temp/result" 2>/dev/null
+          python3 - "$temp/result" <<'PYTHON_VALIDATE'
+          import datetime, json, sys
+          expected = {'filesystem_total','filesystem_used','filesystem_free','postgres_including_wal','minio','backups','host_journal','build_cache_metadata','docker_container_metadata_and_local_logs'}
+          rows = []
+          with open(sys.argv[1], 'rb') as f:
+              raw = f.read(8193)
+          if len(raw) > 8192:
+              raise SystemExit('Snapshot too large')
+          try:
+              for line in raw.splitlines():
+                  r = json.loads(line)
+                  assert set(r) == {'time', 'category', 'status', 'bytes'}
+                  assert r['category'] in expected
+                  expected.remove(r['category'])
+                  assert r['status'] in {'ok', 'unavailable', 'other_filesystem', 'duplicate'}
+                  assert r['category'].startswith('filesystem_') is False or r['status'] == 'ok'
+                  assert (type(r['bytes']) is int and 0 <= r['bytes'] < 10**16) if r['status'] == 'ok' else r['bytes'] is None
+                  assert datetime.datetime.fromisoformat(r['time']).utcoffset() == datetime.timedelta(0)
+                  rows.append(r)
+              assert not expected
+          except Exception:
+              raise SystemExit('Snapshot failed validation') from None
+          for row in rows:
+              print(json.dumps(row))
+          PYTHON_VALIDATE
