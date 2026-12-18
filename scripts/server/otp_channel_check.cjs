@@ -14,11 +14,14 @@ async function main(){
   out.channelLookupHttp=channels.http;
   out.channelFound=!!match;
   if(match)out.channel={type:match.channel_type??match.type??match.messenger??null,status:match.status??null};
-  if(match && /business|waba/i.test(String(out.channel.type))){
-   const templates=await get('/channels/'+channel+'/whatsapp-templates');
-   out.templateLookupHttp=templates.http;
-   out.authenticationTemplates=(templates.data?.templates??[]).filter(t=>t.category==='AUTHENTICATION').map(t=>({name:t.name,status:t.status,language:t.language}));
-  }
+  const detail=await get('/channels/'+channel);
+  out.detailHttp=detail.http;
+  out.wapiHost=new URL(e.WAPI_BASE_URL||'https://wappi.pro/api').hostname;
+  const templates=await get('/channels/'+channel+'/whatsapp-templates');
+  const control=e.MOON_AI_WABA_CHANNEL_ID ? await get('/channels/'+e.MOON_AI_WABA_CHANNEL_ID+'/whatsapp-templates') : null;
+  out.templateLookupHttp=templates.http;
+  out.configuredTemplateLookupHttp=control?.http??null;
+  out.authenticationTemplates=(templates.data?.templates??[]).filter(t=>t.category==='AUTHENTICATION').map(t=>({name:t.name,status:t.status,language:t.language}));
  }
  console.log('OTP_CHANNEL='+JSON.stringify(out));
 }
