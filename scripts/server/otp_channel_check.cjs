@@ -6,7 +6,8 @@ async function main(){
   const base=`https://app.moonai.kz/api/v1/organizations/${e.MOON_AI_ORGANIZATION_ID}/agents/${e.MOON_AI_AGENT_ID}`;
   const get=async path=>{
    const r=await fetch(base+path,{headers:{Authorization:`Bearer ${e.MOON_AI_REST_API_KEY}`},redirect:'error',signal:AbortSignal.timeout(12000)});
-   return {http:r.status,data:r.ok?await r.json():null};
+   const body=await r.json().catch(()=>null);
+   return {http:r.status,data:r.ok?body:null,reason:!r.ok?String(body?.detail??body?.message??body?.error??'').slice(0,240):null};
   };
   const channels=await get('/channels');
   const list=Array.isArray(channels.data)?channels.data:channels.data?.channels??channels.data?.results??[];
@@ -20,6 +21,7 @@ async function main(){
   const templates=await get('/channels/'+channel+'/whatsapp-templates');
   const control=e.MOON_AI_WABA_CHANNEL_ID ? await get('/channels/'+e.MOON_AI_WABA_CHANNEL_ID+'/whatsapp-templates') : null;
   out.templateLookupHttp=templates.http;
+  out.templateLookupReason=templates.reason;
   out.configuredTemplateLookupHttp=control?.http??null;
   out.authenticationTemplates=(templates.data?.templates??[]).filter(t=>t.category==='AUTHENTICATION').map(t=>({name:t.name,status:t.status,language:t.language}));
  }
