@@ -5,11 +5,16 @@ async function main(){
  if(e.WAPI_TOKEN && e.WAPI_PROFILE_ID){
   const wapi=new URL(e.WAPI_BASE_URL||'https://wappi.pro/api');
   if(wapi.protocol==='https:'&&!wapi.username&&!wapi.password){
-   const api=await fetch(wapi.href.replace(/\/$/,'')+'/openapi.json',{headers:{Authorization:e.WAPI_TOKEN},redirect:'error',signal:AbortSignal.timeout(9000)}).catch(()=>null);
-   const spec=api?.ok?await api.json().catch(()=>null):null;
-   out.wappiDocsHttp=api?.status??null;
-   out.wappiProfileRoutes=Object.keys(spec?.paths??{}).filter(p=>/profile|status/.test(p)).slice(0,30);
-   out.greenInstanceNumeric=/^[0-9]+$/.test(e.GREEN_API_INSTANCE_ID??'');
+   async function check(id){
+    const endpoint=new URL(wapi.href.replace(/\/$/,'')+'/sync/get/status');
+    endpoint.searchParams.set('profile_id',id);
+    try{
+     const r=await fetch(endpoint,{headers:{Authorization:e.WAPI_TOKEN},redirect:'error',signal:AbortSignal.timeout(9000)});
+     const d=await r.json().catch(()=>null);
+     return {http:r.status,authorized:d?.authorized??null,appStatus:d?.app_status??null,paymentExpiredAt:d?.payment_expired_at??null,reason:!r.ok?String(d?.error??d?.message??'').slice(0,150):null};
+    }catch(error){return {networkError:error.name};}
+   }
+   [out.wappiReplacement,out.wappiExisting]=await Promise.all([check(channel),check(e.WAPI_PROFILE_ID)]);
 
   }
  }
