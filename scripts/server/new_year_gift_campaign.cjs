@@ -23,9 +23,12 @@ async function main(){
         WHERE a.campaign_key=$1 AND a.user_id=u.id)) AS missing_certificates`,[campaignKey])).rows[0];
  if(mode==='inspect'){
    const e=process.env;
-   const base=`https://core.mooonai.com/api/v1/organizations/${required('MOON_AI_ORGANIZATION_ID')}/agents/${required('MOON_AI_AGENT_ID')}`;
+   const base=`https://app.moonai.kz/api/v1/organizations/${required('MOON_AI_ORGANIZATION_ID')}/agents/${required('MOON_AI_AGENT_ID')}`;
    const auth={Authorization:`Bearer ${required('MOON_AI_REST_API_KEY')}`};
-   const response=await fetch(`${base}/channels/${required('MOON_AI_WABA_CHANNEL_ID')}/whatsapp-templates?status=APPROVED`,{headers:auth,signal:AbortSignal.timeout(30000)});
+   const channel=`${base}/channels/${required('MOON_AI_WABA_CHANNEL_ID')}/whatsapp-templates`;
+   const refresh=await fetch(`${channel}/refresh-statuses`,{method:'POST',headers:auth,signal:AbortSignal.timeout(30000)});
+   if(!refresh.ok)throw Error('template_refresh_http_'+refresh.status);
+   const response=await fetch(channel,{headers:auth,signal:AbortSignal.timeout(30000)});
    if(!response.ok)throw Error('template_lookup_http_'+response.status);
    const data=await response.json();
    const template=(data.templates||[]).find(t=>t.name===templateName&&t.status==='APPROVED');
@@ -42,9 +45,9 @@ async function main(){
  if(process.env.APP_RELEASE!==release)throw Error('deployed_release_mismatch');
  if(Number(counts.missing_certificates)>0)throw Error('certificate_awards_incomplete');
  const e=process.env;
- const base=`https://core.mooonai.com/api/v1/organizations/${required('MOON_AI_ORGANIZATION_ID')}/agents/${required('MOON_AI_AGENT_ID')}`;
+ const base=`https://app.moonai.kz/api/v1/organizations/${required('MOON_AI_ORGANIZATION_ID')}/agents/${required('MOON_AI_AGENT_ID')}`;
  const auth={Authorization:`Bearer ${required('MOON_AI_REST_API_KEY')}`,'Content-Type':'application/json'};
- const templateResponse=await fetch(`${base}/channels/${required('MOON_AI_WABA_CHANNEL_ID')}/whatsapp-templates?status=APPROVED`,{headers:auth,signal:AbortSignal.timeout(30000)});
+ const templateResponse=await fetch(`${base}/channels/${required('MOON_AI_WABA_CHANNEL_ID')}/whatsapp-templates`,{headers:auth,signal:AbortSignal.timeout(30000)});
  if(!templateResponse.ok)throw Error('template_lookup_http_'+templateResponse.status);
  const templateData=await templateResponse.json();
  const template=(templateData.templates||[]).find(t=>t.name===templateName&&t.status==='APPROVED');
