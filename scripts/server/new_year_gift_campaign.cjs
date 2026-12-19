@@ -139,7 +139,14 @@ async function main(){
      }
      return out;
    };
-   console.log('NEW_YEAR_PROVIDER_STATUS_PROBE='+JSON.stringify({thread:pick(thread),messages:pick(messages)}));
+   const firstMessage=Array.isArray(messages?.results)?messages.results[0]:null;
+   let messageDetails=null;
+   if(typeof firstMessage?.id==='string'&&firstMessage.id.length<200){
+     const detailResponse=await fetch(`${base}/messages/${encodeURIComponent(firstMessage.id)}`,{headers:auth,signal:AbortSignal.timeout(30000)});
+     const detail=detailResponse.ok?await detailResponse.json().catch(()=>null):null;
+     messageDetails={http_status:detailResponse.status,fields:detail&&typeof detail==='object'?Object.keys(detail).filter(k=>!/text|body|phone|name|email|content|contact|recipient|customer/i.test(k)):[],status_fields:pick(detail)};
+   }
+   console.log('NEW_YEAR_PROVIDER_STATUS_PROBE='+JSON.stringify({thread:pick(thread),messages:{http_status:messagesResponse.status,fields:messages&&typeof messages==='object'?Object.keys(messages):[],first_fields:firstMessage&&typeof firstMessage==='object'?Object.keys(firstMessage).filter(k=>!/text|body|phone|name|email|content|contact|recipient|customer/i.test(k)):[],status_fields:pick(messages)},messageDetails}));
    return;
  }
 
