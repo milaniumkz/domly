@@ -20,7 +20,10 @@ async function main(){
       WHERE a.campaign_key=$1 AND a.amount=3000) AS issued_certificates,
    (SELECT COUNT(*)::int FROM app_users u WHERE ${recipientsSql}
       AND NOT EXISTS(SELECT 1 FROM gift_certificate_campaign_awards a
-        WHERE a.campaign_key=$1 AND a.user_id=u.id)) AS missing_certificates`,[campaignKey])).rows[0];
+        WHERE a.campaign_key=$1 AND a.user_id=u.id)) AS missing_certificates,
+   (SELECT COALESCE(json_agg(json_build_object('status',state.status,'failure_code',state.failure_code,'count',state.count)),'[]'::json)
+      FROM (SELECT status,failure_code,COUNT(*)::int AS count FROM gift_certificate_campaign_deliveries
+        WHERE campaign_key=$1 GROUP BY status,failure_code ORDER BY status,failure_code) state) AS delivery_states`,[campaignKey])).rows[0];
  if(mode==='inspect'){
    const e=process.env;
    const base=`https://app.moonai.kz/api/v1/organizations/${required('MOON_AI_ORGANIZATION_ID')}/agents/${required('MOON_AI_AGENT_ID')}`;
@@ -81,7 +84,7 @@ async function main(){
      failure_code=NULL,updated_at=NOW() WHERE campaign_key=$1 AND user_id=$2 AND status='queued'`,[campaignKey,row.user_id]);
    try{
      const response=await fetch(`${base}/channels/${e.MOON_AI_WABA_CHANNEL_ID}/whatsapp-chat/initiate`,{
-       method:'POST',headers:auth,body:JSON.stringify({phone:row.phone,template_id:Number(template.id),variables:{},wait_for_delivery:false}),
+       method:'POST',headers:auth,body:JSON.stringify({phone:row.phone,template_id:String(template.id),variables:{},wait_for_delivery:false}),
        signal:AbortSignal.timeout(45000),
      });
      const result=await response.json().catch(()=>null);
