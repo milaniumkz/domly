@@ -3012,9 +3012,14 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       g.issued_at IS NOT NULL AND EXISTS (SELECT 1 FROM app_users u WHERE u.phone=g.recipient_phone AND u.role='customer'
         AND u.is_phone_verified AND u.deleted_at IS NULL AND NOT u.store_review_only) AS registered
       FROM gift_certificates g JOIN payments p ON p.id=g.payment_id WHERE g.purchaser_id=$1 ORDER BY g.created_at DESC`, [user.id])).rows;
-    const received = (await deps.db.query(`SELECT g.id,g.amount,g.issued_at,g.redeemed_at FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
+    const received = (await deps.db.query(`SELECT id,amount,issued_at,redeemed_at FROM (
+      SELECT g.id,g.amount,g.issued_at,g.redeemed_at,g.created_at FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
       WHERE g.recipient_phone=$1 AND g.issued_at IS NOT NULL AND p.status='paid'
-      AND (g.sent_at IS NOT NULL OR g.share_enabled) AND (g.recipient_id IS NULL OR g.recipient_id=$2) ORDER BY g.created_at DESC`, [user.phone,user.id])).rows;
+        AND (g.sent_at IS NOT NULL OR g.share_enabled) AND (g.recipient_id IS NULL OR g.recipient_id=$2)
+      UNION ALL
+      SELECT a.id,a.amount,a.created_at AS issued_at,a.redeemed_at,a.created_at
+      FROM gift_certificate_campaign_awards a WHERE a.user_id=$2
+    ) gifts ORDER BY created_at DESC,id`, [user.phone,user.id])).rows;
     ok(res, {sent, received, balance: Number(user.gift_balance)});
   }));
 
@@ -3071,9 +3076,13 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       WHERE g.id=$1 AND g.issued_at IS NOT NULL AND p.status='paid'
       AND (g.purchaser_id=$2 OR (g.recipient_phone=$3 AND (g.sent_at IS NOT NULL OR g.share_enabled) AND (g.recipient_id IS NULL OR g.recipient_id=$2)))`,
       [req.params.id,user.id,user.phone])).rows[0];
-    if (!gift) throw new ApiError(404,'gift_not_found','Сертификат не найден.');
+    const campaignGift = !gift && user && (await deps.db.query(`SELECT a.amount,u.phone AS recipient_phone
+      FROM gift_certificate_campaign_awards a JOIN app_users u ON u.id=a.user_id
+      WHERE a.id=$1 AND a.user_id=$2`, [req.params.id,user.id])).rows[0];
+    const certificate = gift ?? campaignGift;
+    if (!certificate) throw new ApiError(404,'gift_not_found','Сертификат не найден.');
     res.set({'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="DomLY-certificate.pdf"','Cache-Control':'private, no-store'});
-    res.send(Buffer.from(await renderGiftCertificate(gift.amount,gift.recipient_phone)));
+    res.send(Buffer.from(await renderGiftCertificate(certificate.amount,certificate.recipient_phone)));
   }));
 
   router.get('/gifts/open/:id', asyncHandler(async(req,res) => {

@@ -1,0 +1,107 @@
+const {Pool}=require('pg');
+
+const campaignKey='new_year_3000_2027';
+const templateName='domly_new_year_3000_stores';
+const pool=new Pool({connectionString:process.env.DATABASE_URL});
+
+function required(name){const value=process.env[name];if(!value)throw Error(name+'_missing');return value;}
+function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
+async function main(){
+ const mode=process.argv[2];
+ if(!['inspect','send'].includes(mode))throw Error('invalid_mode');
+ const recipientsSql=`u.role='customer' AND u.is_phone_verified AND u.deleted_at IS NULL
+   AND u.status<>'blocked' AND NOT u.store_review_only AND u.phone ~ '^\\+7[0-9]{10}$'`;
+ const counts=(await pool.query(`SELECT
+   (SELECT COUNT(*)::int FROM app_users u WHERE ${recipientsSql}) AS registered_customers,
+   (SELECT COUNT(*)::int FROM app_users u WHERE ${recipientsSql}
+      AND COALESCE(u.settings->>'whatsappOptOut','false')='true') AS opted_out,
+   (SELECT COUNT(*)::int FROM gift_certificate_campaign_awards a
+      JOIN gift_certificate_campaigns c ON c.campaign_key=a.campaign_key
+      WHERE a.campaign_key=$1 AND a.amount=3000) AS issued_certificates,
+   (SELECT COUNT(*)::int FROM app_users u WHERE ${recipientsSql}
+      AND NOT EXISTS(SELECT 1 FROM gift_certificate_campaign_awards a
+        WHERE a.campaign_key=$1 AND a.user_id=u.id)) AS missing_certificates`,[campaignKey])).rows[0];
+ if(mode==='inspect'){
+   const e=process.env;
+   const base=`https://core.mooonai.com/api/v1/organizations/${required('MOON_AI_ORGANIZATION_ID')}/agents/${required('MOON_AI_AGENT_ID')}`;
+   const auth={Authorization:`Bearer ${required('MOON_AI_REST_API_KEY')}`};
+   const response=await fetch(`${base}/channels/${required('MOON_AI_WABA_CHANNEL_ID')}/whatsapp-templates?status=APPROVED`,{headers:auth,signal:AbortSignal.timeout(30000)});
+   if(!response.ok)throw Error('template_lookup_http_'+response.status);
+   const data=await response.json();
+   const template=(data.templates||[]).find(t=>t.name===templateName&&t.status==='APPROVED');
+   if(!template)throw Error('approved_campaign_template_missing');
+   console.log('NEW_YEAR_CAMPAIGN_PREFLIGHT='+JSON.stringify({
+     template:{id:template.id,name:template.name,status:template.status,language:template.language,components:template.components},
+     counts,
+   }));
+   if(Number(counts.missing_certificates)>0)throw Error('certificate_awards_incomplete');
+   return;
+ }
+
+ const release=required('EXPECTED_RELEASE');
+ if(process.env.APP_RELEASE!==release)throw Error('deployed_release_mismatch');
+ if(Number(counts.missing_certificates)>0)throw Error('certificate_awards_incomplete');
+ const e=process.env;
+ const base=`https://core.mooonai.com/api/v1/organizations/${required('MOON_AI_ORGANIZATION_ID')}/agents/${required('MOON_AI_AGENT_ID')}`;
+ const auth={Authorization:`Bearer ${required('MOON_AI_REST_API_KEY')}`,'Content-Type':'application/json'};
+ const templateResponse=await fetch(`${base}/channels/${required('MOON_AI_WABA_CHANNEL_ID')}/whatsapp-templates?status=APPROVED`,{headers:auth,signal:AbortSignal.timeout(30000)});
+ if(!templateResponse.ok)throw Error('template_lookup_http_'+templateResponse.status);
+ const templateData=await templateResponse.json();
+ const template=(templateData.templates||[]).find(t=>t.name===templateName&&t.status==='APPROVED');
+ if(!template)throw Error('approved_campaign_template_missing');
+ const body=(template.components||[]).find(c=>c.type==='BODY')?.text||'';
+ if(!/3\s*000\s*₸|3\s*000\s*тенге/i.test(body))throw Error('approved_template_amount_mismatch');
+ if(/\{\{\s*\d+\s*\}\}/.test(JSON.stringify(template.components||[])))throw Error('approved_template_has_unmapped_variables');
+
+ // Idempotently backfill eligible accounts, then persist the exact send cohort.
+ await pool.query(`INSERT INTO gift_certificate_campaign_awards(campaign_key,user_id,amount)
+   SELECT c.campaign_key,u.id,c.amount FROM gift_certificate_campaigns c JOIN app_users u
+     ON ${recipientsSql} AND u.created_at<=c.ends_at
+   WHERE c.campaign_key=$1 AND c.active ON CONFLICT(campaign_key,user_id) DO NOTHING`,[campaignKey]);
+ await pool.query(`INSERT INTO gift_certificate_campaign_deliveries(campaign_key,user_id,status)
+   SELECT $1,u.id,CASE WHEN COALESCE(u.settings->>'whatsappOptOut','false')='true' THEN 'opted_out' ELSE 'queued' END
+   FROM app_users u WHERE ${recipientsSql} ON CONFLICT(campaign_key,user_id) DO NOTHING`,[campaignKey]);
+ await pool.query(`UPDATE gift_certificate_campaign_deliveries d SET status='opted_out',updated_at=NOW()
+   FROM app_users u WHERE d.campaign_key=$1 AND d.user_id=u.id AND d.status='queued'
+     AND COALESCE(u.settings->>'whatsappOptOut','false')='true'`,[campaignKey]);
+ await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='failed',failure_code='previous_attempt_interrupted',updated_at=NOW()
+   WHERE campaign_key=$1 AND status='sending'`,[campaignKey]);
+
+ const todo=(await pool.query(`SELECT d.user_id,u.phone FROM gift_certificate_campaign_deliveries d
+   JOIN app_users u ON u.id=d.user_id WHERE d.campaign_key=$1 AND d.status='queued'
+   AND COALESCE(u.settings->>'whatsappOptOut','false')<>'true'
+   ORDER BY d.user_id`,[campaignKey])).rows;
+ let enqueued=0,delivered=0,failed=0;
+ for(let i=0;i<todo.length;i++){
+   const row=todo[i];
+   await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='sending',attempt_count=attempt_count+1,
+     failure_code=NULL,updated_at=NOW() WHERE campaign_key=$1 AND user_id=$2 AND status='queued'`,[campaignKey,row.user_id]);
+   try{
+     const response=await fetch(`${base}/channels/${e.MOON_AI_WABA_CHANNEL_ID}/whatsapp-chat/initiate`,{
+       method:'POST',headers:auth,body:JSON.stringify({phone:row.phone,template_id:Number(template.id),variables:{},wait_for_delivery:false}),
+       signal:AbortSignal.timeout(45000),
+     });
+     const result=await response.json().catch(()=>null);
+     if(!response.ok||!result?.thread_id||!['enqueued','delivered'].includes(result.delivery_status)){
+       const code=!response.ok?`http_${response.status}`:`delivery_${String(result?.delivery_status||'unknown').replace(/[^a-z_]/g,'').slice(0,48)}`;
+       await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='failed',failure_code=$3,updated_at=NOW()
+         WHERE campaign_key=$1 AND user_id=$2`,[campaignKey,row.user_id,code]);failed++;
+     }else{
+       const status=result.delivery_status;
+       await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status=$3,provider_thread_id=$4,updated_at=NOW()
+         WHERE campaign_key=$1 AND user_id=$2`,[campaignKey,row.user_id,status,String(result.thread_id)]);
+       if(status==='delivered')delivered++;else enqueued++;
+     }
+   }catch(error){
+     const code=error?.name==='TimeoutError'?'timeout':'network_error';
+     await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='failed',failure_code=$3,updated_at=NOW()
+       WHERE campaign_key=$1 AND user_id=$2`,[campaignKey,row.user_id,code]);failed++;
+   }
+   if((i+1)%50===0)console.log('WhatsApp campaign progress:',JSON.stringify({processed:i+1,total:todo.length,enqueued,delivered,failed}));
+   await sleep(500);
+ }
+ const final=(await pool.query(`SELECT status,COUNT(*)::int AS count FROM gift_certificate_campaign_deliveries
+   WHERE campaign_key=$1 GROUP BY status ORDER BY status`,[campaignKey])).rows;
+ console.log('NEW_YEAR_CAMPAIGN_DELIVERY='+JSON.stringify({template:templateName,total:todo.length,enqueued,delivered,failed,states:final}));
+}
+main().catch(error=>{console.error('New Year certificate campaign failed:',String(error?.message||'unknown').replace(/[^a-zA-Z0-9_ -]/g,''));process.exitCode=1;}).finally(()=>pool.end());

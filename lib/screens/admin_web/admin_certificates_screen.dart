@@ -24,6 +24,7 @@ const _paymentLabels = {
   'cancelled': 'Отменено',
   'rejected': 'Отклонено',
   'refunded': 'Возвращено',
+  'campaign': 'Подарок DomLY',
 };
 
 const _providers = {
@@ -31,6 +32,7 @@ const _providers = {
   'bcc': 'Онлайн-оплата BCC',
   'bonus': 'Бонусы',
   'manual': 'Ручная оплата',
+  'campaign': 'Подарок от DomLY',
 };
 
 class AdminCertificatesScreen extends StatefulWidget {
@@ -196,9 +198,10 @@ class _CertificateCard extends StatelessWidget {
   final Map<String, dynamic> item;
 
   String _person(String key, String fallback) {
+    if (item['source'] == 'campaign' && key == 'purchaser') return 'DomLY';
     final name = item['${key}_name']?.toString().trim() ?? '';
     final phone = item['${key}_phone'];
-    return '${name.isEmpty ? fallback : name} · $phone';
+    return '${name.isEmpty ? fallback : name}${phone == null ? '' : ' · $phone'}';
   }
 
   @override
@@ -233,9 +236,11 @@ class _CertificateCard extends StatelessWidget {
           _detail('Способ оплаты', (_providers[item['provider']] ?? '—').tr()),
           _detail(
               'Платёж',
-              paymentNumber == null
-                  ? '${item['payment_id']}'
-                  : '№$paymentNumber'),
+              item['source'] == 'campaign'
+                  ? 'Не требуется · сертификат от DomLY'.tr()
+                  : paymentNumber == null
+                      ? '${item['payment_id']}'
+                      : '№$paymentNumber'),
           if (item['paid_at'] != null)
             _detail('Оплачен', formatAdminDateTime(item['paid_at'])),
           if (item['issued_at'] != null)

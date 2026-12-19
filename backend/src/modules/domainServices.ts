@@ -6,6 +6,7 @@ import {translateKazakh,sendLocalizedPush,unreadCountForUserSql} from '../locali
 import {scheduleSignupFollowup, scheduleCheckoutFollowup} from './moonAi';
 import { Queryable } from '../domain/repositories/UnitOfWork';
 import { referralDiscount } from './referrals';
+import { issueNewYearGiftForSignup } from './giftCertificateCampaigns';
 import crypto from 'crypto';
 import { passwordCrypto as bcrypt } from '../common/passwordCrypto';
 import { Database } from '../infrastructure/db/Database';
@@ -89,7 +90,10 @@ export class AuthService {
        VALUES ($1,$2,NOW() + ($3 || ' seconds')::interval,$4)`,
       [user.id, hashToken(refreshToken), env.jwtRefreshTtlSeconds,user.sessionId],
     );
-    if(!existingUser && user.role==='customer') await scheduleSignupFollowup(this.db,user.id);
+    if(user.role==='customer') {
+      await issueNewYearGiftForSignup(this.db,user.id);
+      if(!existingUser) await scheduleSignupFollowup(this.db,user.id);
+    }
     return { user, accessToken: signAccessToken(user), refreshToken, isNew: !existingUser };
   }
 

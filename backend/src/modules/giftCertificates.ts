@@ -86,13 +86,14 @@ export async function redeemGift(db: Database, userId: string, giftId: string) {
     const gift = user && (await db.query(`SELECT g.* FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
       WHERE g.id=$1 AND g.recipient_phone=$2 AND g.issued_at IS NOT NULL AND p.status='paid' AND (g.sent_at IS NOT NULL OR g.share_enabled) FOR UPDATE OF g`,
       [giftId, user.phone])).rows[0];
-    if (!gift) throw new ApiError(404, 'gift_not_found', 'Сертификат не найден.');
-    if (gift.redeemed_at) {
-      if (gift.recipient_id !== userId) throw new ApiError(404, 'gift_not_found', 'Сертификат не найден.');
-      return { balance: Number(user.gift_balance) };
-    }
+    const campaignGift = !gift && user && (await db.query(`SELECT a.* FROM gift_certificate_campaign_awards a
+      WHERE a.id=$1 AND a.user_id=$2 FOR UPDATE`, [giftId,userId])).rows[0];
+    if (!gift && !campaignGift) throw new ApiError(404, 'gift_not_found', 'Сертификат не найден.');
+    const selectedGift = gift ?? campaignGift;
+    if (selectedGift.redeemed_at) return { balance: Number(user.gift_balance) };
     const address = (await db.query('SELECT id FROM customer_addresses WHERE user_id=$1 AND verified_area>0 LIMIT 1', [userId])).rows[0];
     if (!address) throw new ApiError(409, 'gift_area_required', 'Добавьте адрес и подтвердите площадь, чтобы активировать сертификат.');
+    if (campaignGift) return creditCampaignGift(db,user,campaignGift);
     return creditGift(db,user,gift);
   });
 }
@@ -114,6 +115,17 @@ async function creditGift(db: Queryable, user: GiftRecipient, gift: RedeemableGi
   return { balance: Number(balance.gift_balance) };
 }
 
+type CampaignGift = { id:string; amount:number };
+
+async function creditCampaignGift(db: Queryable, user: GiftRecipient, gift: CampaignGift) {
+  const balance = (await db.query(`UPDATE app_users SET bonus_balance=bonus_balance+$2,gift_balance=gift_balance+$2,updated_at=NOW()
+    WHERE id=$1 RETURNING bonus_balance,gift_balance`, [user.id,gift.amount])).rows[0];
+  await db.query(`INSERT INTO bonus_transactions(user_id,type,amount,balance_after,reason_ru,gift_amount)
+    VALUES($1,'accrual',$2,$3,'Новогодний подарочный сертификат DomLY',$2)`, [user.id,gift.amount,balance.bonus_balance]);
+  await db.query('UPDATE gift_certificate_campaign_awards SET redeemed_at=NOW() WHERE id=$1 AND user_id=$2', [gift.id,user.id]);
+  return {balance:Number(balance.gift_balance)};
+}
+
 // All callers hold the recipient account lock.
 export async function activateGiftsForVerifiedAddress(db: Queryable, userId: string) {
   const user = await giftAccount(db,userId);
@@ -124,6 +136,9 @@ export async function activateGiftsForVerifiedAddress(db: Queryable, userId: str
       AND p.status='paid' AND (g.sent_at IS NOT NULL OR g.share_enabled)
     ORDER BY g.created_at,g.id FOR UPDATE OF g`, [user.phone])).rows;
   for (const gift of gifts) await creditGift(db,user,gift);
+  const campaignGifts = (await db.query<CampaignGift>(`SELECT id,amount FROM gift_certificate_campaign_awards
+    WHERE user_id=$1 AND redeemed_at IS NULL ORDER BY created_at,id FOR UPDATE`, [userId])).rows;
+  for (const gift of campaignGifts) await creditCampaignGift(db,user,gift);
 }
 
 export async function renderGiftCertificate(amount: number, phone: string) {
