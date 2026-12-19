@@ -8,7 +8,7 @@ function required(name){const value=process.env[name];if(!value)throw Error(name
 function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
 async function main(){
  const mode=process.argv[2];
- if(!['inspect','send'].includes(mode))throw Error('invalid_mode');
+ if(!['inspect','probe','send'].includes(mode))throw Error('invalid_mode');
  const recipientsSql=`u.role='customer' AND u.is_phone_verified AND u.deleted_at IS NULL
    AND u.status<>'blocked' AND NOT u.store_review_only AND u.phone ~ '^\\+7[0-9]{10}$'`;
  const counts=(await pool.query(`SELECT
@@ -41,6 +41,32 @@ async function main(){
      counts,
    }));
    if(Number(counts.missing_certificates)>0)throw Error('certificate_awards_incomplete');
+   return;
+ }
+
+ if(mode==='probe'){
+   const e=process.env;
+   const base=`https://app.moonai.kz/api/v1/organizations/${required('MOON_AI_ORGANIZATION_ID')}/agents/${required('MOON_AI_AGENT_ID')}`;
+   const auth={Authorization:`Bearer ${required('MOON_AI_REST_API_KEY')}`};
+   const row=(await pool.query(`SELECT provider_thread_id FROM gift_certificate_campaign_deliveries
+     WHERE campaign_key=$1 AND status='enqueued' AND provider_thread_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1`,[campaignKey])).rows[0];
+   if(!row)throw Error('no_enqueued_thread_to_probe');
+   const response=await fetch(`${base}/threads/${encodeURIComponent(row.provider_thread_id)}`,{headers:auth,signal:AbortSignal.timeout(30000)});
+   if(!response.ok)throw Error('thread_lookup_http_'+response.status);
+   const thread=await response.json();
+   const pick=(value)=>{
+     if(!value||typeof value!=='object')return typeof value==='string'?value:null;
+     const out={};
+     for(const [key,item] of Object.entries(value)){
+       if(/text|body|phone|name|email|contact|recipient|customer|content/i.test(key))continue;
+       if(/status|state|deliver|fail|error|sent|read|created|updated|at|timestamp/i.test(key)){
+         if(typeof item==='string'||typeof item==='number'||typeof item==='boolean')out[key]=item;
+       }else if(Array.isArray(item))out[key]={array_length:item.length,first:item.length?pick(item[0]):null};
+       else if(item&&typeof item==='object')out[key]=pick(item);
+     }
+     return out;
+   };
+   console.log('NEW_YEAR_PROVIDER_STATUS_PROBE='+JSON.stringify(pick(thread)));
    return;
  }
 

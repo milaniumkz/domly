@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Inspect the approved template and cohort, or send the approved template once
+        description: Inspect the approved template and cohort, probe delivery status, or send the approved template
         type: choice
         required: true
         default: inspect
-        options: [inspect, send]
+        options: [inspect, probe, send]
 
 permissions:
   contents: read
