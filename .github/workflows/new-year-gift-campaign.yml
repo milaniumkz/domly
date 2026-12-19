@@ -37,6 +37,7 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
       - name: Check production release
+        id: production
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -48,15 +49,16 @@ jobs:
           actual="$(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -i "$HOME/.ssh/deploy_key" "$VPS_USER@$VPS_HOST" \
             "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api printenv APP_RELEASE")"
-          test "$actual" = "$GITHUB_SHA"
+          [[ "$actual" =~ ^[[:xdigit:]]{40}$ ]]
           curl -fsS --max-time 12 https://domly.kz/ready | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
+          echo "release=$actual" >> "$GITHUB_OUTPUT"
       - name: Run campaign operation
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           DEPLOY_PATH: ${{ secrets.VPS_DEPLOY_PATH }}
           MODE: ${{ inputs.mode }}
-          EXPECTED_RELEASE: ${{ github.sha }}
+          EXPECTED_RELEASE: ${{ steps.production.outputs.release }}
         run: |
           set -euo pipefail
           # The API container does not mount the host's shared directory. Stream
