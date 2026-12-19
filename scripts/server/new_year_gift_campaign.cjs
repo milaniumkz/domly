@@ -58,7 +58,22 @@ async function main(){
        WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND d.delivered_at IS NULL) AS pending,
      (SELECT COUNT(*)::int FROM notification_deliveries d JOIN notifications n ON n.id=d.notification_id
        JOIN gift_certificate_campaign_awards a ON n.dedupe_key='admin-push:'||a.id::text
-       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND d.last_error IS NOT NULL) AS retrying`,[campaignKey])).rows[0];
+       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND d.last_error IS NOT NULL) AS retrying,
+     (SELECT COUNT(DISTINCT x.user_id)::int FROM notification_push_acceptances x JOIN notifications n ON n.id=x.notification_id
+       JOIN gift_certificate_campaign_awards a ON n.dedupe_key='admin-push:'||a.id::text
+       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate') AS fcm_accepted,
+     (SELECT COUNT(DISTINCT f.user_id)::int FROM notification_push_attempts f JOIN notifications n ON n.id=f.notification_id
+       JOIN gift_certificate_campaign_awards a ON n.dedupe_key='admin-push:'||a.id::text
+       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND f.failed) AS push_failed,
+     (SELECT COUNT(DISTINCT f.user_id)::int FROM notification_push_attempts f JOIN notifications n ON n.id=f.notification_id
+       JOIN gift_certificate_campaign_awards a ON n.dedupe_key='admin-push:'||a.id::text
+       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND f.attempted) AS push_attempted,
+     (SELECT COUNT(*)::int FROM notification_deliveries d JOIN notifications n ON n.id=d.notification_id
+       JOIN gift_certificate_campaign_awards a ON n.dedupe_key='admin-push:'||a.id::text
+       LEFT JOIN notification_push_acceptances x ON x.notification_id=n.id AND x.user_id=n.user_id
+       LEFT JOIN notification_push_attempts f ON f.notification_id=n.id AND f.user_id=n.user_id
+       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND d.delivered_at IS NOT NULL
+         AND x.user_id IS NULL AND f.failed IS DISTINCT FROM TRUE) AS push_unconfirmed`,[campaignKey])).rows[0];
    console.log('NEW_YEAR_PUSH_PREFLIGHT='+JSON.stringify(pushCounts));
    return;
  }
