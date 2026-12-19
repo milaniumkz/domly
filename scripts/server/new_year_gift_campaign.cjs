@@ -54,6 +54,8 @@ async function main(){
    const response=await fetch(`${base}/threads/${encodeURIComponent(row.provider_thread_id)}`,{headers:auth,signal:AbortSignal.timeout(30000)});
    if(!response.ok)throw Error('thread_lookup_http_'+response.status);
    const thread=await response.json();
+   const messagesResponse=await fetch(`${base}/threads/${encodeURIComponent(row.provider_thread_id)}/messages`,{headers:auth,signal:AbortSignal.timeout(30000)});
+   const messages=messagesResponse.ok?await messagesResponse.json().catch(()=>null):{http_status:messagesResponse.status};
    const pick=(value)=>{
      if(!value||typeof value!=='object')return typeof value==='string'?value:null;
      const out={};
@@ -66,7 +68,7 @@ async function main(){
      }
      return out;
    };
-   console.log('NEW_YEAR_PROVIDER_STATUS_PROBE='+JSON.stringify(pick(thread)));
+   console.log('NEW_YEAR_PROVIDER_STATUS_PROBE='+JSON.stringify({thread:pick(thread),messages:pick(messages)}));
    return;
  }
 
