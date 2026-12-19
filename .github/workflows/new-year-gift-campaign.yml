@@ -59,9 +59,12 @@ jobs:
           EXPECTED_RELEASE: ${{ github.sha }}
         run: |
           set -euo pipefail
-          remote_script="$DEPLOY_PATH/shared/new_year_gift_campaign.cjs"
-          scp -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" scripts/server/new_year_gift_campaign.cjs "$VPS_USER@$VPS_HOST:$remote_script"
+          # The API container does not mount the host's shared directory. Stream
+          # the audited script directly into the container over SSH instead.
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -i "$HOME/.ssh/deploy_key" "$VPS_USER@$VPS_HOST" \
-            "set -e; trap 'rm -f -- \"$remote_script\"' EXIT; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e EXPECTED_RELEASE='$EXPECTED_RELEASE' api node '$remote_script' '$MODE'"
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api sh -c 'cat > /tmp/new_year_gift_campaign.cjs'" \
+            < scripts/server/new_year_gift_campaign.cjs
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -i "$HOME/.ssh/deploy_key" "$VPS_USER@$VPS_HOST" \
+            "set -e; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e EXPECTED_RELEASE='$EXPECTED_RELEASE' api node /tmp/new_year_gift_campaign.cjs '$MODE'; docker compose -p domly-backend exec -T api rm -f /tmp/new_year_gift_campaign.cjs"
