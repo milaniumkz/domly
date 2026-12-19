@@ -72,6 +72,10 @@ async function main(){
      AND COALESCE(u.settings->>'whatsappOptOut','false')='true'`,[campaignKey]);
  await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='failed',failure_code='previous_attempt_interrupted',updated_at=NOW()
    WHERE campaign_key=$1 AND status='sending'`,[campaignKey]);
+ // HTTP 4xx/5xx responses were explicitly rejected by the provider, so they
+ // are safe to retry after a corrected template request. Never retry timeouts.
+ await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='queued',failure_code=NULL,updated_at=NOW()
+   WHERE campaign_key=$1 AND status='failed' AND failure_code ~ '^http_[0-9]{3}$'`,[campaignKey]);
 
  const todo=(await pool.query(`SELECT d.user_id,u.phone FROM gift_certificate_campaign_deliveries d
    JOIN app_users u ON u.id=d.user_id WHERE d.campaign_key=$1 AND d.status='queued'
