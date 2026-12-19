@@ -2308,3 +2308,46 @@ ALTER TABLE app_users ADD COLUMN IF NOT EXISTS gift_balance NUMERIC(12,2) NOT NU
 ALTER TABLE bonus_transactions ADD COLUMN IF NOT EXISTS gift_amount NUMERIC(12,2) NOT NULL DEFAULT 0;
 ALTER TABLE gift_certificates ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
 ALTER TABLE gift_certificates ADD COLUMN IF NOT EXISTS share_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- A platform-funded gift certificate is a certificate, not a fabricated payment.
+CREATE TABLE IF NOT EXISTS gift_certificate_campaigns (
+  campaign_key TEXT PRIMARY KEY,
+  amount INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 1000000),
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (ends_at > starts_at)
+);
+CREATE TABLE IF NOT EXISTS gift_certificate_campaign_awards (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  campaign_key TEXT NOT NULL REFERENCES gift_certificate_campaigns(campaign_key),
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  amount INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 1000000),
+  redeemed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(campaign_key,user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_gift_certificate_campaign_awards_user
+  ON gift_certificate_campaign_awards(user_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS gift_certificate_campaign_deliveries (
+  campaign_key TEXT NOT NULL REFERENCES gift_certificate_campaigns(campaign_key),
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','sending','enqueued','delivered','failed','opted_out')),
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  failure_code TEXT,
+  provider_thread_id TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY(campaign_key,user_id)
+);
+INSERT INTO gift_certificate_campaigns(campaign_key,amount,starts_at,ends_at,active)
+VALUES ('new_year_3000_2027',3000,NOW(),TIMESTAMPTZ '2027-01-15 00:00:00+05',TRUE)
+ON CONFLICT(campaign_key) DO NOTHING;
+-- The existing customer cohort receives one certificate each; retries are safe.
+INSERT INTO gift_certificate_campaign_awards(campaign_key,user_id,amount)
+SELECT c.campaign_key,u.id,c.amount
+FROM gift_certificate_campaigns c
+JOIN app_users u ON u.role='customer' AND u.is_phone_verified
+  AND u.deleted_at IS NULL AND u.status<>'blocked' AND NOT u.store_review_only
+WHERE c.campaign_key='new_year_3000_2027' AND u.created_at<=c.ends_at
+ON CONFLICT(campaign_key,user_id) DO NOTHING;
