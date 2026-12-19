@@ -8,7 +8,7 @@ function required(name){const value=process.env[name];if(!value)throw Error(name
 function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
 async function main(){
  const mode=process.argv[2];
- if(!['inspect','probe','send'].includes(mode))throw Error('invalid_mode');
+ if(!['inspect','probe','push-inspect','push','send'].includes(mode))throw Error('invalid_mode');
  const recipientsSql=`u.role='customer' AND u.is_phone_verified AND u.deleted_at IS NULL
    AND u.status<>'blocked' AND NOT u.store_review_only AND u.phone ~ '^\\+7[0-9]{10}$'`;
  const counts=(await pool.query(`SELECT
@@ -41,6 +41,62 @@ async function main(){
      counts,
    }));
    if(Number(counts.missing_certificates)>0)throw Error('certificate_awards_incomplete');
+   return;
+ }
+
+ if(mode==='push-inspect'){
+   const pushCounts=(await pool.query(`SELECT
+     (SELECT COUNT(*)::int FROM gift_certificate_campaign_awards a JOIN app_users u ON u.id=a.user_id
+       WHERE a.campaign_key=$1 AND u.deleted_at IS NULL AND u.status<>'blocked' AND u.role='customer' AND NOT u.store_review_only) AS eligible,
+     (SELECT COUNT(*)::int FROM notifications n JOIN gift_certificate_campaign_awards a
+       ON n.dedupe_key='admin-push:'||a.id::text WHERE a.campaign_key=$1 AND n.target_type='gift_certificate') AS already_notified,
+     (SELECT COUNT(*)::int FROM notification_deliveries d JOIN notifications n ON n.id=d.notification_id
+       JOIN gift_certificate_campaign_awards a ON n.dedupe_key='admin-push:'||a.id::text
+       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND d.delivered_at IS NOT NULL) AS processed,
+     (SELECT COUNT(*)::int FROM notification_deliveries d JOIN notifications n ON n.id=d.notification_id
+       JOIN gift_certificate_campaign_awards a ON n.dedupe_key='admin-push:'||a.id::text
+       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND d.delivered_at IS NULL) AS pending,
+     (SELECT COUNT(*)::int FROM notification_deliveries d JOIN notifications n ON n.id=d.notification_id
+       JOIN gift_certificate_campaign_awards a ON n.dedupe_key='admin-push:'||a.id::text
+       WHERE a.campaign_key=$1 AND n.target_type='gift_certificate' AND d.last_error IS NOT NULL) AS retrying`,[campaignKey])).rows[0];
+   console.log('NEW_YEAR_PUSH_PREFLIGHT='+JSON.stringify(pushCounts));
+   return;
+ }
+
+ if(mode==='push'){
+   const release=required('EXPECTED_RELEASE');
+   if(process.env.APP_RELEASE!==release)throw Error('deployed_release_mismatch');
+   const result=(await pool.query(`WITH cohort AS (
+       SELECT a.id AS award_id,a.user_id FROM gift_certificate_campaign_awards a
+       JOIN app_users u ON u.id=a.user_id
+       WHERE a.campaign_key=$1 AND a.amount=3000 AND u.deleted_at IS NULL AND u.status<>'blocked'
+         AND u.role='customer' AND NOT u.store_review_only
+     ), inserted AS (
+       INSERT INTO notifications(user_id,title_ru,title_kk,body_ru,body_kk,target_type,target_id,dedupe_key)
+       SELECT user_id,'🎁 Вам доступен подарочный сертификат!','🎁 Сізге сыйлық сертификаты қолжетімді!',
+         'Новогодний сертификат DomLY на 3 000 ₸ ждёт вас. Откройте раздел «Подарки» в приложении.',
+         'DomLY жаңа жылдық 3 000 ₸ сертификаты сізді күтуде. Қолданбадағы «Сыйлықтар» бөлімін ашыңыз.',
+         'gift_certificate',award_id::text,'admin-push:'||award_id::text FROM cohort
+       ON CONFLICT(user_id,dedupe_key) DO NOTHING RETURNING id,user_id,target_id,dedupe_key
+     ), queued AS (
+       INSERT INTO notification_deliveries(notification_id,payload)
+       SELECT id,jsonb_build_object('userId',user_id,'titleRu','🎁 Вам доступен подарочный сертификат!',
+         'titleKk','🎁 Сізге сыйлық сертификаты қолжетімді!',
+         'bodyRu','Новогодний сертификат DomLY на 3 000 ₸ ждёт вас. Откройте раздел «Подарки» в приложении.',
+         'bodyKk','DomLY жаңа жылдық 3 000 ₸ сертификаты сізді күтуде. Қолданбадағы «Сыйлықтар» бөлімін ашыңыз.',
+         'targetType','gift_certificate','targetId',target_id,'dedupeKey',dedupe_key,'promotionSound',true)
+       FROM inserted ON CONFLICT(notification_id) DO NOTHING RETURNING notification_id
+     ) SELECT (SELECT COUNT(*)::int FROM cohort) AS recipients,
+       (SELECT COUNT(*)::int FROM inserted) AS notifications_created,
+       (SELECT COUNT(*)::int FROM queued) AS queued`,[campaignKey])).rows[0];
+   const final=(await pool.query(`SELECT COUNT(*)::int AS total,
+       COUNT(*) FILTER(WHERE d.delivered_at IS NOT NULL)::int AS processed,
+       COUNT(*) FILTER(WHERE d.delivered_at IS NULL)::int AS pending,
+       COUNT(*) FILTER(WHERE d.delivered_at IS NULL AND d.last_error IS NOT NULL)::int AS retrying
+     FROM gift_certificate_campaign_awards a JOIN notifications n ON n.dedupe_key='admin-push:'||a.id::text
+     JOIN notification_deliveries d ON d.notification_id=n.id
+     WHERE a.campaign_key=$1 AND n.target_type='gift_certificate'`,[campaignKey])).rows[0];
+   console.log('NEW_YEAR_PUSH_RESULT='+JSON.stringify({created:result,delivery:final,sound:'promo_f_092',target:'client gifts screen'}));
    return;
  }
 
