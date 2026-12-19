@@ -63,8 +63,8 @@ jobs:
           # the audited script directly into the container over SSH instead.
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -i "$HOME/.ssh/deploy_key" "$VPS_USER@$VPS_HOST" \
-            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api sh -c 'cat > /tmp/new_year_gift_campaign.cjs'" \
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api sh -c 'cat > /app/new_year_gift_campaign.cjs'" \
             < scripts/server/new_year_gift_campaign.cjs
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -i "$HOME/.ssh/deploy_key" "$VPS_USER@$VPS_HOST" \
-            "set -e; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e EXPECTED_RELEASE='$EXPECTED_RELEASE' api node /tmp/new_year_gift_campaign.cjs '$MODE'; docker compose -p domly-backend exec -T api rm -f /tmp/new_year_gift_campaign.cjs"
+            "set -e; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T -e EXPECTED_RELEASE='$EXPECTED_RELEASE' api node /app/new_year_gift_campaign.cjs '$MODE'; docker compose -p domly-backend exec -T api rm -f /app/new_year_gift_campaign.cjs"
