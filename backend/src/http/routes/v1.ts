@@ -1,4 +1,4 @@
-import { activateGiftsForVerifiedAddress, giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
+import { activateGiftsForEligibleArea, giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
 import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
@@ -3027,7 +3027,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const userId=req.user!.id;
     const balance=await deps.db.atomic(async()=>{
       await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[userId]);
-      await activateGiftsForVerifiedAddress(deps.db,userId);
+      await activateGiftsForEligibleArea(deps.db,userId);
       return Number((await giftAccount(deps.db,userId))?.gift_balance ?? 0);
     });
     ok(res,{balance});

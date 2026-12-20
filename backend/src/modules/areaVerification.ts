@@ -1,4 +1,4 @@
-import {activateGiftsForVerifiedAddress} from './giftCertificates';
+import {activateGiftsForEligibleArea} from './giftCertificates';
 import {ApiError} from '../common/api';
 import {first} from '../common/sql';
 import {Queryable} from '../domain/repositories/UnitOfWork';
@@ -17,7 +17,7 @@ export async function confirmArea(client:Queryable,userId:string,addressId:strin
     await client.query(`INSERT INTO bonus_transactions(user_id,type,amount,balance_after,reason_ru,reason_kk,dedupe_key)
       VALUES($1,'accrual',2000,$2,'Бонус за подтверждение площади','Ауданды растау бонусы',$3)`,[userId,balance.bonus_balance,key]);
   }
-  if (address) await activateGiftsForVerifiedAddress(client,userId);
+  if (address) await activateGiftsForEligibleArea(client,userId);
   return address;
 }
 

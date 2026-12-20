@@ -3348,7 +3348,8 @@ test('expiry promotion preserves monthly credits and booking, pauses reminders, 
  const time=(s:string)=>Date.parse(s+'T10:00:00+05:00');
  try{
   await db.query("INSERT INTO app_settings(key,value) VALUES('enforceServiceZones','false') ON CONFLICT(key) DO UPDATE SET value='false'");
-  for(const [i,role]of ['customer','cleaner','admin','superadmin'].entries())await db.query('INSERT INTO app_users(id,phone,role) VALUES($1,$2,$3)',[users[i],'expiry-promo-'+users[i],role]);
+  // Keep fixtures inside the campaign audience even when CI starts after its fixed test date.
+  for(const [i,role]of ['customer','cleaner','admin','superadmin'].entries())await db.query("INSERT INTO app_users(id,phone,role,created_at) VALUES($1,$2,$3,'2026-12-01 00:00+05')",[users[i],'expiry-promo-'+users[i],role]);
   await db.query("INSERT INTO app_users(id,phone,role,deleted_at) VALUES($1,$2,'customer',NOW())",[deleted,'expiry-promo-'+deleted]);
   await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price) VALUES($1,$2,4,1,0)",[pkg,'Promo fixture '+pkg]);
   await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,months,period_start,period_end,status) VALUES($1,$2,$3,4,4,1,'2026-12-01','2027-01-01','active')",[purchase,users[0],pkg]);

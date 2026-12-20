@@ -69,7 +69,7 @@ export async function sendGift(db: Database, notifications: NotificationService,
       targetType:'gift_certificate',targetId:gift.id,dedupeKey:`gift-${gift.id}`,
     });
     await db.query('UPDATE gift_certificates SET sent_at=COALESCE(sent_at,NOW()) WHERE id=$1',[gift.id]);
-    await activateGiftsForVerifiedAddress(db,gift.recipient_id);
+    await activateGiftsForEligibleArea(db,gift.recipient_id);
     return {sent:true};
   });
 }
@@ -91,8 +91,7 @@ export async function redeemGift(db: Database, userId: string, giftId: string) {
     if (!gift && !campaignGift) throw new ApiError(404, 'gift_not_found', 'Сертификат не найден.');
     const selectedGift = gift ?? campaignGift;
     if (selectedGift.redeemed_at) return { balance: Number(user.gift_balance) };
-    const address = (await db.query('SELECT id FROM customer_addresses WHERE user_id=$1 AND verified_area>0 LIMIT 1', [userId])).rows[0];
-    if (!address) throw new ApiError(409, 'gift_area_required', 'Добавьте адрес и подтвердите площадь, чтобы активировать сертификат.');
+    if (!await hasGiftEligibleArea(db,userId)) throw new ApiError(409, 'gift_area_required', 'Добавьте адрес и подтвердите площадь, чтобы активировать сертификат.');
     if (campaignGift) return creditCampaignGift(db,user,campaignGift);
     return creditGift(db,user,gift);
   });
@@ -126,10 +125,20 @@ async function creditCampaignGift(db: Queryable, user: GiftRecipient, gift: Camp
   return {balance:Number(balance.gift_balance)};
 }
 
+// A completed cleaning at the same saved address is also sufficient for gifts:
+// the customer has already been served there, so do not send them through area verification again.
+export async function hasGiftEligibleArea(db: Queryable, userId: string) {
+  return Boolean((await db.query(`SELECT 1 FROM customer_addresses a WHERE a.user_id=$1 AND (
+    a.verified_area>0 OR EXISTS(SELECT 1 FROM service_orders o
+      WHERE o.customer_id=a.user_id AND o.address_id=a.id AND o.status='completed'
+        AND COALESCE(NULLIF(o.area,0),NULLIF(a.area,0))>0)
+  ) LIMIT 1`,[userId])).rows.length);
+}
+
 // All callers hold the recipient account lock.
-export async function activateGiftsForVerifiedAddress(db: Queryable, userId: string) {
+export async function activateGiftsForEligibleArea(db: Queryable, userId: string) {
   const user = await giftAccount(db,userId);
-  if (!user || !(await db.query('SELECT 1 FROM customer_addresses WHERE user_id=$1 AND verified_area>0 LIMIT 1',[userId])).rows.length) return;
+  if (!user || !await hasGiftEligibleArea(db,userId)) return;
   const gifts = (await db.query<RedeemableGift>(`SELECT g.* FROM gift_certificates g
     JOIN payments p ON p.id=g.payment_id
     WHERE g.recipient_phone=$1 AND g.issued_at IS NOT NULL AND g.redeemed_at IS NULL
