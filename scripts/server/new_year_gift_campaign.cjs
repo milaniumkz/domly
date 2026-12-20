@@ -8,7 +8,7 @@ function required(name){const value=process.env[name];if(!value)throw Error(name
 function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
 async function main(){
  const mode=process.argv[2];
- if(!['inspect','probe','push-inspect','push','send'].includes(mode))throw Error('invalid_mode');
+ if(!['inspect','probe','push-inspect','push','send','resend-links'].includes(mode))throw Error('invalid_mode');
  const recipientsSql=`u.role='customer' AND u.is_phone_verified AND u.deleted_at IS NULL
    AND u.status<>'blocked' AND NOT u.store_review_only AND u.phone ~ '^\\+7[0-9]{10}$'`;
  const counts=(await pool.query(`SELECT
@@ -164,6 +164,52 @@ async function main(){
  const body=(template.components||[]).find(c=>c.type==='BODY')?.text||'';
  if(!/3\s*000\s*₸|3\s*000\s*тенге/i.test(body))throw Error('approved_template_amount_mismatch');
  if(/\{\{\s*\d+\s*\}\}/.test(JSON.stringify(template.components||[])))throw Error('approved_template_has_unmapped_variables');
+
+ if(mode==='resend-links'){
+   const release=required('EXPECTED_RELEASE');
+   if(process.env.APP_RELEASE!==release)throw Error('deployed_release_mismatch');
+   // Re-send only the already persisted WhatsApp link-template cohort. This
+   // branch deliberately does not insert, update, or redeem certificate awards.
+   const todo=(await pool.query(`SELECT d.user_id,u.phone FROM gift_certificate_campaign_deliveries d
+     JOIN app_users u ON u.id=d.user_id
+     WHERE d.campaign_key=$1 AND d.status<>'opted_out' AND u.deleted_at IS NULL AND u.status<>'blocked'
+       AND u.role='customer' AND NOT u.store_review_only
+       AND COALESCE(u.settings->>'whatsappOptOut','false')<>'true'
+     ORDER BY d.user_id`,[campaignKey])).rows;
+   let enqueued=0,delivered=0,failed=0;
+   for(let i=0;i<todo.length;i++){
+     const row=todo[i];
+     await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='sending',attempt_count=attempt_count+1,
+       failure_code=NULL,updated_at=NOW() WHERE campaign_key=$1 AND user_id=$2 AND status<>'opted_out'`,[campaignKey,row.user_id]);
+     try{
+       const response=await fetch(`${base}/channels/${e.MOON_AI_WABA_CHANNEL_ID}/whatsapp-chat/initiate`,{
+         method:'POST',headers:auth,body:JSON.stringify({phone:row.phone,template_id:String(template.id),variables:{},wait_for_delivery:false}),
+         signal:AbortSignal.timeout(45000),
+       });
+       const result=await response.json().catch(()=>null);
+       if(!response.ok||!result?.thread_id||!['enqueued','delivered'].includes(result.delivery_status)){
+         const code=!response.ok?`http_${response.status}`:`delivery_${String(result?.delivery_status||'unknown').replace(/[^a-z_]/g,'').slice(0,48)}`;
+         await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='failed',failure_code=$3,updated_at=NOW()
+           WHERE campaign_key=$1 AND user_id=$2`,[campaignKey,row.user_id,code]);failed++;
+       }else{
+         const status=result.delivery_status;
+         await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status=$3,provider_thread_id=$4,updated_at=NOW()
+           WHERE campaign_key=$1 AND user_id=$2`,[campaignKey,row.user_id,status,String(result.thread_id)]);
+         if(status==='delivered')delivered++;else enqueued++;
+       }
+     }catch(error){
+       const code=error?.name==='TimeoutError'?'timeout':'network_error';
+       await pool.query(`UPDATE gift_certificate_campaign_deliveries SET status='failed',failure_code=$3,updated_at=NOW()
+         WHERE campaign_key=$1 AND user_id=$2`,[campaignKey,row.user_id,code]);failed++;
+     }
+     if((i+1)%50===0)console.log('WhatsApp link resend progress:',JSON.stringify({processed:i+1,total:todo.length,enqueued,delivered,failed}));
+     await sleep(500);
+   }
+   const final=(await pool.query(`SELECT status,COUNT(*)::int AS count FROM gift_certificate_campaign_deliveries
+     WHERE campaign_key=$1 GROUP BY status ORDER BY status`,[campaignKey])).rows;
+   console.log('NEW_YEAR_LINK_RESEND='+JSON.stringify({template:templateName,total:todo.length,enqueued,delivered,failed,states:final,certificates_changed:false}));
+   return;
+ }
 
  // Idempotently backfill eligible accounts, then persist the exact send cohort.
  await pool.query(`INSERT INTO gift_certificate_campaign_awards(campaign_key,user_id,amount)

@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Inspect, probe status, send WhatsApp template, or notify certificate recipients by push
+        description: Inspect or probe WhatsApp status, send the approved template, resend link template only, or push certificate notification
         type: choice
         required: true
         default: inspect
-        options: [inspect, probe, push-inspect, push, send]
+        options: [inspect, probe, push-inspect, push, send, resend-links]
 
 permissions:
   contents: read
