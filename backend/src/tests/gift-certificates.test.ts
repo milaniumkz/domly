@@ -30,7 +30,7 @@ test('purchase issue, recipient restrictions, push dedupe and balance recovery i
   const db = new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
   const users = [randomUUID(),randomUUID(),randomUUID()];
   const phone = '+77' + randomInt(100000000,999999999);
-  const payment = randomUUID(), gift = randomUUID();
+  const payment = randomUUID(), gift = randomUUID(), completedOrder = randomUUID();
   const notifications = new NotificationService(db,{} as any);
   const bonuses = new BonusService(db);
   try {
@@ -49,7 +49,8 @@ test('purchase issue, recipient restrictions, push dedupe and balance recovery i
     assert.equal((await db.query('SELECT id FROM notifications WHERE user_id=$1 AND target_id=$2',[users[1],gift])).rows.length,1);
     await assert.rejects(redeemGift(db,users[2],gift),{code:'gift_not_found'});
     await assert.rejects(redeemGift(db,users[1],gift),{code:'gift_area_required'});
-    await db.query("INSERT INTO customer_addresses(user_id,city,street,house,verified_area) VALUES($1,'Астана','Тест','1',50)",[users[1]]);
+    const address=(await db.query("INSERT INTO customer_addresses(user_id,city,street,house,area) VALUES($1,'Астана','Тест','1',50) RETURNING id",[users[1]])).rows[0].id;
+    await db.query("INSERT INTO service_orders(id,customer_id,address_id,status,area) VALUES($1,$2,$3,'completed',50)",[completedOrder,users[1],address]);
     const redemptions = await Promise.all([redeemGift(db,users[1],gift),redeemGift(db,users[1],gift)]);
     assert.deepEqual(redemptions,[{balance:10000},{balance:10000}]);
     await bonuses.spend(users[1],3000,'Тест',undefined,payment);
@@ -57,6 +58,7 @@ test('purchase issue, recipient restrictions, push dedupe and balance recovery i
     const balance = (await db.query('SELECT bonus_balance,gift_balance FROM app_users WHERE id=$1',[users[1]])).rows[0];
     assert.deepEqual(balance,{bonus_balance:'10000.00',gift_balance:'10000.00'});
   } finally {
+    await db.query('DELETE FROM service_orders WHERE id=$1',[completedOrder]);
     await db.query('DELETE FROM gift_certificates WHERE id=$1',[gift]);
     await db.query('DELETE FROM bonus_transactions WHERE user_id=ANY($1::uuid[])',[users]);
     await db.query('DELETE FROM payments WHERE id=$1',[payment]);
