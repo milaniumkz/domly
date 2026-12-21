@@ -9586,13 +9586,14 @@ class FirestoreDataService {
   Future<void> confirmApartmentAreaByQualityControl({
     required String userId,
     required int actualArea,
+    bool skipRecalculation = false,
   }) async {
     if (userId.trim().isEmpty || actualArea <= 0) {
       throw FlutterError('Укажите корректного клиента и площадь.');
     }
     await BackendApiService.instance.postMap(
       '/admin/users/$userId/confirm-area',
-      body: {'actualArea': actualArea},
+      body: {'actualArea': actualArea, 'skipRecalculation': skipRecalculation},
     );
   }
 

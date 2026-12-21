@@ -804,6 +804,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
 
   router.post('/admin/users/:id/confirm-area', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const area = Number(req.body.actualArea ?? req.body.approvedArea ?? req.body.area ?? 0);
+    const skipRecalculation = req.body.skipRecalculation === true;
     if (!Number.isFinite(area) || area <= 0) throw new ApiError(400, 'invalid_area', 'Укажите корректную площадь.');
     const user = first((await deps.db.query(
       `SELECT id FROM app_users WHERE id=$1 AND role='customer'`,
@@ -813,7 +814,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const {address,topups} = await deps.db.transaction(async client=>{
       const address=await confirmArea(client,String(req.params.id),null,area);
       if (!address) throw new ApiError(404,'address_not_found','У клиента не заполнен адрес.');
-      return {address,topups:await createAreaTopups(client,String(req.params.id),address,area)};
+      return {address,topups:skipRecalculation ? [] : await createAreaTopups(client,String(req.params.id),address,area)};
     });
     await notifyAreaTopups(deps.notifications,String(req.params.id),area,topups);
     if (!topups.length) await deps.notifications.create({
@@ -825,7 +826,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       targetType: 'quality_check',
       targetId: String((address as any).id),
     });
-    await recordAudit('user.area_confirmed', 'user', String(req.params.id), { area }, req.user?.id);
+    await recordAudit('user.area_confirmed', 'user', String(req.params.id), { area, skipRecalculation }, req.user?.id);
     ok(res, { address });
   }));
 
