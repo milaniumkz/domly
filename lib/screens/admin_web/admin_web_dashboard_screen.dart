@@ -9092,8 +9092,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                 icon: const Icon(Icons.cancel_outlined), label: Text('Отклонить документ'.tr())),
             if (isQualityCheck && status != 'resolved')
               TextButton(
-                onPressed: () => _confirmAreaQualityCheck(context, data),
-                child: Text('Подтвердить площадь'.tr()),
+                onPressed: () => _confirmMeasuredArea(context, data),
+                child: Text('Подтвердить замер'.tr()),
               ),
             if (status != 'resolved')
               TextButton(
@@ -9322,11 +9322,15 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         if (!{'rejected','cancelled'}.contains(report['reviewStatus']) && areaPlanUrls(report).isNotEmpty)
           TextButton.icon(onPressed: () => _rejectAreaDocument(context, reportId, alreadyApproved: report['reviewStatus']=='approved'),
             icon: const Icon(Icons.cancel_outlined), label: Text('Отклонить документ'.tr())),
+        if (status != 'resolved')
+          TextButton(
+            onPressed: () => _confirmMeasuredArea(context, report, customer: customer),
+            child: Text('Подтвердить замер'.tr()),
+          ),
         if (status != 'resolved' && areaPlanUrls(report).isNotEmpty)
           TextButton(
-            onPressed: () =>
-                _confirmAreaQualityCheck(context, report, order: order),
-            child: Text('Подтвердить / перерасчитать'.tr()),
+            onPressed: () => _confirmAreaQualityCheck(context, report, order: order),
+            child: Text('Подтвердить документ и перерасчитать'.tr()),
           ),
         if (status != 'resolved')
           TextButton(
@@ -11706,6 +11710,66 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           content: Text('Не удалось подтвердить площадь: $error'.tr())));
     } finally {
       areaController.dispose();
+    }
+  }
+
+  Future<void> _confirmMeasuredArea(
+    BuildContext context,
+    Map<String, dynamic> report, {
+    Map<String, dynamic> customer = const <String, dynamic>{},
+  }) async {
+    final userId = (report['userId'] ?? report['customerId'] ?? customer['id'] ?? '').toString();
+    final phone = _firstText([report['customerPhone'], customer['phone'], customer['phoneNumber']]);
+    final name = _firstText([report['customerName'], customer['fullName'], customer['name']]);
+    final address = _firstText([report['address'], _customerPrimaryAddress(customer)]);
+    final initialArea = report['actualArea'] ?? report['initialArea'] ?? customer['area'] ?? customer['apartmentArea'];
+    final areaController = TextEditingController(text: initialArea?.toString() ?? '');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AdminFormDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text('Подтвердить замер ОКК'.tr()),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$name · $phone', style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              Text(address),
+              const SizedBox(height: 12),
+              Text('Введите площадь, измеренную сотрудником. Документы и фото не требуются; доплата не пересчитывается.'.tr()),
+              const SizedBox(height: 12),
+              TextField(
+                controller: areaController,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: 'Измеренная площадь, м²'.tr(), border: const OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: Text('Отмена'.tr())),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: Text('Подтвердить'.tr())),
+        ],
+      ),
+    );
+    if (confirmed != true) {
+      areaController.dispose();
+      return;
+    }
+    final actualArea = num.tryParse(areaController.text.trim().replaceAll(',', '.'))?.ceil() ?? 0;
+    areaController.dispose();
+    if (userId.isEmpty || actualArea <= 0) {
+      if (context.mounted) showDomlySnackBar(context, title: 'Укажите корректного клиента и площадь.', type: DomlySnackBarType.error);
+      return;
+    }
+    try {
+      await _data.confirmApartmentAreaByQualityControl(userId: userId, actualArea: actualArea, skipRecalculation: true);
+      if (context.mounted) showDomlySnackBar(context, title: 'Замер ОКК подтверждён. Доплата не пересчитывалась.');
+    } catch (error) {
+      if (context.mounted) showDomlySnackBar(context, title: 'Не удалось подтвердить замер', subtitle: '$error', type: DomlySnackBarType.error);
     }
   }
 
