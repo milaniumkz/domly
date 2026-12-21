@@ -72,6 +72,7 @@ export const env = {
   moonAiRestApiKey: process.env.MOON_AI_REST_API_KEY ?? '',
   moonAiOrganizationId: process.env.MOON_AI_ORGANIZATION_ID ?? '',
   moonAiAgentId: process.env.MOON_AI_AGENT_ID ?? '',
+  moonAiOtpChannelId: process.env.MOON_AI_OTP_CHANNEL_ID ?? '',
   moonAiWabaChannelId: process.env.MOON_AI_WABA_CHANNEL_ID ?? '',
   moonAiWabaTemplateId: process.env.MOON_AI_WABA_TEMPLATE_ID ?? '',
   bccMerchantId: process.env.BCC_MERCHANT_ID ?? '',
@@ -180,8 +181,8 @@ export function validateEnvConfig(config: EnvConfig = env): { ok: boolean; issue
     if (!isHttpsPublicUrl(config.publicApiUrl)) issues.push('PUBLIC_API_URL must be a public HTTPS URL in production');
   }
 
-  if (!['wapi','greenapi'].includes(config.otpProvider)) issues.push('OTP_PROVIDER must be wapi or greenapi');
-  const missingWapi = missingFields(config, config.otpProvider==='greenapi' ? ['greenApiInstanceId','greenApiToken'] : ['wapiToken', 'wapiProfileId']);
+  if (!['wapi','greenapi','moonai'].includes(config.otpProvider)) issues.push('OTP_PROVIDER must be wapi, greenapi or moonai');
+  const missingWapi = missingFields(config, config.otpProvider==='moonai' ? ['moonAiRestApiKey','moonAiOtpChannelId'] : config.otpProvider==='greenapi' ? ['greenApiInstanceId','greenApiToken'] : ['wapiToken', 'wapiProfileId']);
   const missingFcm = missingFields(config, ['fcmProjectId', 'fcmClientEmail', 'fcmPrivateKey']);
   const kaspiFields: Array<keyof EnvConfig> = ['kaspiMerchantId', 'kaspiApiKey', 'kaspiBaseUrl'];
   const bccFields: Array<keyof EnvConfig> = ['bccMerchantId', 'bccTerminalId', 'bccPrivateKey', 'bccNotifyUrl', 'bccReturnUrl'];
@@ -244,5 +245,6 @@ export function validateEnvForRuntime(): void {
 }
 
 export function otpDeliveryReady(config: EnvConfig = env): boolean {
+  if (config.otpProvider==='moonai') return Boolean(config.moonAiRestApiKey && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(config.moonAiOtpChannelId));
   return config.otpProvider==='greenapi' ? /^\d+$/.test(config.greenApiInstanceId) && Boolean(config.greenApiToken) : Boolean(config.wapiToken && config.wapiProfileId);
 }
