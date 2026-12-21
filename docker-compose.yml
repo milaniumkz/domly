@@ -1,5 +1,9 @@
 services:
   api:
+    environment:
+      OTP_PROVIDER: moonai
+      MOON_AI_OTP_CHANNEL_ID: ${MOON_AI_OTP_CHANNEL_ID:-cdc43649-3ea7-4ed5-82e1-482c7e807873}
+      OTP_SHOW_CODE: "false"
     build:
       context: ./backend
       args:

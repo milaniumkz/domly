@@ -14,6 +14,23 @@ export class WapiOtpService {
     if (!/^\+?7\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) throw new ApiError(400,'invalid_otp_payload','Укажите корректный номер и шестизначный код.');
     if (!otpDeliveryReady()) throw new ApiError(503, 'integration_error', 'Сервис отправки кодов не настроен.');
     try {
+      if (env.otpProvider==='moonai') {
+        const url = `https://app.moonai.kz/api/v1/organizations/1126-0077/agents/e9861526-c3e4-427b-8593-6deb402ae1a4/channels/${env.moonAiOtpChannelId}/whatsapp-chat/send`;
+        const response = await fetch(url, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+          headers: {Authorization: `Bearer ${env.moonAiRestApiKey}`, 'Content-Type': 'application/json'},
+          body: JSON.stringify({phone: phone.startsWith('+') ? phone : '+' + phone, text: `Ваш код входа в DomLY: ${code}`}),
+        });
+        // The provider echoes the code. Never log the response body.
+        if (response.status !== 201) {
+          console.warn('MoonAI OTP rejected', response.status);
+          throw new Error('delivery_failed');
+        }
+        const queued = await response.json() as {thread_id?: string; message?: {id?: string}};
+        if (!queued.thread_id || !queued.message?.id) throw new Error('missing_message_id');
+        console.info('MoonAI OTP queued', response.status);
+        return;
+      }
       if (env.otpProvider==='greenapi') {
         // Green API can enqueue messages while WhatsApp is disconnected.
         const stateResponse=await fetch(`https://7700.api.greenapi.com/waInstance${env.greenApiInstanceId}/getStateInstance/${env.greenApiToken}`,{signal:AbortSignal.timeout(5000)});

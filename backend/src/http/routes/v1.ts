@@ -4181,7 +4181,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const code = String(req.body.code ?? Math.floor(100000 + Math.random() * 900000));
     if (!/^\d{6}$/.test(code)) throw new ApiError(400, 'invalid_code', 'Код должен содержать 6 цифр.');
     await deps.wapi.sendOtp(phone, code);
-    const profileId=env.otpProvider==='greenapi'?env.greenApiInstanceId:env.wapiProfileId;
+    const profileId=env.otpProvider==='moonai'?env.moonAiOtpChannelId:env.otpProvider==='greenapi'?env.greenApiInstanceId:env.wapiProfileId;
     await recordAudit('integration.otp_test', 'integration', null, {phone,provider:env.otpProvider}, req.user?.id);
     ok(res, { sent: true, phone, provider:env.otpProvider, profileId: maskValue(profileId) });
   }));
@@ -4754,7 +4754,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       wapi: {
         provider: env.otpProvider,
         configured: otpDeliveryReady(),
-        profileId: maskValue(env.otpProvider==='greenapi'?env.greenApiInstanceId:env.wapiProfileId),
+        profileId: maskValue(env.otpProvider==='moonai'?env.moonAiOtpChannelId:env.otpProvider==='greenapi'?env.greenApiInstanceId:env.wapiProfileId),
       },
       fcm: {
         configured: Boolean(env.fcmProjectId && env.fcmClientEmail && env.fcmPrivateKey),
