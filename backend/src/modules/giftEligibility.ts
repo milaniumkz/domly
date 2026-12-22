@@ -6,7 +6,10 @@ export function specialService(pkg: any) {
     /^(генеральная уборка|уборка после ремонта)$/i.test(pkg?.name_ru?.trim() ?? '');
 }
 
-export async function specialCheckout(db:Queryable, packageId?:string|null, orderId?:string|null) {
+export async function requiresPersonalGift(db:Queryable, packageId?:string|null, orderId?:string|null, kind?:unknown) {
+  // The package covers the visit. Charges billed separately on an order are extras.
+  if (kind==='addon_request_payment' || kind==='addon_edit_checkout' ||
+      kind==='order_payment' || (orderId && !packageId)) return true;
   if (!packageId && !orderId) return false;
   const row=(await db.query(`SELECT c.features,c.name_ru,cp.purchase_config->'packageSnapshot' snapshot
     FROM customer_packages cp JOIN catalog_packages c ON c.id=cp.package_id

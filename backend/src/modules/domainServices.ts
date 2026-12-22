@@ -1,4 +1,4 @@
-import {personalGiftBalance,specialCheckout} from './giftEligibility';
+import {personalGiftBalance,requiresPersonalGift} from './giftEligibility';
 import {recordAdminScheduleOverride} from './adminScheduleOverride';
 import {readExpiryPromotion} from './packageExpiryPromotion';
 import {teamOffers,assignTeamMember} from './cleaningTeam';
@@ -433,7 +433,7 @@ export class PaymentService {
       input = {...input, amount: input.amount - referralAmount, payload: {...input.payload, referralDiscountPercent: referralPercent, referralDiscountAmount: referralAmount}};
       const pricing = new PricingService();
       const giftBalance = Number(user?.gift_balance ?? 0);
-      const personalOnly = giftBalance>0 && await specialCheckout(tx,input.customerPackageId,input.orderId);
+      const personalOnly = giftBalance>0 && await requiresPersonalGift(tx,input.customerPackageId,input.orderId,input.payload?.kind);
       const eligibleGift = personalOnly ? await personalGiftBalance(tx,input.customerId,giftBalance) : giftBalance;
       if (personalOnly) input.payload = {...input.payload,personalGiftOnly:true};
       const gift = input.useGiftCertificate !== false && (input.orderId || input.customerPackageId)

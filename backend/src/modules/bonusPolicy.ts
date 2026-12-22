@@ -1,4 +1,4 @@
-import {personalGiftBalance,specialCheckout} from './giftEligibility';
+import {personalGiftBalance,requiresPersonalGift} from './giftEligibility';
 import { Database } from '../infrastructure/db/Database';
 
 // Bonus limits are administrative policy, never a value supplied by the payer.
@@ -25,7 +25,7 @@ export async function topUpPendingBonus(db: Database, paymentId: string, request
     const remaining=Number(payment.amount),spent=Number(payment.bonus_amount);
     const cap=Math.max(0,Math.floor((remaining+spent)*percent/100)-spent);
     const totalGift=Number(user.gift_balance ?? 0);
-    const personalOnly=totalGift>0 && await specialCheckout(tx,payment.customer_package_id,payment.order_id);
+    const personalOnly=totalGift>0 && await requiresPersonalGift(tx,payment.customer_package_id,payment.order_id,payment.payload?.kind);
     const gift=Math.min(remaining,personalOnly ? await personalGiftBalance(tx,owner.customer_id,totalGift) : totalGift);
     const additional=gift+Math.min(remaining-gift,cap,Math.floor(requested),Math.max(0,Number(user.bonus_balance)-totalGift));
     if (additional<=0) return payment;
