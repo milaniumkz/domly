@@ -3058,6 +3058,13 @@
     ]
   },
   {
+    "key": "t_387c9a7887d07529",
+    "source": "Для этой уборки подходят только сертификаты, купленные в подарок. Сертификаты от DomLY можно использовать на обычную уборку.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_1520dcf50638530a",
     "source": "До",
     "locations": [

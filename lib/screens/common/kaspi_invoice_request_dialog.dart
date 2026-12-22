@@ -53,6 +53,7 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
   int paymentAmount = 0,
   int alreadyPaidBonus = 0,
   int? giftBalance,
+  bool personalOnly = false,
   bool allowKaspi = true,
   BackendApiService? api,
 }) async {
@@ -64,10 +65,11 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
     onlineAvailable = methods['online'] == true;
     onlineTest = methods['onlineTest'] == true;
   } catch (_) {}
+  if (personalOnly) giftBalance = 0;
   if (giftBalance != null) {
     try {
       final gifts = await (api ?? BackendApiService.instance)
-          .postMap('/gifts/checkout-balance');
+          .postMap('/gifts/checkout-balance', body: {if (personalOnly) 'personalOnly': true});
       giftBalance = (gifts['balance'] as num?)?.toInt() ?? giftBalance;
     } on BackendApiException {
       // If the balance lookup fails, checkout still uses the last profile balance.
@@ -174,6 +176,11 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                   color: DomlyPalette.foreground(DomlyColors.foreground),
                 ),
               ),
+              if (personalOnly)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text('Для этой уборки подходят только сертификаты, купленные в подарок. Сертификаты от DomLY можно использовать на обычную уборку.'.tr()),
+                ),
               if (availableGift > 0)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,

@@ -1,3 +1,4 @@
+import {personalGiftBalance,specialService} from '../../modules/giftEligibility';
 import { activateGiftsForEligibleArea, giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
 import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
@@ -308,15 +309,27 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       paid_at:string|null;
       amount: string;
       bonus_amount: string;
+      purchase_config: any;
+      features: any;
+      name_ru: string;
     }>((await deps.db.query(
-      `SELECT cp.id, cp.package_id, cp.customer_id, cp.total_cleanings, cp.months, p.paid_at, p.amount, p.bonus_amount
+      `SELECT cp.purchase_config, c.features, c.name_ru, cp.id, cp.package_id, cp.customer_id, cp.total_cleanings, cp.months, p.paid_at, p.amount, p.bonus_amount
        FROM customer_packages cp
        JOIN payments p ON p.customer_package_id=cp.id
-       WHERE cp.id=$1 AND p.id=$2`,
+       JOIN catalog_packages c ON c.id=cp.package_id
+       WHERE cp.id=$1 AND p.id=$2 AND cp.purchase_payment_id=p.id`,
       [payment.customer_package_id, payment.id],
     )).rows);
     if (!packagePurchase) return [];
-    const paidBaseAmount = Number(packagePurchase.amount) + Number(packagePurchase.bonus_amount ?? 0);
+    const quote = packagePurchase.purchase_config ?? {};
+    const special = [quote.packageSnapshot, packagePurchase].some(specialService);
+    const total = Number(packagePurchase.amount) + Number(packagePurchase.bonus_amount ?? 0);
+    const extras = Number(quote.addonsBillableTotal ?? quote.addonTotalPrice ?? 0);
+    // Allocate checkout-wide discounts proportionally after the base package discount.
+    const subtotal = Number(quote.subtotal ?? total) - Number(quote.packageDiscountAmount ?? 0);
+    const paidBaseAmount = extras > 0
+      ? total * Math.max(0, subtotal - extras) / Math.max(1, subtotal)
+      : total;
     const promotions = (await deps.db.query<{
       id: string;
       title_ru: string;
@@ -340,6 +353,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     )).rows;
     const applied = [];
     for (const promo of promotions) {
+      if (promo.reward_type !== 'gift_cleanings' && (special || !(paidBaseAmount > 0))) continue;
       const giftMonths=Number(promo.presentation.giftMonths??1);
       const reward = promo.reward_type === 'percent'
         ? Math.round(paidBaseAmount * (Number(promo.reward_value) / 100))
@@ -3029,7 +3043,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const balance=await deps.db.atomic(async()=>{
       await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[userId]);
       await activateGiftsForEligibleArea(deps.db,userId);
-      return Number((await giftAccount(deps.db,userId))?.gift_balance ?? 0);
+      const total=Number((await giftAccount(deps.db,userId))?.gift_balance ?? 0);
+      return req.body?.personalOnly===true ? await personalGiftBalance(deps.db,userId,total) : total;
     });
     ok(res,{balance});
   }));

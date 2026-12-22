@@ -1092,6 +1092,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
               bonusBalance: 0,
               maxBonusToSpend: 0,
               paymentAmount: price,
+              personalOnly: PackageCatalogUtils.requiresSpecialBooking(package),
               giftBalance: (_latestProfile['giftBalance'] as num?)?.toInt() ?? 0,
             );
       if (!mounted || paymentSelection == null) {

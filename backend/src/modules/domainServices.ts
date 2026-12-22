@@ -1,3 +1,4 @@
+import {personalGiftBalance,specialCheckout} from './giftEligibility';
 import {recordAdminScheduleOverride} from './adminScheduleOverride';
 import {readExpiryPromotion} from './packageExpiryPromotion';
 import {teamOffers,assignTeamMember} from './cleaningTeam';
@@ -432,8 +433,11 @@ export class PaymentService {
       input = {...input, amount: input.amount - referralAmount, payload: {...input.payload, referralDiscountPercent: referralPercent, referralDiscountAmount: referralAmount}};
       const pricing = new PricingService();
       const giftBalance = Number(user?.gift_balance ?? 0);
+      const personalOnly = giftBalance>0 && await specialCheckout(tx,input.customerPackageId,input.orderId);
+      const eligibleGift = personalOnly ? await personalGiftBalance(tx,input.customerId,giftBalance) : giftBalance;
+      if (personalOnly) input.payload = {...input.payload,personalGiftOnly:true};
       const gift = input.useGiftCertificate !== false && (input.orderId || input.customerPackageId)
-        ? Math.min(input.amount, giftBalance) : 0;
+        ? Math.min(input.amount, eligibleGift) : 0;
       if (input.giftOnly && gift < input.amount) {
         throw new ApiError(409,'gift_balance_changed','Сумма или подарочный баланс изменились. Проверьте оплату ещё раз.');
       }
