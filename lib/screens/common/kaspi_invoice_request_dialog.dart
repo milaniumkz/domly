@@ -177,9 +177,9 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                 ),
               ),
               if (personalOnly)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 8),
-                  child: Text('Для этой уборки подходят только сертификаты, купленные в подарок. Сертификаты от DomLY можно использовать на обычную уборку.'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text('Для этой уборки подходят только сертификаты, купленные в подарок. Сертификаты от DomLY можно использовать на обычную уборку.'.tr()),
                 ),
               if (availableGift > 0)
                 CheckboxListTile(
