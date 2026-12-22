@@ -12,13 +12,18 @@ async function show(table,fields,filter){
 const rows=(await db.query('select '+fields+' from '+table+' where '+filter+' order by 1',[phone])).rows;
 if(rows.length)console.log('HIST '+table,JSON.stringify(rows.map(Object.values)).replaceAll(/\.\d+\+05/g,'').replaceAll('2026-',''))
 }
-await show('app_users','created_at::text,role,status,last_login_at::text,bonus_balance',who)
-await show('auth_otp_codes','created_at::text,consumed_at::text',who)
-for(const [t,f] of Object.entries({refresh_sessions:'revoked_at::text',customer_addresses:'updated_at::text,city,house,area,verified_area,is_primary',gift_certificate_campaign_awards:'amount,redeemed_at::text',notifications:'target_type,read_at::text',bonus_transactions:'type,amount,balance_after,reason_ru',device_tokens:'updated_at::text'}))await show(t,'created_at::text,'+f,'user_id in ('+users+')')
-for(const [t,f] of Object.entries({payments:'numeric_id,status,provider,amount,bonus_amount,paid_at::text,updated_at::text',customer_packages:'status,total_cleanings,available_cleanings',service_orders:'numeric_id,status,scheduled_date,start_time,area,total_amount,updated_at::text',quality_check_requests:'requested_area,approved_area,status,updated_at::text',moon_ai_outbox:'kind,state,failure_code',service_address_requests:'status'}))await show(t,'created_at::text,'+f,'customer_id in ('+users+')')
-await show('gift_certificates','created_at::text,amount,issued_at::text,redeemed_at::text,purchaser_id in ('+users+')','purchaser_id in ('+users+') or recipient_id in ('+users+') or '+who.replace('phone','recipient_phone'))
-await show('payment_events','created_at::text,event_type,status','payment_id in ('+payments+')')
-await show('audit_logs','created_at::text,action,entity_type','actor_id in ('+users+') or entity_id in (select id::text from app_users where '+who+') or entity_id in (select id::text from payments where customer_id in ('+users+'))')
+
+const buyer='customer_id in ('+users+')'
+const orders='select id from service_orders where '+buyer
+await show('service_orders','created_at::text,numeric_id,status,cancelled_by=customer_id,(select role from app_users where id=cancelled_by),left(cancellation_reason,90)',buyer)
+await show('order_status_history','created_at::text,old_status,new_status,(select role from app_users where id=actor_id),left(comment,90)','order_id in ('+orders+')')
+await show('customer_packages','created_at::text,(select name_ru from catalog_packages where id=package_id),period_start::text,period_end::text,available_cleanings,status',buyer)
+await show('quality_check_requests','created_at::text,status,document_file_id is not null',buyer)
+await show('notifications','created_at::text,title_ru,read_at::text','user_id in ('+users+')')
+await show('files','created_at::text,mime_type','owner_id in ('+users+')')
+await show('chat_messages','created_at::text,file_id is not null','sender_id in ('+users+')')
+await show('audit_logs','created_at::text,action,entity_type','entity_id in (select id::text from service_orders where '+buyer+')')
+await show('service_orders','created_at::text,numeric_id,status',buyer)
 console.log('HIST done')
 }finally{await db.end()}
 })().catch(e=>{console.error(e.message);process.exitCode=1});
