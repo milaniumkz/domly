@@ -1,3 +1,4 @@
+import {personalGiftBalance,specialService} from '../../modules/giftEligibility';
 import { activateGiftsForEligibleArea, giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
 import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
@@ -321,8 +322,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     )).rows);
     if (!packagePurchase) return [];
     const quote = packagePurchase.purchase_config ?? {};
-    const special = [quote.packageSnapshot, packagePurchase].some(pkg =>
-      isManuallyDispatchedCleaning(pkg) || /^(генеральная уборка|уборка после ремонта)$/i.test(pkg?.name_ru?.trim() ?? ''));
+    const special = [quote.packageSnapshot, packagePurchase].some(specialService);
     const total = Number(packagePurchase.amount) + Number(packagePurchase.bonus_amount ?? 0);
     const extras = Number(quote.addonsBillableTotal ?? quote.addonTotalPrice ?? 0);
     // Allocate checkout-wide discounts proportionally after the base package discount.
@@ -3043,7 +3043,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const balance=await deps.db.atomic(async()=>{
       await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[userId]);
       await activateGiftsForEligibleArea(deps.db,userId);
-      return Number((await giftAccount(deps.db,userId))?.gift_balance ?? 0);
+      const total=Number((await giftAccount(deps.db,userId))?.gift_balance ?? 0);
+      return req.body?.personalOnly===true ? await personalGiftBalance(deps.db,userId,total) : total;
     });
     ok(res,{balance});
   }));
