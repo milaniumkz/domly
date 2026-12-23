@@ -54,11 +54,12 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "apk-release/DomLY-Admin-$APK_VERSION-$APK_BUILD.apk" > apk-release/badging.txt
           sed -n '1,20p' apk-release/badging.txt
           (cd apk-release && sha256sum "DomLY-Admin-$APK_VERSION-$APK_BUILD.apk" > "DomLY-Admin-$APK_VERSION-$APK_BUILD.apk.sha256")
-      - name: Publish approved preliminary admin release
+      - name: Attach verified files to private draft only
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$APK_TAG" apk-release/*.apk apk-release/*.sha256 \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "DomLY Admin $APK_VERSION ($APK_BUILD) — APK" \
-            --notes 'APK админки для ручной установки. Добавлен раздел «Сертификаты», связь с платежами и переход из уведомлений. Подпись Android Debug; поверх APK с другим ключом не установится. Данные аккаунта хранятся на сервере. Не выпуск для магазинов.'
+          set -eu
+          test "$(gh api repos/milaniumkz/domly/releases/494347411 --jq .draft)" = true
+          for file in apk-release/*.apk apk-release/*.sha256; do
+            gh api -X POST "https://uploads.github.com/repos/milaniumkz/domly/releases/494347411/assets?name=$(basename "$file")" -H "Content-Type: application/octet-stream" --input "$file" --jq .name
+          done
