@@ -18,11 +18,14 @@ class PurchaseMeasurement {
     return 'measurement.v1.${session.userId}';
   }
 
+  static Future<bool> available() async =>
+      mobile && await _channel.invokeMethod<String>('status') != null;
+
   static Future<bool> allowed(String key) async =>
       (await SharedPreferences.getInstance()).getBool(key) == true &&
       await _channel.invokeMethod<String>('status') != null;
   static Future<bool> change(String key, bool value) async {
-    if (value && await _channel.invokeMethod<String>('request') == null) {
+    if (value && await _channel.invokeMethod<String>('status') == null) {
       return false;
     }
     return (await SharedPreferences.getInstance()).setBool(key, value);

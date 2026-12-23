@@ -814,7 +814,7 @@ class _MeasurementSwitchState extends State<_MeasurementSwitch> {
   Future<void> _load() async {
     try {
       final key = await PurchaseMeasurement.key();
-      if (key == null) return;
+      if (key == null || !await PurchaseMeasurement.available()) return;
       final enabled = await PurchaseMeasurement.allowed(key);
       if (!enabled &&
           (await BackendApiService.instance.getMap('/measurement/config'))['enabled'] != true) return;
