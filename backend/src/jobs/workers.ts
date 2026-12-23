@@ -260,3 +260,9 @@ async function shutdown(signal: string) {
 
 process.once('SIGTERM', () => void shutdown('SIGTERM'));
 process.once('SIGINT', () => void shutdown('SIGINT'));
+
+setInterval(()=>{
+  void db.query(`DELETE FROM conversion_visits WHERE visited_at<now()-interval '90 days'
+    `)
+    .catch(()=>console.warn('Conversion history cleanup failed'));
+},86400000).unref();

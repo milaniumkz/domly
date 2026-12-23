@@ -2351,3 +2351,15 @@ JOIN app_users u ON u.role='customer' AND u.is_phone_verified
   AND u.deleted_at IS NULL AND u.status<>'blocked' AND NOT u.store_review_only
 WHERE c.campaign_key='new_year_3000_2027' AND u.created_at<=c.ends_at
 ON CONFLICT(campaign_key,user_id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS conversion_visits (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  campaign TEXT,
+  token_hash TEXT UNIQUE,
+  visited_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  customer_id UUID REFERENCES app_users(id) ON DELETE CASCADE,
+  identified_at TIMESTAMPTZ,
+  kind TEXT CHECK(kind IN ('registration','login','session'))
+);
+CREATE INDEX IF NOT EXISTS conversion_visits_customer ON conversion_visits(customer_id,visited_at DESC);
+CREATE INDEX IF NOT EXISTS conversion_visits_time ON conversion_visits(visited_at);

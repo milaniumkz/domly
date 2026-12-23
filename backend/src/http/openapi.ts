@@ -31,6 +31,9 @@ export const openApiSpec = {
     },
   },
   paths: {
+    '/go/{campaign}': {get:{summary:'Переход в DomLY',parameters:[path('campaign')],responses:{'302':{description:'Клиентская веб-версия'}}}},
+    '/admin/reports/campaigns': {get:{...secured('Источники покупок за 90 дней'),responses:okError()}},
+    '/admin/users/{id}/conversions': {get:{...secured('История переходов и покупок'),parameters:[path('id')],responses:okError()}},
     '/admin/reports/conversions': {get:{...secured('Регистрации, заказы и оплаты за последние 365 дней с активностью (суперадмин)'),responses:okError()}},
     '/gifts/config': {get:{summary:'Доступность покупки подарочных сертификатов',responses:okError()}},
     '/gifts/checkout-balance': {post:{...secured('Доступный подарочный баланс для оплаты'),responses:okError()}},
