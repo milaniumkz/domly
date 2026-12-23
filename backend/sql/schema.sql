@@ -2351,3 +2351,14 @@ JOIN app_users u ON u.role='customer' AND u.is_phone_verified
   AND u.deleted_at IS NULL AND u.status<>'blocked' AND NOT u.store_review_only
 WHERE c.campaign_key='new_year_3000_2027' AND u.created_at<=c.ends_at
 ON CONFLICT(campaign_key,user_id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS meta_purchase_outbox (
+  payment_id UUID PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
+  mode TEXT NOT NULL,
+  extinfo JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  next_try TIMESTAMPTZ DEFAULT now(),
+  attempts INT NOT NULL DEFAULT 0,
+  result TEXT
+);
+CREATE INDEX IF NOT EXISTS meta_pending ON meta_purchase_outbox(next_try) WHERE next_try IS NOT NULL;

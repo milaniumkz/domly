@@ -1,4 +1,6 @@
 import '../../theme/domly_palette.dart';
+import '../../services/backend_api_service.dart';
+import '../../services/purchase_measurement.dart';
 import '../../services/ui_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -108,6 +110,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _SettingsHeader(),
+                        if (isAuthenticated && PurchaseMeasurement.mobile)
+                          const _MeasurementSwitch(),
                         SizedBox(height: 22),
                         _SettingsSection(
                           title: 'Оформление',
@@ -788,4 +792,66 @@ class _LanguageChoice extends StatelessWidget {
       onTap: () => Navigator.pop(context, label),
     );
   }
+}
+
+class _MeasurementSwitch extends StatefulWidget {
+  const _MeasurementSwitch();
+  @override
+  State<_MeasurementSwitch> createState() => _MeasurementSwitchState();
+}
+
+class _MeasurementSwitchState extends State<_MeasurementSwitch> {
+  String? _key;
+  bool _enabled = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final key = await PurchaseMeasurement.key();
+      if (key == null) return;
+      final enabled = await PurchaseMeasurement.allowed(key);
+      if (!enabled &&
+          (await BackendApiService.instance.getMap('/measurement/config'))['enabled'] != true) return;
+      if (mounted) setState(() {
+        _key = key;
+        _enabled = enabled;
+      });
+    } catch (_) {
+      // Optional setting, older servers may not expose it.
+    }
+  }
+
+  Future<void> _change(bool value) async {
+    setState(() => _busy = true);
+    try {
+      if (_key != await PurchaseMeasurement.key() ||
+          !await PurchaseMeasurement.change(_key!, value)) {
+        throw StateError('permission');
+      }
+      if (mounted) setState(() => _enabled = value);
+      if (!value) await BackendApiService.instance.postMap('/measurement/disable');
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Проверьте разрешения и подключение к сети'.tr()),
+      ));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _key == null
+      ? const SizedBox.shrink()
+      : SwitchListTile(
+          title: Text('Оценка рекламы'.tr()),
+          subtitle: Text('Разрешить DomLY передавать Meta сумму и время покупки, данные устройства, хеши телефона и ID для оценки рекламы на этом устройстве.'.tr()),
+          value: _enabled,
+          onChanged: _busy ? null : _change,
+        );
 }
