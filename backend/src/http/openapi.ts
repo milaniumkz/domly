@@ -31,9 +31,7 @@ export const openApiSpec = {
     },
   },
   paths: {
-    '/measurement/config': {get:{...secured('Доступность оценки рекламы'),responses:okError()}},
-    '/measurement/payment': {post:{...secured('Передать параметры приложения для своего платежа'),requestBody:jsonBody({paymentId:'00000000-0000-4000-8000-000000000000',consent:true,extinfo:['a2','com.domly.customer','1.0','1','14','','ru_KZ','','','','','','','','','']}),responses:okError()}},
-    '/measurement/disable': {post:{...secured('Отменить ожидающие события клиента'),responses:okError()}},
+    '/admin/reports/conversions': {get:{...secured('Регистрации, заказы и оплаты за последние 365 дней с активностью (суперадмин)'),responses:okError()}},
     '/gifts/config': {get:{summary:'Доступность покупки подарочных сертификатов',responses:okError()}},
     '/gifts/checkout-balance': {post:{...secured('Доступный подарочный баланс для оплаты'),responses:okError()}},
     '/gifts/my': {get:{...secured('Мои отправленные и полученные сертификаты'),responses:okError()}},

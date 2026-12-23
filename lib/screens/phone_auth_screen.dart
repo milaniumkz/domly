@@ -332,15 +332,6 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
         ),
         const SizedBox(height: 14),
         _buildTermsConsent(),
-        if (AppScope.of(context).config.flavor == AppFlavor.customer &&
-            !AppScope.of(context).config.adminSurface) ...[
-          const SizedBox(height: 8),
-          Text(
-            'Вход и использование приложения не включают передачу данных в Meta. Оценка рекламы доступна по вашему выбору в настройках, если устройство её разрешает.'.tr(),
-            style: TextStyle(fontSize: 12, height: 1.35,
-                color: DomlyPalette.foreground(DomlyColors.muted)),
-          ),
-        ],
         const SizedBox(height: 18),
         DomlyPrimaryButton(
           label: _isLoading ? 'Отправляем...'.tr() : 'Получить код'.tr(),

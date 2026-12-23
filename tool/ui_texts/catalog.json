@@ -1977,13 +1977,6 @@
     ]
   },
   {
-    "key": "t_6432e75dc5575ef5",
-    "source": "Вход и использование приложения не включают передачу данных в Meta. Оценка рекламы доступна по вашему выбору в настройках, если устройство её разрешает.",
-    "locations": [
-      "lib/screens/phone_auth_screen.dart"
-    ]
-  },
-  {
     "key": "t_e7f644f57cceebd7",
     "source": "Вы выбрали",
     "locations": [
@@ -9047,20 +9040,6 @@
     ]
   },
   {
-    "key": "t_83bb22ed6f31c58e",
-    "source": "Оценка рекламы",
-    "locations": [
-      "lib/screens/client/settings_screen.dart"
-    ]
-  },
-  {
-    "key": "t_33c15da1ba3f16df",
-    "source": "Оценка рекламы в Meta",
-    "locations": [
-      "lib/screens/common/legal_document_screen.dart"
-    ]
-  },
-  {
     "key": "t_b0e8ddeda0391544",
     "source": "Оценка уборки",
     "locations": [
@@ -10773,13 +10752,6 @@
     ]
   },
   {
-    "key": "t_77e5b9395bc1c53c",
-    "source": "Проверьте разрешения и подключение к сети",
-    "locations": [
-      "lib/screens/client/settings_screen.dart"
-    ]
-  },
-  {
     "key": "t_a6595c6321557d9e",
     "source": "Проверьте, что на устройстве доступно приложение телефона.",
     "locations": [
@@ -11085,13 +11057,6 @@
       "lib/screens/client/training_order_screen.dart",
       "lib/services/firestore_data_service.dart",
       "lib/utils/package_catalog_utils.dart"
-    ]
-  },
-  {
-    "key": "t_b44fa9ff192aa697",
-    "source": "Разрешить DomLY передавать Meta сумму и время покупки, данные устройства, хеши телефона и ID для оценки рекламы на этом устройстве.",
-    "locations": [
-      "lib/screens/client/settings_screen.dart"
     ]
   },
   {
@@ -12500,13 +12465,6 @@
     "source": "Технические ссылки",
     "locations": [
       "lib/screens/client/payment_terms_screen.dart"
-    ]
-  },
-  {
-    "key": "t_5eaaa7ee81bc4488",
-    "source": "Только если вы включите оценку рекламы в настройках, сервер DomLY сможет передавать Meta сумму, валюту и время оплаты, идентификатор события, хеши номера телефона и ID аккаунта, сведения о приложении, системе и экране. Meta может сопоставить эти данные с вашим аккаунтом для оценки рекламы. На iOS требуется действующее разрешение на отслеживание. Вы можете отключить передачу в настройках DomLY на этом устройстве. Это не повлияет на доступ к услугам.",
-    "locations": [
-      "lib/screens/common/legal_document_screen.dart"
     ]
   },
   {

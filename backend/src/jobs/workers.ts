@@ -1,4 +1,3 @@
-import {metaEnabled,processMeta} from "../modules/metaPurchase";
 import {expireKaspiInvoices, expireBccSessions} from '../modules/kaspiCancellation';
 import {recoverAddonCheckouts} from '../modules/addonCheckoutRecovery';
 import {queuePackageRenewals} from '../modules/packageRenewal';
@@ -22,7 +21,6 @@ import { closeRealtimeBus, configureRealtimeBus, publishToUser } from '../realti
 validateEnvForRuntime();
 
 const db = new Database(env.databaseUrl);
-if(metaEnabled) setInterval(()=>{void processMeta(db).catch(()=>console.warn("Meta purchase worker failed"));},30000).unref();
 const fcm = new FcmService();
 const scheduling = new SchedulingService(db);
 const connection = new IORedis(env.redisUrl, { maxRetriesPerRequest: null });

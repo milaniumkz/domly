@@ -1,4 +1,4 @@
-import {attachPurchase,metaEnabled} from '../../modules/metaPurchase';
+import {serverConversions} from '../../modules/serverConversions';
 import {companyPolicy,giftCategory,giftPolicyKey,validGiftPolicy,personalGiftBalance,specialService} from '../../modules/giftEligibility';
 import { activateGiftsForEligibleArea, giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
@@ -744,6 +744,11 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     stream.on('error',()=>{if(!res.headersSent)res.status(404).end();else res.destroy();});
     res.on('close',()=>stream.destroy());
     stream.pipe(res);
+  }));
+
+  router.get('/admin/reports/conversions', auth(['superadmin']), asyncHandler(async (_req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,{timezone:'Asia/Almaty',currency:'KZT',days:await serverConversions(deps.db)});
   }));
 
   router.get('/admin/files/preview', auth(['admin','superadmin']), asyncHandler(async (req,res)=>{
@@ -3015,19 +3020,6 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
 
   router.post('/payments/:id/resume-purchase', auth(['customer']), asyncHandler(async(req,res)=>{ok(res,await resumeHomePurchase(deps.db,req.user!.id,String(req.params.id)));}));
   router.post('/payments/:id/cancel-purchase', auth(['customer']), asyncHandler(async(req,res)=>{ok(res,await cancelHomePurchase(deps.db,deps.bonuses,req.user!.id,String(req.params.id)));}));
-
-  router.get('/measurement/config', auth(['customer']), asyncHandler(async (_req,res)=>{
-    ok(res,{enabled:metaEnabled});
-  }));
-  router.post('/measurement/payment', auth(['customer']), asyncHandler(async (req,res)=>{
-    await attachPurchase(deps.db,req.user!.id,req.body);
-    ok(res,{});
-  }));
-  router.post('/measurement/disable', auth(['customer']), asyncHandler(async (req,res)=>{
-    await deps.db.query(`UPDATE meta_purchase_outbox o SET next_try=NULL,extinfo=NULL,result='revoked'
-      FROM payments p WHERE p.id=o.payment_id AND p.customer_id=$1 AND o.next_try IS NOT NULL`,[req.user!.id]);
-    ok(res,{});
-  }));
 
   router.get('/gifts/config', asyncHandler(async (_req, res) => {
     res.set('Cache-Control', 'no-store');
