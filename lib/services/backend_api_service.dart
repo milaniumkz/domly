@@ -1,5 +1,6 @@
 import '../localization/translation_controller.dart';
 import 'client_telemetry.dart';
+import 'purchase_measurement.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -241,7 +242,24 @@ class BackendApiService {
 
     final decoded = _decodeResponse(response);
     if (method != 'GET') dataRevision.value++;
+    if (method == 'POST' && decoded is Map && token != null &&
+        PurchaseMeasurement.mobile && !path.contains('cancel') &&
+        (decoded.containsKey('paymentId') || decoded['payment'] is Map)) {
+      unawaited(_attachMeasurement(token, decoded));
+    }
     return decoded;
+  }
+
+  Future<void> _attachMeasurement(String token, Map data) async {
+    try {
+      final body = await PurchaseMeasurement.contextFor(token, data);
+      if (body != null) {
+        await _send('POST', '/measurement/payment', token: token, body: body)
+            .timeout(const Duration(seconds: 5));
+      }
+    } catch (_) {
+      // Analytics must never interrupt checkout or refresh the login session.
+    }
   }
 
   Future<http.Response> _send(
