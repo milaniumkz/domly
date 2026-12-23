@@ -1,3 +1,4 @@
+import '../../ui/company_gift_policy.dart';
 import '../../theme/domly_palette.dart';
 import '../../services/backend_api_service.dart';
 import 'package:flutter/material.dart';
@@ -54,6 +55,8 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
   int alreadyPaidBonus = 0,
   int? giftBalance,
   bool personalOnly = false,
+  String? giftPackageId,
+  bool extras = false,
   bool allowKaspi = true,
   BackendApiService? api,
 }) async {
@@ -65,11 +68,22 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
     onlineAvailable = methods['online'] == true;
     onlineTest = methods['onlineTest'] == true;
   } catch (_) {}
-  if (personalOnly) giftBalance = 0;
-  if (giftBalance != null) {
+  String terms = '';
+  bool blocked = false;
+  if (personalOnly || giftPackageId != null) giftBalance = 0;
+  if (giftBalance != null || extras) {
     try {
       final gifts = await (api ?? BackendApiService.instance)
-          .postMap('/gifts/checkout-balance', body: {if (personalOnly) 'personalOnly': true});
+          .postMap('/gifts/checkout-balance', body: {
+            if (personalOnly) 'personalOnly': true,
+            if (giftPackageId != null) 'packageId': giftPackageId,
+            if (extras) 'extras': true,
+          });
+      if(gifts['hasCompany']==true){
+        blocked=gifts['companyAllowed']==false;
+        terms=companyGiftTerms(gifts['companyPolicy']);
+      }
+      if (!extras)
       giftBalance = (gifts['balance'] as num?)?.toInt() ?? giftBalance;
     } on BackendApiException {
       // If the balance lookup fails, checkout still uses the last profile balance.
@@ -176,11 +190,6 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                   color: DomlyPalette.foreground(DomlyColors.foreground),
                 ),
               ),
-              if (personalOnly)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text('Для этой уборки подходят только сертификаты, купленные в подарок. Сертификаты от DomLY можно использовать на обычную уборку.'.tr()),
-                ),
               if (availableGift > 0)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -191,6 +200,9 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                   value: useGift,
                   onChanged: (value) => setState(() => useGift = value == true),
                 ),
+              if (blocked) Text('Сертификат от DomLY здесь не действует'.tr(),
+                style:const TextStyle(fontWeight:FontWeight.w600)),
+              if (terms.isNotEmpty) Text(terms,style:Theme.of(context).textTheme.bodySmall),
               if (paymentAmount > 0 || alreadyPaidBonus > 0) ...[
                 const SizedBox(height: 12),
                 if (alreadyPaidBonus > 0)

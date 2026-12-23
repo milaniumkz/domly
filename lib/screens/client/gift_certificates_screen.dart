@@ -1,3 +1,4 @@
+import '../../ui/company_gift_policy.dart';
 import 'dart:math';
 
 import 'package:file_saver/file_saver.dart';
@@ -609,11 +610,15 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
           .showSnackBar(const SnackBar(content: Text('Сертификат сохранён')));
   }
 
+  String _terms(Map<String,dynamic> gift) =>
+      gift['company']==true ? companyGiftTerms(_gifts['companyPolicy']) : '';
+
   Future<void> _showGift(Map<String, dynamic> gift) async {
     final open = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => _GiftReveal(
         amount: gift['amount'],
+        terms: _terms(gift),
         onContinue: () => Navigator.pop(dialogContext, true),
       ),
     );
@@ -631,13 +636,14 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
             children: [
               _GiftCover(amount: gift['amount']),
               const SizedBox(height: 16),
+              if (_terms(gift).isNotEmpty) Text(_terms(gift)),
               if (gift['redeemed_at'] == null) ...[
-                _GiftIntroduction(amount: gift['amount']),
+                if (_terms(gift).isEmpty) _GiftIntroduction(amount: gift['amount']),
                 const SizedBox(height: 12),
                 const Text(
                   'Нажмите «Активировать», чтобы зачислить сумму на подарочный баланс.',
                 ),
-              ] else
+              ] else if (_terms(gift).isEmpty)
                 const Text(
                   'Подарок активирован. Остаток доступен при оплате уборки и дополнительных услуг в DomLY.',
                 ),
@@ -680,7 +686,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _GiftIntroduction(amount: gift['amount']),
+              if (_terms(gift).isNotEmpty) Text(_terms(gift)) else _GiftIntroduction(amount: gift['amount']),
               const SizedBox(height: 16),
               const Text(
                 'Чтобы зачислить подарок, добавьте адрес уборки и подтвердите площадь. '
@@ -803,15 +809,15 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                   ListTile(
                       title: const Text('Подарочный баланс'),
                       trailing: Text(_amount(_gifts['balance'])),
-                      subtitle: const Text(
+                      subtitle: _items('received').any((g)=>g['company']==true) ? null : const Text(
                           'Применяется при оплате уборки и допуслуг')),
                 for (final gift in _items('received'))
                   Card(
                       child: ListTile(
                     title: Text('Вам подарили ${_amount(gift['amount'])}'),
-                    subtitle: Text(gift['redeemed_at'] == null
+                    subtitle: Text([gift['redeemed_at'] == null
                         ? 'Готов к активации'
-                        : 'Активирован'),
+                        : 'Активирован', if (_terms(gift).isNotEmpty) _terms(gift)].join('\n')),
                     onTap: () => _showGift(gift),
                     trailing: gift['redeemed_at'] != null
                         ? IconButton(
@@ -965,7 +971,8 @@ class _GiftIntroduction extends StatelessWidget {
 }
 
 class _GiftReveal extends StatelessWidget {
-  const _GiftReveal({required this.amount, required this.onContinue});
+  const _GiftReveal({required this.amount, required this.onContinue, required this.terms});
+  final String terms;
   final Object? amount;
   final VoidCallback onContinue;
 
@@ -1063,8 +1070,8 @@ class _GiftReveal extends StatelessWidget {
                                       fontSize: 37,
                                       fontWeight: FontWeight.bold)),
                               const SizedBox(height: 7),
-                              const Text(
-                                  'Подарок на уборку и дополнительные услуги в DomLY',
+                              Text(
+                                  terms.isNotEmpty ? terms : 'Подарок на уборку и дополнительные услуги в DomLY',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(color: Color(0xfffff5e0))),
                               const SizedBox(height: 25),

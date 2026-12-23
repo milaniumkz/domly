@@ -2184,6 +2184,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
       }
       final paymentSelection = await showPaymentMethodOptionsDialog(
         context,
+        extras: true,
         bonusBalance: bonusBalance,
         maxBonusToSpend: bonusLimit,
         paymentAmount: newAddonsAmount,

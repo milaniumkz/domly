@@ -6,16 +6,37 @@ export function specialService(pkg: any) {
     /^(генеральная уборка|уборка после ремонта)$/i.test(pkg?.name_ru?.trim() ?? '');
 }
 
+export const giftPolicyKey='companyGiftPolicy';
+const defaults={
+  ru:'Сертификатом от DomLY можно оплатить заказ полностью или частично.',
+  kk:'DomLY сыйлаған сертификатпен тапсырысты толық немесе ішінара төлеуге болады.',
+  single:true, monthly:true, quarterly:true, general:false, renovation:false, extras:false
+};
+export function validGiftPolicy(value:any){
+  return value && Object.entries(defaults).every(([key,v])=>typeof v==='boolean'
+    ? typeof value[key]==='boolean'
+    : typeof value[key]==='string' && value[key].trim() && value[key].length<=500);
+}
+export async function companyPolicy(db:Queryable):Promise<typeof defaults>{
+  const value=(await db.query('SELECT value FROM app_settings WHERE key=$1',[giftPolicyKey])).rows[0]?.value;
+  return validGiftPolicy(value)?value:defaults;
+}
+export function giftCategory(pkg:any){
+  const key=pkg?.features?.systemKey;
+  if(key==='general_cleaning'||/^генеральная уборка$/i.test(pkg?.name_ru?.trim()))return 'general';
+  if(key==='post_renovation'||/^уборка после ремонта$/i.test(pkg?.name_ru?.trim()))return 'renovation';
+  if(pkg?.features?.isQuarterly || Number(pkg?.months)===3)return 'quarterly';
+  return Number(pkg?.cleaning_count)===1 && Number(pkg?.months)===1?'single':'monthly';
+}
 export async function requiresPersonalGift(db:Queryable, packageId?:string|null, orderId?:string|null, kind?:unknown) {
-  // The package covers the visit. Charges billed separately on an order are extras.
+  const policy=await companyPolicy(db);
   if (kind==='addon_request_payment' || kind==='addon_edit_checkout' ||
-      kind==='order_payment' || (orderId && !packageId)) return true;
-  if (!packageId && !orderId) return false;
-  const row=(await db.query(`SELECT c.features,c.name_ru,cp.purchase_config->'packageSnapshot' snapshot
+      kind==='order_payment' || (orderId && !packageId)) return !policy.extras;
+  if (!packageId) return false;
+  const row=(await db.query(`SELECT c.features,c.name_ru,c.months,c.cleaning_count,cp.purchase_config->'packageSnapshot' snapshot
     FROM customer_packages cp JOIN catalog_packages c ON c.id=cp.package_id
-    WHERE cp.id=coalesce($1::uuid,(SELECT customer_package_id FROM service_orders WHERE id=$2))`,
-    [packageId??null,orderId??null])).rows[0];
-  return !row || specialService(row.snapshot) || specialService(row);
+    WHERE cp.id=$1`,[packageId])).rows[0];
+  return !row || !policy[giftCategory({...row,...row.snapshot})];
 }
 
 // Campaign grants have no purchase payment. Spend them first on ordinary orders.
