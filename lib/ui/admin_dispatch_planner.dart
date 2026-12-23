@@ -1,3 +1,4 @@
+import '../utils/admin_order_data.dart';
 import '../localization/translation_controller.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -222,6 +223,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 12),
+                if (adminOrderUnpaid(v.order)) _unpaidLabel(v.order),
                 Text(
                   '${v.order['customer_name'] ?? 'Клиент'}\n${v.order['customer_phone'] ?? ''}\n${v.order['street'] ?? ''}, ${v.order['house'] ?? ''}\n${v.day} · ${calendarClockLabel(v.start)}–${calendarClockLabel(v.start + v.duration)}\n${v.area.toStringAsFixed(1)} м² · ${(v.duration / 60).toStringAsFixed(1)} ч',
                 ),
@@ -295,6 +297,9 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
           ],
         ),
       );
+  Widget _unpaidLabel(Map<String,dynamic> order) => Text(order['addon_debt'] == true ? 'Есть доплата'.tr() : 'Не оплачен'.tr(),
+      style: const TextStyle(color: Color(0xFFB91C1C),fontSize: 11,fontWeight: FontWeight.w800));
+
   Widget _visit(AdminCalendarVisit v, {bool compact = false}) {
     final card = InkWell(
       key: ValueKey('calendar-order-${v.id}-${v.cleanerId}'),
@@ -304,7 +309,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
         margin: const EdgeInsets.only(top: 6),
         padding: EdgeInsets.all(compact ? 7 : 12),
         decoration: BoxDecoration(
-          color: v.status == 'completed'
+          color: adminOrderUnpaid(v.order) ? const Color(0xFFFFE4E4) : v.status == 'completed'
               ? const Color(0xFFE3F4E9)
               : const Color(0xFFE9F0FA),
           borderRadius: BorderRadius.circular(10),
@@ -312,6 +317,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (adminOrderUnpaid(v.order)) _unpaidLabel(v.order),
             Text(
               '${calendarClockLabel(v.start)}–${calendarClockLabel(v.start + v.duration)}',
               style: TextStyle(
@@ -449,7 +455,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
   }
 
   Widget _specialOrderCard(Map<String, dynamic> order) {
-    final status = switch (order['status']) {
+    final status = adminOrderUnpaid(order) ? (order['addon_debt'] == true ? 'Есть доплата'.tr() : 'Не оплачен'.tr()) : switch (order['status']) {
       'completed' => 'Завершён',
       'confirmed' => 'Принят',
       'pending_payment' => 'Ожидает оплаты',
@@ -458,7 +464,8 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
     return TextButton(
       style: TextButton.styleFrom(
         padding: const EdgeInsets.all(4),
-        backgroundColor: order['status'] == 'completed'
+        foregroundColor: adminOrderUnpaid(order) ? const Color(0xFFB91C1C) : null,
+        backgroundColor: adminOrderUnpaid(order) ? const Color(0xFFFFE4E4) : order['status'] == 'completed'
             ? const Color(0xFFE8F4E9)
             : const Color(0xFFE9F1FC),
       ),
@@ -757,6 +764,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                               key = adminCalendarDay(d),
                               orders = _data!.ordersOn(key),
                               specials = _data!.specialOrdersOn(key),
+                              unpaid = [...orders,...specials].where(adminOrderUnpaid).length,
                               working = _cleaners
                                   .where(
                                     (c) =>
@@ -773,7 +781,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                                 horizontal: 4,
                               ),
                               decoration: BoxDecoration(
-                                color: key == _day
+                                color: unpaid > 0 ? const Color(0xFFFFE4E4) : key == _day
                                     ? const Color(0xFFE4F2EA)
                                     : const Color(0xFFFAFBF9),
                                 borderRadius: BorderRadius.circular(8),
@@ -784,7 +792,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                               child: Column(
                                 children: [
                                   Text(
-                                    '$n',
+                                    unpaid > 0 ? '$n  ! $unpaid' : '$n',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w800,
                                     ),
@@ -1026,10 +1034,13 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                 ),
                 for (final o in data.unassignedOn(_day))
                   TextButton(
+                    style: adminOrderUnpaid(o) ? TextButton.styleFrom(
+                      backgroundColor: const Color(0xFFFFE4E4),foregroundColor: const Color(0xFFB91C1C)) : null,
                     onPressed: () => widget.onOpenOrder(o),
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
+                        "${adminOrderUnpaid(o) ? '${o['addon_debt'] == true ? 'Есть доплата'.tr() : 'Не оплачен'.tr()} · ' : ''}"
                         '№${o['numeric_id']} · ${o['customer_name']} · ${o['start_time']}',
                       ),
                     ),

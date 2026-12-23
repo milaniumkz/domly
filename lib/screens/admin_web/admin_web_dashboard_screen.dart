@@ -2689,6 +2689,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     final address = (data['address'] ?? '—').toString();
 
     return _entityCard(
+      unpaid: adminOrderUnpaid(data),
       title: 'Заказ $displayId',
       subtitle: '$customerName · $packageName',
       badges: [
@@ -2697,8 +2698,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           color: _orderStatusColor(status),
         ),
         _statusBadge(
-          paymentStatusLabel(paymentStatus),
-          color: _paymentStatusColor(paymentStatus),
+          adminOrderUnpaid(data) ? (data['addon_debt'] == true ? 'Есть доплата'.tr() : 'Не оплачен'.tr()) : paymentStatusLabel(paymentStatus),
+          color: adminOrderUnpaid(data) ? const Color(0xFFB91C1C) : _paymentStatusColor(paymentStatus),
         ),
       ],
       body: Column(
@@ -10755,6 +10756,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   }
 
   Widget _entityCard({
+    bool unpaid = false,
     required String title,
     required String subtitle,
     List<Widget> badges = const [],
@@ -10765,8 +10767,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-        color: Colors.white,
+        border: Border.all(color: unpaid ? const Color(0xFFDC2626) : const Color(0xFFE5E7EB)),
+        color: unpaid ? const Color(0xFFFFF1F1) : Colors.white,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,5 +1,13 @@
 import 'cleaning_time_range.dart';
 
+bool adminOrderUnpaid(Map<String, dynamic> order) {
+  final status = order['orderStatus'] ?? order['status'];
+  if (const {'draft','cancelled','canceled','refunded'}.contains(status)) return false;
+  final due = num.tryParse('${order['payableAmount'] ?? order['payable_amount']}');
+  return order['is_unpaid'] == true || status == 'pending_payment' || (due ?? 0) > 0 ||
+      (due == null && const {'pending_invoice','invoice_requested','pending'}.contains(order['paymentStatus']));
+}
+
 /// A paid previous invoice does not settle extras added afterwards.
 String adminOrderPaymentStatus(Map<String, dynamic> row) {
   final purchase = row['view_kind'] == 'package_purchase' ||
@@ -15,6 +23,7 @@ String adminOrderPaymentStatus(Map<String, dynamic> row) {
   if (status == 'cancelled' || status == 'canceled') {
     return latest == 'refunded' ? 'refunded' : 'cancelled';
   }
+  if (row['is_unpaid'] == true) return latest == 'invoice_requested' ? 'invoice_requested' : 'pending_invoice';
   final balance = row['payable_amount'] ?? row['payableAmount'];
   final due = balance is num ? balance : num.tryParse('$balance');
   if (due != null && due > 0) {
@@ -93,6 +102,8 @@ Map<String, dynamic> mapAdminOrder(Map<String, dynamic> row) {
     'addonAmount': amount(row['addon_amount']),
     'payableAmount': amount(row['payable_amount'] ?? row['payableAmount']),
     'bonusAppliedAmount': amount(row['bonus_spent']),
+    'is_unpaid': row['is_unpaid'],
+    'addon_debt': row['addon_debt'],
     'paymentStatus': adminOrderPaymentStatus(row),
     'addonsDetailed': normalizedAddons,
     'createdAt': row['created_at'] ?? row['createdAt'],

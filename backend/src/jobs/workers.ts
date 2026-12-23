@@ -1,3 +1,4 @@
+import {checkUnpaidOrders} from '../modules/unpaidOrders';
 import {metaEnabled,processMeta} from "../modules/metaPurchase";
 import {expireKaspiInvoices, expireBccSessions} from '../modules/kaspiCancellation';
 import {recoverAddonCheckouts} from '../modules/addonCheckoutRecovery';
@@ -103,6 +104,7 @@ workers.push(new Worker('payments', async (job) => {
 }, { connection }));
 
 workers.push(new Worker('maintenance', async (job) => {
+  if(job.name==='check-unpaid-orders'){await checkUnpaidOrders(db,notificationService);return;}
   if(job.name==='expire-bcc-sessions'){await expireBccSessions(db,notificationService,new PaymentGatewayService());return;}
   if(job.name==='expire-kaspi-invoices'){await expireKaspiInvoices(db,notificationService);return;}
   if(job.name==='package-month-expiry'){await processPackageUsage(db,notificationService);await queuePackageRenewals(db);return;}
@@ -199,6 +201,7 @@ workers.push(new Worker('maintenance', async (job) => {
   }
 }, { connection }));
 
+void maintenanceQueue.add('check-unpaid-orders', {}, {jobId:'check-unpaid-orders',repeat:{every:60000},removeOnComplete:true});
 void maintenanceQueue.add('expire-order-offers', {}, {
   jobId: 'expire-order-offers',
   repeat: { every: 60_000 },

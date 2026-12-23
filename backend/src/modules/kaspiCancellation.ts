@@ -1,3 +1,4 @@
+import {heldInvoiceSql} from './orderDebt';
 import {Database} from '../infrastructure/db/Database';
 import {PaymentGatewayService} from './integrations';
 import {bccReady} from './bcc';
@@ -81,7 +82,7 @@ async function applyUnpaidCancellation(db:Database,payment:any,eventTime:string|
 }
 
 const expiredKaspiInvoice = `
-  p.provider='kaspi' AND p.status='invoice_requested' AND p.paid_at IS NULL
+  ${heldInvoiceSql} AND p.provider='kaspi' AND p.status='invoice_requested' AND p.paid_at IS NULL
   AND p.invoice_requested_at IS NOT NULL
   AND GREATEST(p.invoice_requested_at, (
     SELECT min(cb.event_time) FROM moon_ai_payment_callbacks cb
@@ -124,7 +125,7 @@ export async function expireKaspiInvoices(
 }
 
 const expiredBccSession = `
-  p.provider='bcc' AND p.status='pending' AND p.paid_at IS NULL
+  ${heldInvoiceSql} AND p.provider='bcc' AND p.status='pending' AND p.paid_at IS NULL
   AND p.external_id IS NOT NULL AND p.payload->'providerPayload'->>'ORDER' IS NOT NULL
   AND COALESCE((p.payload->>'bccSessionOpenedAt')::timestamptz,p.updated_at) <= $1::timestamptz - INTERVAL '2 hours'
 

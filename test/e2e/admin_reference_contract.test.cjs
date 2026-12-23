@@ -49,3 +49,15 @@ test('order date editor round trips DD.MM.YYYY without normalizing invalid dates
  assert.equal(run("parseInputDate('29.02.2028')"),'2028-02-29');
  assert.equal(run("parseInputDate('31.11.2026')"),null);
 });
+
+test('debt is explicit on mobile and desktop, and drops after payment',()=>{
+  const {run}=setup();
+  run("jobs[0].order.payable_amount='600'; jobs[0].order.addon_debt=true");
+  assert.match(run('jobHTML(jobs[0])'),/Есть доплата/);
+  assert.match(run('compactWeekHTML()'),/matrix-day unpaid/);
+  run("jobs[0].order.payable_amount=0; jobs[0].order.addon_debt=false; jobs[0].order.status='pending_payment'");
+  assert.match(run('jobHTML(jobs[0])'),/Не оплачен/);
+  run("jobs[0].order.status='assigned'");
+  assert.doesNotMatch(run('jobHTML(jobs[0])'),/debt-label/);
+  assert.equal(run("unpaid({status:'cancelled',payable_amount:10})"),false);
+});
