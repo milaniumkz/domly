@@ -1,3 +1,4 @@
+import {debtSql,addonDebtSql} from '../../modules/orderDebt';
 import {dispatchOrder,dispatchShift,dispatchWeek,reviewDispatchSchedule} from '../../modules/adminDispatch';
 import {calendarTransferCandidates,moveCalendarAssignments} from '../../modules/calendarAssignments';
 import {NotificationService} from '../../modules/domainServices';
@@ -24,7 +25,7 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
   const range=calendarRange(req.query);
   const data=await db.transaction(async tx=>{
    await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-   const orders=(await tx.query(`SELECT o.*,COALESCE(NULLIF(o.area,0),a.verified_area,a.area,0) AS area,o.scheduled_date::text AS service_date,
+   const orders=(await tx.query(`SELECT o.*, ${debtSql} AS is_unpaid, ${addonDebtSql} AS addon_debt,COALESCE(NULLIF(o.area,0),a.verified_area,a.area,0) AS area,o.scheduled_date::text AS service_date,
      cu.full_name AS customer_name,cu.phone AS customer_phone,
      a.city,a.settlement,a.street,a.house,a.apartment,a.entrance,a.verified_area,
      p.name_ru AS package_name_ru,p.features->>'systemKey' AS package_system_key,cl.full_name AS cleaner_name,cl.phone AS cleaner_phone,

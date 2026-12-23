@@ -1,3 +1,4 @@
+import {debtSql,addonDebtSql} from '../../modules/orderDebt';
 import {serverConversions,installReport,conversionHistory} from '../../modules/serverConversions';
 import {attachPurchase,metaEnabled,mobileOpen} from '../../modules/metaPurchase';
 import {companyPolicy,giftCategory,giftPolicyKey,validGiftPolicy,personalGiftBalance,specialService} from '../../modules/giftEligibility';
@@ -3543,7 +3544,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
 
   router.get('/admin/orders/:id/details', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const order = first((await deps.db.query(
-      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+      `SELECT o.*, ${debtSql} AS is_unpaid, ${addonDebtSql} AS addon_debt, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
         'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
         FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, LEFT(o.start_time::text,5) AS start_time, LEFT(o.end_time::text,5) AS end_time,
               cu.full_name AS customer_name, cu.phone AS customer_phone, cu.email AS customer_email,
@@ -5484,7 +5485,7 @@ function buildAdminListQuery(section: string, query: any, limit: number, offset:
     filters.push('cu.store_review_only IS NOT TRUE');
     addCommon('o', ['o.numeric_id::text', 'cu.full_name', 'cu.phone', 'cl.full_name', 'cl.phone', 'ca.street', 'ca.house']);
     return done(
-      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+      `SELECT o.*, ${debtSql} AS is_unpaid, ${addonDebtSql} AS addon_debt, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
         'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
         FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, cu.full_name AS customer_name, cu.phone AS customer_phone,
               cl.full_name AS cleaner_name, cl.phone AS cleaner_phone,

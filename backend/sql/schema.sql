@@ -2380,3 +2380,24 @@ CREATE TABLE IF NOT EXISTS mobile_first_opens (
 CREATE INDEX IF NOT EXISTS mobile_opens_customer ON mobile_first_opens(customer_id,opened_at);
 CREATE INDEX IF NOT EXISTS mobile_opens_due ON mobile_first_opens(next_try) WHERE next_try IS NOT NULL;
 ALTER TABLE meta_purchase_outbox ADD COLUMN IF NOT EXISTS install_id UUID;
+
+-- One independent warning window for each outstanding cleaning balance.
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS unpaid_since TIMESTAMPTZ;
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS unpaid_warning_id UUID;
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS unpaid_admin_day DATE;
+CREATE OR REPLACE FUNCTION domly_reset_unpaid_window() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status IN ('draft','cancelled','canceled','refunded','completed')
+     OR (NEW.payable_amount<=0 AND NEW.status<>'pending_payment') THEN
+    NEW.unpaid_since:=NULL;
+    NEW.unpaid_warning_id:=NULL;
+  ELSIF (OLD.payable_amount<=0 AND OLD.status<>'pending_payment')
+      OR NEW.payable_amount>OLD.payable_amount OR OLD.status IN ('draft','cancelled','canceled') THEN
+    NEW.unpaid_since:=NOW();
+    NEW.unpaid_warning_id:=NULL;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS domly_unpaid_window ON service_orders;
+CREATE TRIGGER domly_unpaid_window BEFORE UPDATE OF status,payable_amount ON service_orders
+  FOR EACH ROW EXECUTE FUNCTION domly_reset_unpaid_window();

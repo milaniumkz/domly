@@ -1,3 +1,4 @@
+import {activeDebtSql} from './orderDebt';
 import {personalGiftBalance,requiresPersonalGift} from './giftEligibility';
 import {recordAdminScheduleOverride} from './adminScheduleOverride';
 import {readExpiryPromotion} from './packageExpiryPromotion';
@@ -233,6 +234,15 @@ export class NotificationService {
 
   async deliver(row: { id: string; user_id: string | null; role: string | null }, input: NotificationInput, options: {throwOnError?: boolean} = {}) {
     try {
+      if(input.dedupeKey?.startsWith('order-unpaid-') ||
+          input.dedupeKey?.includes('-unpaid-tomorrow-')){
+        const relevant=await this.db.query(`SELECT 1 FROM service_orders o WHERE o.id=$1
+          AND ${activeDebtSql} AND (o.unpaid_warning_id=$2 OR
+            ($3::boolean AND o.scheduled_date=(now() AT TIME ZONE 'Asia/Almaty')::date+1
+             AND o.unpaid_admin_day=o.scheduled_date))`,
+          [input.targetId,row.id,Boolean(input.role)]);
+        if(!relevant.rows.length)return;
+      }
       if(input.dedupeKey?.startsWith('package-period-')&&input.dedupeKey.includes('-reminder-')&&(await readExpiryPromotion(this.db)).active)return;
       if (input.userId && input.targetType === 'order_offer') {
         const active = (await this.db.query(`SELECT 1 FROM order_offers f JOIN service_orders o ON o.id=f.order_id

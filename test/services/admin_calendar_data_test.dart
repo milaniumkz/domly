@@ -1,8 +1,17 @@
+import 'package:domly/utils/admin_order_data.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:domly/utils/admin_calendar_data.dart';
 import '../fixtures/admin_calendar_fixture.dart';
 
 void main() {
+  test('calendar debt survives mapping even with a zero visit balance', () {
+    final held = mapAdminOrder({'status': 'assigned', 'payable_amount': 0, 'is_unpaid': true});
+    expect(adminOrderUnpaid(held), isTrue);
+    expect(held['paymentStatus'], 'pending_invoice');
+    expect(adminOrderUnpaid({'status':'assigned','payable_amount':'12.00','latest_payment_status':'paid'}), isTrue);
+    expect(adminOrderUnpaid({'status':'assigned','payable_amount':0}), isFalse);
+    expect(adminOrderUnpaid({'status':'cancelled','payable_amount':20}), isFalse);
+  });
   test('special orders stay out of cleaner counts and completed specials remain visible on the scheduled date', () {
     final fixture = adminCalendarFixture();
     final orders = AdminCalendarSnapshot.maps(fixture['orders']);

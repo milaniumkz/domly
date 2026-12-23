@@ -658,6 +658,8 @@ class FirestoreDataService {
       'cleaningStartRejected': item['cleaning_start_rejected'] == true,
       'startedAt': item['started_at'],
       'completedAt': item['completed_at'],
+      'is_unpaid': item['is_unpaid'],
+      'addon_debt': item['addon_debt'],
       'paymentStatus': adminOrderPaymentStatus(item),
       'customerId': item['customer_id'],
       'cleanerId': item['cleaner_id'],
