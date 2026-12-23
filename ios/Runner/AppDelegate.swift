@@ -1,3 +1,4 @@
+import AppTrackingTransparency
 import FirebaseCore
 import FirebaseMessaging
 import Flutter
@@ -47,6 +48,33 @@ import workmanager_apple
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     Self.configurePushChannel(engineBridge.applicationRegistrar.messenger())
+    FlutterMethodChannel(name: "domly/measurement", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+      .setMethodCallHandler { call, result in
+        if call.method == "fresh" {
+          let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+          let created = try? dir?.resourceValues(forKeys: [.creationDateKey]).creationDate
+          result(created.map { abs($0.timeIntervalSinceNow) < 86400 } ?? false)
+          return
+        }
+        guard #available(iOS 14, *) else { result(nil); return }
+        if call.method == "settings" {
+          if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+          }
+          result(nil)
+          return
+        }
+        let finish: () -> Void = {
+          result(ATTrackingManager.trackingAuthorizationStatus == .authorized ? UIDevice.current.systemVersion : nil)
+        }
+        if call.method == "request" && ATTrackingManager.trackingAuthorizationStatus == .notDetermined {
+          ATTrackingManager.requestTrackingAuthorization { _ in
+            DispatchQueue.main.async { finish() }
+          }
+        } else {
+          finish()
+        }
+      }
   }
 
   private static func configurePushChannel(_ messenger: FlutterBinaryMessenger) {

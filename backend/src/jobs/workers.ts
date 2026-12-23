@@ -1,3 +1,4 @@
+import {metaEnabled,processMeta} from "../modules/metaPurchase";
 import {expireKaspiInvoices, expireBccSessions} from '../modules/kaspiCancellation';
 import {recoverAddonCheckouts} from '../modules/addonCheckoutRecovery';
 import {queuePackageRenewals} from '../modules/packageRenewal';
@@ -21,6 +22,11 @@ import { closeRealtimeBus, configureRealtimeBus, publishToUser } from '../realti
 validateEnvForRuntime();
 
 const db = new Database(env.databaseUrl);
+if(metaEnabled) setInterval(()=>{void processMeta(db).catch(()=>console.warn("Meta purchase worker failed"));},30000).unref();
+setInterval(()=>{
+  void db.query(`DELETE FROM mobile_first_opens WHERE opened_at<now()-interval '90 days'`)
+    .catch(()=>console.warn('Mobile history cleanup unavailable'));
+},86400000).unref();
 const fcm = new FcmService();
 const scheduling = new SchedulingService(db);
 const connection = new IORedis(env.redisUrl, { maxRetriesPerRequest: null });
@@ -260,9 +266,3 @@ async function shutdown(signal: string) {
 
 process.once('SIGTERM', () => void shutdown('SIGTERM'));
 process.once('SIGINT', () => void shutdown('SIGINT'));
-
-setInterval(()=>{
-  void db.query(`DELETE FROM conversion_visits WHERE visited_at<now()-interval '90 days'
-    `)
-    .catch(()=>console.warn('Conversion history cleanup failed'));
-},86400000).unref();

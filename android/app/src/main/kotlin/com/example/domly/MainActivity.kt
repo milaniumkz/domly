@@ -1,5 +1,7 @@
 package com.example.domly
 
+import com.android.installreferrer.api.InstallReferrerClient
+import com.android.installreferrer.api.InstallReferrerStateListener
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -17,8 +19,39 @@ class MainActivity : FlutterActivity() {
     private var player: MediaPlayer? = null
     private var previousAlarmVolume: Int? = null
 
+    private fun readReferrer(result: MethodChannel.Result) {
+        val client = InstallReferrerClient.newBuilder(applicationContext).build()
+        val done = java.util.concurrent.atomic.AtomicBoolean()
+        fun finish(value: String?) {
+            if (!done.compareAndSet(false, true)) return
+            runCatching { client.endConnection() }
+            result.success(value)
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ finish(null) }, 4000)
+        runCatching {
+            client.startConnection(object : InstallReferrerStateListener {
+                override fun onInstallReferrerSetupFinished(code: Int) {
+                    finish(if (code == InstallReferrerClient.InstallReferrerResponse.OK)
+                        runCatching { client.installReferrer.installReferrer }.getOrNull() else null)
+                }
+                override fun onInstallReferrerServiceDisconnected() { finish(null) }
+            })
+        }.onFailure { finish(null) }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "domly/measurement")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "fresh" -> {
+                        val info = packageManager.getPackageInfo(packageName, 0)
+                        result.success(info.firstInstallTime == info.lastUpdateTime)
+                    }
+                    "referrer" -> readReferrer(result)
+                    else -> result.success(Build.VERSION.RELEASE)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {

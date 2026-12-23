@@ -1,4 +1,5 @@
-import {serverConversions,campaignLink,identifyVisit,campaignReport,conversionHistory} from '../../modules/serverConversions';
+import {serverConversions,installReport,conversionHistory} from '../../modules/serverConversions';
+import {attachPurchase,metaEnabled,mobileOpen} from '../../modules/metaPurchase';
 import {companyPolicy,giftCategory,giftPolicyKey,validGiftPolicy,personalGiftBalance,specialService} from '../../modules/giftEligibility';
 import { activateGiftsForEligibleArea, giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
@@ -542,25 +543,12 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     return payment;
   });
 
-  router.get('/go/:campaign', asyncHandler(async(req,res)=>{
-    await campaignLink(deps.db,req,res);
-  }));
-  router.get('/admin/reports/campaigns',auth(['superadmin']),asyncHandler(async(_req,res)=>{
-    res.set('Cache-Control','no-store');
-    ok(res,{days:90,campaigns:await campaignReport(deps.db)});
-  }));
-  router.get('/admin/users/:id/conversions',auth(['superadmin']),asyncHandler(async(req,res)=>{
-    res.set('Cache-Control','no-store');
-    ok(res,{history:await conversionHistory(deps.db,String(req.params.id))});
-  }));
-
   router.post('/auth/otp/request', asyncHandler(async (req, res) => {
     ok(res, await deps.authService.requestOtp(String(req.body.phone ?? ''),req.body.role));
   }));
 
   router.post('/auth/otp/verify', asyncHandler(async (req, res) => {
     const result = await deps.authService.verifyOtp(String(req.body.phone ?? ''), String(req.body.code ?? ''), req.body.role ?? 'customer');
-    identifyVisit(deps.db,req,res,result.user,(result as any).isNew?'registration':'login');
     if ((result as any).isNew) {
       await deps.notifications.createAdminEvent({
         event: (result.user as any).role === 'cleaner' ? 'new_cleaner' : 'new_user',
@@ -634,7 +622,6 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       `SELECT a.*, (lower(regexp_replace(a.city,'[[:space:].-]','','g')) IN ('астана','astana','нурсултан','nursultan')) AS service_available, EXISTS (SELECT 1 FROM quality_check_requests q WHERE q.address_id=a.id AND q.document_file_id IS NOT NULL AND q.status IN ('pending','approved')) AS area_proof_submitted FROM customer_addresses a WHERE user_id=$1 ORDER BY is_primary DESC, created_at DESC`,
       [req.user!.id],
     )).rows;
-    identifyVisit(deps.db,req,res,user,'session');
     const safeUser = {...(user as any)};
     delete safeUser.password_hash;
     if (req.user!.role === 'customer') {
@@ -758,11 +745,6 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     stream.on('error',()=>{if(!res.headersSent)res.status(404).end();else res.destroy();});
     res.on('close',()=>stream.destroy());
     stream.pipe(res);
-  }));
-
-  router.get('/admin/reports/conversions', auth(['superadmin']), asyncHandler(async (_req,res)=>{
-    res.set('Cache-Control','no-store');
-    ok(res,{timezone:'Asia/Almaty',currency:'KZT',days:await serverConversions(deps.db)});
   }));
 
   router.get('/admin/files/preview', auth(['admin','superadmin']), asyncHandler(async (req,res)=>{
@@ -3034,6 +3016,48 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
 
   router.post('/payments/:id/resume-purchase', auth(['customer']), asyncHandler(async(req,res)=>{ok(res,await resumeHomePurchase(deps.db,req.user!.id,String(req.params.id)));}));
   router.post('/payments/:id/cancel-purchase', auth(['customer']), asyncHandler(async(req,res)=>{ok(res,await cancelHomePurchase(deps.db,deps.bonuses,req.user!.id,String(req.params.id)));}));
+
+  router.get('/admin/reports/conversions', auth(['superadmin']), asyncHandler(async (_req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,{timezone:'Asia/Almaty',currency:'KZT',days:await serverConversions(deps.db)});
+  }));
+  router.get('/admin/reports/installs',auth(['superadmin']),asyncHandler(async(_req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,{days:90,campaigns:await installReport(deps.db)});
+  }));
+  router.get('/admin/users/:id/conversions',auth(['superadmin']),asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,{history:await conversionHistory(deps.db,String(req.params.id))});
+  }));
+  const openCounts=new Map<string,number>();
+  let openWindow=Date.now();
+  router.post('/measurement/open',asyncHandler(async(req,res)=>{
+    if(Date.now()-openWindow>60000){openCounts.clear();openWindow=Date.now();}
+    const key=req.ip||'unknown';
+    const count=openCounts.get(key)||0;
+    if(count>=120 || openCounts.size>=10000){res.sendStatus(429);return;}
+    openCounts.set(key,count+1);
+    await mobileOpen(deps.db,req.body);
+    ok(res,{});
+  }));
+  router.post('/measurement/link',auth(['customer']),asyncHandler(async(req,res)=>{
+    await mobileOpen(deps.db,req.body,req.user!.id);
+    ok(res,{});
+  }));
+  router.get('/measurement/config', asyncHandler(async (_req,res)=>{
+    ok(res,{enabled:metaEnabled});
+  }));
+  router.post('/measurement/payment', auth(['customer']), asyncHandler(async (req,res)=>{
+    await attachPurchase(deps.db,req.user!.id,req.body);
+    ok(res,{});
+  }));
+  router.post('/measurement/disable', auth(['customer']), asyncHandler(async (req,res)=>{
+    await deps.db.query(`UPDATE mobile_first_opens SET next_try=NULL,extinfo=NULL,result='revoked'
+      WHERE customer_id=$1 AND next_try IS NOT NULL`,[req.user!.id]);
+    await deps.db.query(`UPDATE meta_purchase_outbox o SET next_try=NULL,extinfo=NULL,result='revoked'
+      FROM payments p WHERE p.id=o.payment_id AND p.customer_id=$1 AND o.next_try IS NOT NULL`,[req.user!.id]);
+    ok(res,{});
+  }));
 
   router.get('/gifts/config', asyncHandler(async (_req, res) => {
     res.set('Cache-Control', 'no-store');

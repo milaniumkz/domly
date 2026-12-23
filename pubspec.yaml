@@ -9,6 +9,7 @@ environment:
   sdk: '>=3.0.0 <4.0.0'
 
 dependencies:
+  package_info_plus: ^8.3.1
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -35,7 +36,6 @@ dependencies:
   firebase_app_installations: ^0.3.3
 
 dev_dependencies:
-  package_info_plus: ^8.3.1
   version: ^3.0.2
   flutter_test:
     sdk: flutter

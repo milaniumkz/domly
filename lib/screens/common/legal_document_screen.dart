@@ -151,6 +151,13 @@ class _LegalDocumentScreenState extends State<LegalDocumentScreen> {
                                 ),
                               ],
                               const SizedBox(height: 22),
+                              if (widget.contentKey == LegalDocumentFallback.privacyKey) ...[
+                                SelectableText('Оценка рекламы в Meta'.tr(),
+                                    style: Theme.of(context).textTheme.titleMedium),
+                                const SizedBox(height: 10),
+                                SelectableText('DomLY фиксирует первый запуск, случайный ID установки и вход в профиль для внутренней статистики. С вашего разрешения сервер DomLY передаёт Meta сведения об установке, источнике из Google Play, устройстве, приложении, сумме и времени оплаты, ID событий, хешах телефона и ID аккаунта для оценки рекламы. Meta может сопоставить их с вашим аккаунтом. На iOS требуется разрешение Apple. Передачу можно отключить в настройках DomLY без ограничений для заказов.'.tr()),
+                                const SizedBox(height: 22),
+                              ],
                               for (final section
                                   in legalDocumentSections(fullInfo)) ...[
                                 if (section.heading != null) ...[

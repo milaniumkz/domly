@@ -1,5 +1,6 @@
 import '../localization/translation_controller.dart';
 import 'client_telemetry.dart';
+import 'purchase_measurement.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -241,7 +242,51 @@ class BackendApiService {
 
     final decoded = _decodeResponse(response);
     if (method != 'GET') dataRevision.value++;
+    if (method == 'POST' && decoded is Map && token != null &&
+        PurchaseMeasurement.mobile && !path.contains('cancel') &&
+        (decoded.containsKey('paymentId') || decoded['payment'] is Map)) {
+      unawaited(_attachMeasurement(token, decoded));
+    }
     return decoded;
+  }
+
+  Future<void> recordLaunch({bool signedIn = false, bool? optIn}) async {
+    if (!PurchaseMeasurement.mobile) return;
+    try {
+      final token = signedIn ? await _sessionStore.accessToken() : null;
+      if (signedIn && token == null) return;
+      if (token != null && optIn != null) {
+        final key = await PurchaseMeasurement.key(token);
+        if (key == null) return;
+        if (defaultTargetPlatform == TargetPlatform.android ||
+            !await PurchaseMeasurement.declined(key)) {
+          final revoke = !optIn && await PurchaseMeasurement.allowed(key);
+          await PurchaseMeasurement.change(key, optIn);
+          if (revoke) {
+            await _send('POST', '/measurement/disable', token: token)
+                .timeout(const Duration(seconds: 5));
+          }
+        }
+      }
+      final body = token == null ? await PurchaseMeasurement.install()
+          : await PurchaseMeasurement.installationData(token);
+      await _send('POST', signedIn ? '/measurement/link' : '/measurement/open',
+          token: token, body: body).timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Login and startup never depend on attribution.
+    }
+  }
+
+  Future<void> _attachMeasurement(String token, Map data) async {
+    try {
+      final body = await PurchaseMeasurement.contextFor(token, data);
+      if (body != null) {
+        await _send('POST', '/measurement/payment', token: token, body: body)
+            .timeout(const Duration(seconds: 5));
+      }
+    } catch (_) {
+      // Analytics must never interrupt checkout or refresh the login session.
+    }
   }
 
   Future<http.Response> _send(
