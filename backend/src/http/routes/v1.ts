@@ -39,7 +39,7 @@ import { customerMonthlyProgress,normalizeCustomerTierRules,customerTierDiscount
 import {addonBonusPercent,topUpPendingBonus} from '../../modules/bonusPolicy';
 import {idempotent,idempotentTransaction} from '../../common/idempotency';
 import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
-import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
+import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, fullSpecialCleaningDates, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
 import {revokeRealtimeSessions} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
 import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueGiftWhatsApp, queueAssistantMessage, acceptMoonChatEvent, verifyMoonChatWebhook, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
@@ -500,7 +500,9 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
           else bookingExpired=true;
         }
       }else if (booking) {
-        bookingExpired = Date.parse(`${booking.date}T${booking.startTime}:00+05:00`) <= Date.now() ||
+        const full = fullSpecialCleaningDates.includes(booking.date) &&
+          isManuallyDispatchedCleaning(await purchaseTariff(deps.db,payment.customer_package_id));
+        bookingExpired = full || Date.parse(`${booking.date}T${booking.startTime}:00+05:00`) <= Date.now() ||
           (packageUsage.managed && !packageUsage.expiryPaused && !bookingPeriod(packageUsage.periods, booking.date, booking.startTime));
         if (!bookingExpired) {
           await createOrder({
@@ -535,7 +537,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       await deps.notifications.create({
         userId: payment.customer_id,
         titleRu: 'Оплата подтверждена',
-        bodyRu: bookingExpired ? 'Оплата подтверждена. Выбранное время прошло. Выберите новую дату и время в приложении.' : 'Платёж подтверждён.',
+        bodyRu: bookingExpired ? 'Оплата подтверждена. Выбранное время недоступно. Выберите новую дату и время в приложении.' : 'Платёж подтверждён.',
         targetType: payment.order_id ? 'order' : 'package',
         targetId: payment.order_id ?? payment.customer_package_id ?? '',
         dedupeKey: `payment-paid-${payment.id}`,
@@ -1712,6 +1714,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       return;
     }
     ok(res, {firstDate: earliestSpecialCleaningDate(now.getTime()), startTimes: specialCleaningStartTimes,
+      unavailableDates: fullSpecialCleaningDates.filter(day=>day>=earliestBookingDate(now.getTime()) && day<=localDeadline.slice(0,10)),
       lastDate: localDeadline.slice(0,10), lastDateStartTimes: specialCleaningStartTimes.filter(time => `${time}:00.000` < localDeadline.slice(11,23))});
   }));
 
@@ -2758,7 +2761,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       duration=await estimateCleaningDurationMinutes(deps.db,purchase.address_id,extra,tariff)+prepaidMinutes;
     }
     const manualDispatch = editedOrder?.manual_dispatch || isManuallyDispatchedCleaning(tariff);
-    if (manualDispatch && date < earliestSpecialCleaningDate(now)) return [];
+    if (manualDispatch && (date < earliestSpecialCleaningDate(now) || fullSpecialCleaningDates.includes(date))) return [];
     const intervals = (manualDispatch ? specialCleaningStartTimes : slots).filter((start: string) => {
       if (!manualDispatch && (!isBookableStart(date,start,now) || !fitsBookingHours(start,duration))) return false;
       if(!usage?.managed)return true;

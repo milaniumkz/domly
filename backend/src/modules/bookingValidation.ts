@@ -71,12 +71,26 @@ export function validateBookingLeadTime(date: string, time: string, leadHours: n
 
 export const specialCleaningStartTimes = ['09:00', '10:00', '11:00', '12:00'] as const;
 
+// Local calendar dates, not a recurring Saturday restriction.
+export const fullSpecialCleaningDates = ['2026-12-26'];
+export function assertSpecialDateAvailable(day: string) {
+  if (fullSpecialCleaningDates.includes(day)) {
+    throw new ApiError(409, 'special_cleaning_fully_booked',
+      'На эту дату всё занято. Выберите другой день.');
+  }
+}
+
 export function earliestSpecialCleaningDate(now = Date.now()): string {
-  return earliestBookingDate(now + 24 * 60 * 60 * 1000);
+  let day = earliestBookingDate(now + 24 * 60 * 60 * 1000);
+  while (fullSpecialCleaningDates.includes(day)) {
+    day = new Date(Date.parse(day+'T00:00:00Z') + 86400000).toISOString().slice(0,10);
+  }
+  return day;
 }
 
 export function validateSpecialCleaningBooking(date: unknown, time: unknown, now = Date.now()) {
   const day = String(date ?? '');
+  assertSpecialDateAvailable(day);
   if (!isBookableDate(day, now) || day < earliestSpecialCleaningDate(now)) {
     throw new ApiError(400, 'special_cleaning_from_day_after_tomorrow',
       'Специальную уборку можно забронировать начиная с послезавтра.');

@@ -60,6 +60,7 @@ Email: milaniumkz@yandex.kz','1. Модель работы DomLY принима�
 ('t_e050880bed7cd2b8','2, 4 или 8 уборок в месяц в одном оформлении.','Бір дизайнда айына 2, 4 немесе 8 тазалау.','2, 4 или 8 уборок в месяц в одном оформлении.','["lib/services/firestore_data_service.dart"]'::jsonb),
 ('t_306580782b1bb7fe','2. Выберите дату','2. Күнді таңдаңыз','2. Выберите дату','["lib/screens/client/training_order_screen.dart"]'::jsonb),
 ('t_5839732fd24c3cef','2000 ₸ на доп. услуги после покупки пакета вашим рефералом','Қосымша 2000₸. Сіздің жолдама бойынша пакетті сатып алғаннан кейін қызметтер','2000 ₸ на доп. услуги после покупки пакета вашим рефералом','["lib/services/app_config_service.dart"]'::jsonb),
+('t_c9def39a0020e1f3','26 декабря — всё занято','26 желтоқсанға бос орын жоқ','26 декабря — всё занято','["lib/ui/special_cleaning_booking_picker.dart"]'::jsonb),
 ('t_818669570e94ffa9','3 месяца','3 ай','3 месяца','["lib/screens/client/client_home_screen.dart","lib/screens/common/purchase_terms_dialog.dart","lib/utils/package_catalog_utils.dart"]'::jsonb),
 ('t_0188f581346f1020','3 человека','3 адам','3 человека','["lib/services/firestore_data_service.dart"]'::jsonb),
 ('t_d38cd1a97c9814d9','3. Выберите время','3. Уақытты таңдаңыз','3. Выберите время','["lib/screens/client/training_order_screen.dart"]'::jsonb),
