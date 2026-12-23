@@ -2362,3 +2362,21 @@ CREATE TABLE IF NOT EXISTS meta_purchase_outbox (
   result TEXT
 );
 CREATE INDEX IF NOT EXISTS meta_pending ON meta_purchase_outbox(next_try) WHERE next_try IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS mobile_first_opens (
+  id UUID PRIMARY KEY,
+  platform TEXT NOT NULL CHECK(platform IN ('a2','i2')),
+  fresh BOOLEAN NOT NULL,
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  customer_id UUID REFERENCES app_users(id) ON DELETE CASCADE,
+  linked_at TIMESTAMPTZ,
+  tags JSONB NOT NULL DEFAULT '{}',
+  extinfo JSONB,
+  mode TEXT,
+  next_try TIMESTAMPTZ,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  result TEXT
+);
+CREATE INDEX IF NOT EXISTS mobile_opens_customer ON mobile_first_opens(customer_id,opened_at);
+CREATE INDEX IF NOT EXISTS mobile_opens_due ON mobile_first_opens(next_try) WHERE next_try IS NOT NULL;
+ALTER TABLE meta_purchase_outbox ADD COLUMN IF NOT EXISTS install_id UUID;

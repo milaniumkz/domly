@@ -31,7 +31,12 @@ export const openApiSpec = {
     },
   },
   paths: {
-    '/measurement/config': {get:{...secured('Доступность оценки рекламы'),responses:okError()}},
+    '/admin/reports/conversions': {get:{...secured('Регистрации, заказы и оплаты'),responses:okError()}},
+    '/admin/reports/installs': {get:{...secured('Первые запуски и покупки за 90 дней'),responses:okError()}},
+    '/admin/users/{id}/conversions': {get:{...secured('История клиента'),parameters:[path('id')],responses:okError()}},
+    '/measurement/open': {post:{summary:'Первый запуск',responses:okError()}},
+    '/measurement/link': {post:{...secured('Связать установку с клиентом'),responses:okError()}},
+    '/measurement/config': {get:{summary:'Доступность оценки рекламы',responses:okError()}},
     '/measurement/payment': {post:{...secured('Передать параметры приложения для своего платежа'),requestBody:jsonBody({paymentId:'00000000-0000-4000-8000-000000000000',consent:true,extinfo:['a2','com.domly.customer','1.0','1','14','','ru_KZ','','','','','','','','','']}),responses:okError()}},
     '/measurement/disable': {post:{...secured('Отменить ожидающие события клиента'),responses:okError()}},
     '/gifts/config': {get:{summary:'Доступность покупки подарочных сертификатов',responses:okError()}},

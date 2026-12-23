@@ -1,4 +1,5 @@
-import {attachPurchase,metaEnabled} from '../../modules/metaPurchase';
+import {serverConversions,installReport,conversionHistory} from '../../modules/serverConversions';
+import {attachPurchase,metaEnabled,mobileOpen} from '../../modules/metaPurchase';
 import {companyPolicy,giftCategory,giftPolicyKey,validGiftPolicy,personalGiftBalance,specialService} from '../../modules/giftEligibility';
 import { activateGiftsForEligibleArea, giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
@@ -3016,7 +3017,34 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.post('/payments/:id/resume-purchase', auth(['customer']), asyncHandler(async(req,res)=>{ok(res,await resumeHomePurchase(deps.db,req.user!.id,String(req.params.id)));}));
   router.post('/payments/:id/cancel-purchase', auth(['customer']), asyncHandler(async(req,res)=>{ok(res,await cancelHomePurchase(deps.db,deps.bonuses,req.user!.id,String(req.params.id)));}));
 
-  router.get('/measurement/config', auth(['customer']), asyncHandler(async (_req,res)=>{
+  router.get('/admin/reports/conversions', auth(['superadmin']), asyncHandler(async (_req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,{timezone:'Asia/Almaty',currency:'KZT',days:await serverConversions(deps.db)});
+  }));
+  router.get('/admin/reports/installs',auth(['superadmin']),asyncHandler(async(_req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,{days:90,campaigns:await installReport(deps.db)});
+  }));
+  router.get('/admin/users/:id/conversions',auth(['superadmin']),asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,{history:await conversionHistory(deps.db,String(req.params.id))});
+  }));
+  const openCounts=new Map<string,number>();
+  let openWindow=Date.now();
+  router.post('/measurement/open',asyncHandler(async(req,res)=>{
+    if(Date.now()-openWindow>60000){openCounts.clear();openWindow=Date.now();}
+    const key=req.ip||'unknown';
+    const count=openCounts.get(key)||0;
+    if(count>=120 || openCounts.size>=10000){res.sendStatus(429);return;}
+    openCounts.set(key,count+1);
+    await mobileOpen(deps.db,req.body);
+    ok(res,{});
+  }));
+  router.post('/measurement/link',auth(['customer']),asyncHandler(async(req,res)=>{
+    await mobileOpen(deps.db,req.body,req.user!.id);
+    ok(res,{});
+  }));
+  router.get('/measurement/config', asyncHandler(async (_req,res)=>{
     ok(res,{enabled:metaEnabled});
   }));
   router.post('/measurement/payment', auth(['customer']), asyncHandler(async (req,res)=>{
@@ -3024,6 +3052,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     ok(res,{});
   }));
   router.post('/measurement/disable', auth(['customer']), asyncHandler(async (req,res)=>{
+    await deps.db.query(`UPDATE mobile_first_opens SET next_try=NULL,extinfo=NULL,result='revoked'
+      WHERE customer_id=$1 AND next_try IS NOT NULL`,[req.user!.id]);
     await deps.db.query(`UPDATE meta_purchase_outbox o SET next_try=NULL,extinfo=NULL,result='revoked'
       FROM payments p WHERE p.id=o.payment_id AND p.customer_id=$1 AND o.next_try IS NOT NULL`,[req.user!.id]);
     ok(res,{});

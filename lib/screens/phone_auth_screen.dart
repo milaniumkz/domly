@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import '../services/backend_api_service.dart';
+import '../services/purchase_measurement.dart';
 import '../theme/domly_palette.dart';
 import '../app/app_flavor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,6 +42,20 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   String _step = 'phone';
   bool _isLoading = false;
   bool _acceptedTerms = false;
+  bool _ads = false;
+  bool _measurementEnabled = false;
+
+  Future<void> _checkMeasurement() async {
+    try {
+      final config = await BackendApiService.instance.getMap(
+          '/measurement/config', authenticated: false);
+      if (mounted && config['enabled'] == true && !_isLoading && _step == 'phone') {
+        setState(() => _measurementEnabled = true);
+      }
+    } catch (_) {
+      // Optional on older servers.
+    }
+  }
   String? _errorText;
   String? _fallbackCode;
   bool _codeSent = false;
@@ -45,6 +63,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
   @override
   void initState() {
     super.initState();
+    if (PurchaseMeasurement.mobile) unawaited(_checkMeasurement());
     _phoneController.text = '+7 ';
     _phoneController.selection = TextSelection.collapsed(
       offset: _phoneController.text.length,
@@ -335,11 +354,14 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
         if (AppScope.of(context).config.flavor == AppFlavor.customer &&
             !AppScope.of(context).config.adminSurface) ...[
           const SizedBox(height: 8),
-          Text(
-            'Вход и использование приложения не включают передачу данных в Meta. Оценка рекламы доступна по вашему выбору в настройках, если устройство её разрешает.'.tr(),
-            style: TextStyle(fontSize: 12, height: 1.35,
-                color: DomlyPalette.foreground(DomlyColors.muted)),
-          ),
+          if (_measurementEnabled && defaultTargetPlatform == TargetPlatform.android)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _ads,
+              title: Text('Разрешаю передавать Meta данные об установке и покупках для оценки рекламы. Необязательно.'.tr(), style: TextStyle(fontSize: 13)),
+              onChanged: _isLoading ? null : (v) => setState(() => _ads = v == true),
+            ),
         ],
         const SizedBox(height: 18),
         DomlyPrimaryButton(
@@ -671,6 +693,13 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> {
 
   Future<void> _completeAuth() async {
     final authController = AppScope.of(context).authController;
+    final config = AppScope.of(context).config;
+    if (config.flavor == AppFlavor.customer && !config.adminSurface) {
+      unawaited(BackendApiService.instance.recordLaunch(signedIn: true,
+          optIn: _measurementEnabled
+              ? (defaultTargetPlatform == TargetPlatform.iOS || _ads)
+              : null));
+    }
     await authController.refresh();
     final prefs = await SharedPreferences.getInstance();
     final pendingReferralCode =

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import '../../theme/domly_palette.dart';
 import '../../services/backend_api_service.dart';
 import '../../services/purchase_measurement.dart';
@@ -814,7 +815,7 @@ class _MeasurementSwitchState extends State<_MeasurementSwitch> {
   Future<void> _load() async {
     try {
       final key = await PurchaseMeasurement.key();
-      if (key == null || !await PurchaseMeasurement.available()) return;
+      if (key == null) return;
       final enabled = await PurchaseMeasurement.allowed(key);
       if (!enabled &&
           (await BackendApiService.instance.getMap('/measurement/config'))['enabled'] != true) return;
@@ -835,10 +836,15 @@ class _MeasurementSwitchState extends State<_MeasurementSwitch> {
         throw StateError('permission');
       }
       if (mounted) setState(() => _enabled = value);
+      if (value) await BackendApiService.instance.recordLaunch(signedIn: true);
       if (!value) await BackendApiService.instance.postMap('/measurement/disable');
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Проверьте разрешения и подключение к сети'.tr()),
+        content: Text(value && defaultTargetPlatform == TargetPlatform.iOS
+            ? 'Разрешение на отслеживание не получено'.tr() : 'Проверьте разрешения и подключение к сети'.tr()),
+        action: value && defaultTargetPlatform == TargetPlatform.iOS
+            ? SnackBarAction(label: 'Открыть настройки iPhone'.tr(), onPressed: PurchaseMeasurement.settings)
+            : null,
       ));
     } finally {
       if (mounted) setState(() => _busy = false);

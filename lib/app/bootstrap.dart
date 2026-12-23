@@ -1,3 +1,4 @@
+import '../services/backend_api_service.dart';
 import '../services/cleaner_order_history.dart';
 import '../services/client_telemetry.dart';
 import '../services/assistant_guest_service.dart';
@@ -32,6 +33,10 @@ Future<void> bootstrap(AppConfig config) async {
           : SessionSurface.customer;
   ClientTelemetry.installErrorHandlers();
   runApp(_BootstrapHost(config: config));
+  if (config.flavor == AppFlavor.customer && !config.adminSurface && !kIsWeb) {
+    unawaited(BackendApiService.instance.recordLaunch());
+    unawaited(BackendApiService.instance.recordLaunch(signedIn: true));
+  }
 }
 
 class _BootstrapHost extends StatefulWidget {
