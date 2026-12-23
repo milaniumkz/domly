@@ -3058,13 +3058,6 @@
     ]
   },
   {
-    "key": "t_387c9a7887d07529",
-    "source": "Для этой уборки подходят только сертификаты, купленные в подарок. Сертификаты от DomLY можно использовать на обычную уборку.",
-    "locations": [
-      "lib/screens/common/kaspi_invoice_request_dialog.dart"
-    ]
-  },
-  {
     "key": "t_1520dcf50638530a",
     "source": "До",
     "locations": [
@@ -6017,6 +6010,13 @@
     ]
   },
   {
+    "key": "t_6016dbf076a56775",
+    "source": "Можно оплатить",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_4393f11e0b6e5332",
     "source": "Можно отправить на проверку только свой профиль.",
     "locations": [
@@ -6688,6 +6688,13 @@
     ]
   },
   {
+    "key": "t_8384ef5184ae1ae6",
+    "source": "Не распространяется на услуги",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_bbf1fabee3c1d467",
     "source": "Не удалось выбрать квартиру",
     "locations": [
@@ -6751,6 +6758,13 @@
     "source": "Не удалось загрузить выплаты",
     "locations": [
       "lib/screens/cleaner/cleaner_dashboard_screen.dart"
+    ]
+  },
+  {
+    "key": "t_45c1f73bd01e675c",
+    "source": "Не удалось загрузить данные",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -7262,6 +7276,13 @@
     "source": "Не удалось сохранить звук",
     "locations": [
       "lib/screens/cleaner/cleaner_profile_screen.dart"
+    ]
+  },
+  {
+    "key": "t_bf8059ce1a0a0670",
+    "source": "Не удалось сохранить изменения",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -8042,6 +8063,20 @@
     ]
   },
   {
+    "key": "t_d89fd3a14c9d7693",
+    "source": "Описание на казахском",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
+    "key": "t_0530cf0a6b97be2f",
+    "source": "Описание на русском",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_f2074d9e66c3299d",
     "source": "Опишите проблему",
     "locations": [
@@ -8611,6 +8646,7 @@
       "lib/screens/common/package_freeze_dialog.dart",
       "lib/screens/common/purchase_terms_dialog.dart",
       "lib/ui/area_document_rejection.dart",
+      "lib/ui/company_gift_policy.dart",
       "lib/ui/package_consent_dialog.dart"
     ]
   },
@@ -11427,6 +11463,13 @@
     ]
   },
   {
+    "key": "t_b667815717954439",
+    "source": "Сертификат от DomLY здесь не действует",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_ab38a4d592f53203",
     "source": "Сертификат отправлен",
     "locations": [
@@ -11438,6 +11481,13 @@
     "source": "Сертификат сохранён",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_2d53bae5d529fd72",
+    "source": "Сертификаты от DomLY",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -11806,7 +11856,8 @@
       "lib/screens/client/bonus_screen.dart",
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/profile_screen.dart",
-      "lib/screens/common/customer_rating_dialog.dart"
+      "lib/screens/common/customer_rating_dialog.dart",
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -12954,6 +13005,13 @@
     ]
   },
   {
+    "key": "t_9345b9dcb9c9cf5a",
+    "source": "Условия действуют и для ранее выданных подарков компании. Купленные сертификаты не меняются.",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_dcd61902817cc657",
     "source": "Условия оказания услуг DomLY",
     "locations": [
@@ -12965,6 +13023,20 @@
     "source": "Условия приема и возврата платежей",
     "locations": [
       "lib/screens/client/payment_terms_screen.dart"
+    ]
+  },
+  {
+    "key": "t_a70b74cff0b95d19",
+    "source": "Условия сертификатов DomLY",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
+    "key": "t_a8911a52f50b1931",
+    "source": "Условия сохранены",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -13672,6 +13744,13 @@
     ]
   },
   {
+    "key": "t_5589fb3d27146d5c",
+    "source": "Что можно оплатить",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_4b025a79bf429d50",
     "source": "Что не входит:",
     "locations": [
@@ -13950,6 +14029,13 @@
     ]
   },
   {
+    "key": "t_2e7ecd15b0520784",
+    "source": "айлық пакеттер",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_54d1964873912eb5",
     "source": "апрель",
     "locations": [
@@ -13995,6 +14081,20 @@
     ]
   },
   {
+    "key": "t_f05939ec7a285eae",
+    "source": "бір реттік тазалау",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
+    "key": "t_ccaaf3bb6de8cfaf",
+    "source": "бөлек төленетін қосымша қызметтер",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_ef8ff20785bf0c61",
     "source": "все",
     "locations": [
@@ -14024,6 +14124,13 @@
     "source": "генераль",
     "locations": [
       "lib/utils/package_catalog_utils.dart"
+    ]
+  },
+  {
+    "key": "t_5d41fad75f45a431",
+    "source": "генеральная уборка",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -14132,6 +14239,13 @@
     ]
   },
   {
+    "key": "t_2eedd30ce9439f7f",
+    "source": "ежемесячные пакеты",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_5cbfc4e3a3f604ff",
     "source": "есть расхождение",
     "locations": [
@@ -14156,6 +14270,13 @@
       "lib/screens/client/profile_screen.dart",
       "lib/services/firestore_data_service.dart",
       "lib/ui/address_search_sheet.dart"
+    ]
+  },
+  {
+    "key": "t_0bff1842e3401793",
+    "source": "жөндеуден кейінгі тазалау",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -14242,6 +14363,13 @@
     ]
   },
   {
+    "key": "t_caefd38e97ddee9e",
+    "source": "квартальные пакеты",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_d08eb16bea71a4b5",
     "source": "клавиатур",
     "locations": [
@@ -14274,6 +14402,13 @@
     "source": "кошеси",
     "locations": [
       "lib/screens/client/profile_screen.dart"
+    ]
+  },
+  {
+    "key": "t_bca9a952b4d81f66",
+    "source": "күрделі тазалау",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -14394,6 +14529,13 @@
     "source": "отдельно",
     "locations": [
       "lib/screens/cleaner/cleaner_checklist_screen.dart"
+    ]
+  },
+  {
+    "key": "t_de2e45f759c5a91d",
+    "source": "отдельно оплачиваемые допуслуги",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -14545,6 +14687,13 @@
     ]
   },
   {
+    "key": "t_c7f0af7ae5e2f02f",
+    "source": "разовая уборка",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_4c3a14c0e6c54e50",
     "source": "ремонт",
     "locations": [
@@ -14594,11 +14743,25 @@
     ]
   },
   {
+    "key": "t_f172669f56c5fd77",
+    "source": "тоқсандық пакеттер",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
     "key": "t_e3192a97e460df73",
     "source": "уборка",
     "locations": [
       "lib/screens/client/calculator_screen.dart",
       "lib/ui/calculator_package_option.dart"
+    ]
+  },
+  {
+    "key": "t_d699d6abdec99738",
+    "source": "уборка после ремонта",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {
@@ -14716,6 +14879,20 @@
     "source": "Қазақша",
     "locations": [
       "lib/screens/client/settings_screen.dart"
+    ]
+  },
+  {
+    "key": "t_a57b6b0088cacbbc",
+    "source": "Қолданылады",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
+    "key": "t_e06de7d378aca7a9",
+    "source": "Қолданылмайды",
+    "locations": [
+      "lib/ui/company_gift_policy.dart"
     ]
   },
   {

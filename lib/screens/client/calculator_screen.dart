@@ -1719,6 +1719,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         bonusBalance: 0,
         maxBonusToSpend: 0,
         paymentAmount: total,
+              giftPackageId: pkg?['id']?.toString(),
               personalOnly: PackageCatalogUtils.requiresSpecialBooking(pkg),
               giftBalance: (profile['giftBalance'] as num?)?.toInt() ?? 0,
       );

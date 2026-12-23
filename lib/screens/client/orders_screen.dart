@@ -899,6 +899,7 @@ class _OrdersScreenState extends State<OrdersScreen>
     if (!mounted) return false;
     final paymentSelection = await showPaymentMethodOptionsDialog(
       context,
+      extras: true,
       bonusBalance: bonusBalance,
       maxBonusToSpend: bonusLimit,
       paymentAmount: amount,
@@ -3215,6 +3216,7 @@ class _OrdersScreenState extends State<OrdersScreen>
         }
         final paymentSelection = await showPaymentMethodOptionsDialog(
           context,
+          extras: true,
           bonusBalance: bonusBalance,
           maxBonusToSpend: bonusLimit,
           paymentAmount: billableAddonTotal,

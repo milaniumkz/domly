@@ -1,3 +1,4 @@
+import '../../ui/company_gift_policy.dart';
 import 'package:flutter/material.dart';
 
 import '../../localization/translation_controller.dart';
@@ -98,6 +99,8 @@ class _AdminCertificatesScreenState extends State<AdminCertificatesScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        const CompanyGiftSettings(),
         const SizedBox(height: 12),
         TextField(
           controller: _search,

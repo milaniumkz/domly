@@ -6522,6 +6522,7 @@ class _BookingSheetState extends State<_BookingSheet> {
         if (!mounted) return;
         final paymentSelection = await showPaymentMethodOptionsDialog(
           context,
+          extras: true,
           bonusBalance: bonusBalance,
           maxBonusToSpend: bonusLimit,
           paymentAmount: billableTotal,

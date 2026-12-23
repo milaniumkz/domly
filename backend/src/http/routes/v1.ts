@@ -1,4 +1,4 @@
-import {personalGiftBalance,specialService} from '../../modules/giftEligibility';
+import {companyPolicy,giftCategory,giftPolicyKey,validGiftPolicy,personalGiftBalance,specialService} from '../../modules/giftEligibility';
 import { activateGiftsForEligibleArea, giftAccount, giftConfig, giftInput, issueGift, redeemGift, renderGiftCertificate, sendGift } from '../../modules/giftCertificates';
 import {refreshPushRegistration,revokePushRegistration,pushRegistrationGrant} from '../../modules/pushRegistration';
 import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
@@ -3017,7 +3017,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
 
   router.get('/gifts/config', asyncHandler(async (_req, res) => {
     res.set('Cache-Control', 'no-store');
-    ok(res, { ...await giftConfig(deps.db), online: bccReady() });
+    ok(res, { ...await giftConfig(deps.db), companyPolicy:await companyPolicy(deps.db), online: bccReady() });
   }));
 
   router.get('/gifts/my', auth(['customer']), asyncHandler(async (req, res) => {
@@ -3027,15 +3027,15 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       g.issued_at IS NOT NULL AND EXISTS (SELECT 1 FROM app_users u WHERE u.phone=g.recipient_phone AND u.role='customer'
         AND u.is_phone_verified AND u.deleted_at IS NULL AND NOT u.store_review_only) AS registered
       FROM gift_certificates g JOIN payments p ON p.id=g.payment_id WHERE g.purchaser_id=$1 ORDER BY g.created_at DESC`, [user.id])).rows;
-    const received = (await deps.db.query(`SELECT id,amount,issued_at,redeemed_at FROM (
-      SELECT g.id,g.amount,g.issued_at,g.redeemed_at,g.created_at FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
+    const received = (await deps.db.query(`SELECT id,amount,issued_at,redeemed_at,company FROM (
+      SELECT g.id,g.amount,g.issued_at,g.redeemed_at,g.created_at,false AS company FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
       WHERE g.recipient_phone=$1 AND g.issued_at IS NOT NULL AND p.status='paid'
         AND (g.sent_at IS NOT NULL OR g.share_enabled) AND (g.recipient_id IS NULL OR g.recipient_id=$2)
       UNION ALL
-      SELECT a.id,a.amount,a.created_at AS issued_at,a.redeemed_at,a.created_at
+      SELECT a.id,a.amount,a.created_at AS issued_at,a.redeemed_at,a.created_at,true AS company
       FROM gift_certificate_campaign_awards a WHERE a.user_id=$2
     ) gifts ORDER BY created_at DESC,id`, [user.phone,user.id])).rows;
-    ok(res, {sent, received, balance: Number(user.gift_balance)});
+    ok(res, {sent, received, companyPolicy:await companyPolicy(deps.db), balance: Number(user.gift_balance)});
   }));
 
   router.post('/gifts/checkout-balance', auth(['customer']), asyncHandler(async(req,res) => {
@@ -3044,9 +3044,17 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[userId]);
       await activateGiftsForEligibleArea(deps.db,userId);
       const total=Number((await giftAccount(deps.db,userId))?.gift_balance ?? 0);
-      return req.body?.personalOnly===true ? await personalGiftBalance(deps.db,userId,total) : total;
+      const policy=await companyPolicy(deps.db);
+      let allowed=req.body?.personalOnly!==true;
+      if(req.body?.extras===true) allowed=policy.extras;
+      else if(req.body?.packageId){
+        const pkg=(await deps.db.query('SELECT name_ru,features,months,cleaning_count FROM catalog_packages WHERE id::text=$1',[req.body.packageId])).rows[0];
+        allowed=!!pkg && policy[giftCategory(pkg)];
+      }
+      const personal=await personalGiftBalance(deps.db,userId,total);
+      return {balance:allowed?total:personal,companyPolicy:policy,companyAllowed:allowed,hasCompany:total>personal};
     });
-    ok(res,{balance});
+    ok(res,balance);
   }));
 
   router.post('/gifts', auth(['customer']), idempotent(deps.db, 'gift-purchase', {recoverPending:true}), asyncHandler(async(req,res) => {
@@ -4703,6 +4711,10 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   }));
 
   router.post('/admin/settings', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
+    const changes=req.body.settings && typeof req.body.settings==='object' && !Array.isArray(req.body.settings)
+      ? req.body.settings : {[req.body.key]:req.body.value};
+    if(Object.prototype.hasOwnProperty.call(changes,giftPolicyKey) && !validGiftPolicy(changes[giftPolicyKey]))
+      throw new ApiError(400,'invalid_gift_policy','Проверьте условия сертификатов DomLY.');
     if (req.body.settings && typeof req.body.settings === 'object' && !Array.isArray(req.body.settings)) {
       const rows = [];
       for (const [key, value] of Object.entries(req.body.settings)) {
