@@ -16,13 +16,19 @@ Future<({String date, String startTime})?> showSpecialCleaningBookingPicker(
   final firstDate = DateTime.parse(options['firstDate'] as String);
   final lastDate = DateTime.parse(options['lastDate'] as String);
   final lastDateTimes = (options['lastDateStartTimes'] as List).cast<String>();
+  final unavailable = (options['unavailableDates'] as List? ?? const [])
+      .whereType<String>().toSet();
   final day = await showDatePicker(
     context: context,
+    helpText: unavailable.contains('2026-12-26')
+        ? '26 декабря — всё занято'.tr()
+        : 'Выберите дату уборки'.tr(),
     initialDate: firstDate,
     firstDate: firstDate,
     lastDate: lastDate,
     selectableDayPredicate: (day) =>
-        day != lastDate || lastDateTimes.isNotEmpty,
+        !unavailable.contains(day.toIso8601String().split('T').first) &&
+        (day != lastDate || lastDateTimes.isNotEmpty),
   );
   if (!context.mounted || day == null) return null;
 

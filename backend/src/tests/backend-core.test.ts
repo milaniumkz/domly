@@ -1461,3 +1461,17 @@ test('MoonAI 1.1 WhatsApp uses new REST host and string template identifiers',as
    }) as typeof fetch);
  }finally{Object.assign(env,previous);}
 });
+
+test('only special cleanings on 26 December 2026 are fully booked', async () => {
+  const {validateSpecialCleaningBooking, earliestSpecialCleaningDate,validateBookingStart} =
+    await import('../modules/bookingValidation');
+  const now=Date.parse('2026-12-23T15:00:00+05:00');
+  for (const time of ['09:00','10:00','11:00','12:00']) {
+    assert.throws(()=>validateSpecialCleaningBooking('2026-12-26',time,now),
+      {code:'special_cleaning_fully_booked'});
+    for(const day of ['2026-12-25','2026-12-27','2027-01-02'])
+      validateSpecialCleaningBooking(day,time,now);
+  }
+  validateBookingStart('2026-12-26','10:00',now);
+  assert.equal(earliestSpecialCleaningDate(Date.parse('2026-12-24T10:00:00+05:00')),'2026-12-27');
+});

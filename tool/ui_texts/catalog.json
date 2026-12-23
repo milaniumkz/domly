@@ -141,6 +141,13 @@
     ]
   },
   {
+    "key": "t_c9def39a0020e1f3",
+    "source": "26 декабря — всё занято",
+    "locations": [
+      "lib/ui/special_cleaning_booking_picker.dart"
+    ]
+  },
+  {
     "key": "t_818669570e94ffa9",
     "source": "3 месяца",
     "locations": [

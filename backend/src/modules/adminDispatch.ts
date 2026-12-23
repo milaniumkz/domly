@@ -1,3 +1,4 @@
+import {assertSpecialDateAvailable} from './bookingValidation';
 import {recordAdminScheduleOverride} from './adminScheduleOverride';
 import {validatePackagePeriod,refreshPackageUsage} from './packageUsage';
 import {ApiError} from '../common/api';
@@ -25,6 +26,7 @@ export async function dispatchOrder(db:Database,notifications:NotificationServic
   await db.query('SELECT id FROM customer_packages WHERE id=(SELECT customer_package_id FROM service_orders WHERE id=$1) FOR UPDATE',[id]);
   const o=(await db.query("SELECT *,scheduled_date::text AS day FROM service_orders WHERE id=$1 FOR UPDATE",[id])).rows[0];
   if(!o)throw new ApiError(404,'not_found','Заказ не найден.');
+  if(o.manual_dispatch && date!==o.day)assertSpecialDateAvailable(date);
   if(!['assigned','pending_assignment','waiting_cleaner','confirmed'].includes(o.status))throw new ApiError(409,'invalid_transition','Перенос доступен только для оплаченной, ещё не начатой уборки.');
   if(Date.parse(date+'T'+time+':00+05:00')<=Date.now())throw new ApiError(409,'past_booking','Нельзя перенести уборку в прошлое.');
   if(input.expectedUpdatedAt&&new Date(input.expectedUpdatedAt).getTime()!==new Date(o.updated_at).getTime())throw new ApiError(409,'order_changed','Заказ изменился. Обновите календарь.');
