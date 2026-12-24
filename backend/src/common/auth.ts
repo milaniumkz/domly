@@ -1,7 +1,7 @@
 import {Database} from '../infrastructure/db/Database';
 let authDatabase:Database|null=null;
 export function configureAuthDatabase(db:Database|null){authDatabase=db;}
-import { createSecretKey, randomUUID } from 'node:crypto';
+import { createHmac, createSecretKey, randomUUID, timingSafeEqual } from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { ApiError } from './api';
@@ -39,6 +39,16 @@ export function signAccessToken(user: AuthUser): string {
 // credential without a calendar deadline. Its hash and family are checked in DB.
 function persistentRefresh(user: AuthUser): boolean {
   return ['customer','cleaner'].includes(user.role) && Boolean(user.sessionFamilyId && user.sessionId);
+}
+
+// A domain-separated proof can only revoke this family. It stays valid across
+// rotations and old-row cleanup, but never grants access or refresh.
+export function sessionRevocationProof(userId:string,familyId:string):string {
+  return createHmac('sha256',refreshKey).update('domly-revoke-family-v1\0'+userId+'\0'+familyId).digest('hex');
+}
+export function validSessionRevocationProof(userId:string,familyId:string,proof:string):boolean {
+  return /^[0-9a-f]{64}$/.test(proof)&&timingSafeEqual(Buffer.from(proof,'hex'),
+    Buffer.from(sessionRevocationProof(userId,familyId),'hex'));
 }
 
 export function signRefreshToken(user: AuthUser, issuedAt?: number): string {

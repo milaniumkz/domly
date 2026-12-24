@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
 import { env } from '../common/env';
-import { signAccessToken, signRefreshToken, verifyAccessToken, verifyRefreshToken, requestIdentity } from '../common/auth';
+import { signAccessToken, signRefreshToken, verifyAccessToken, verifyRefreshToken, requestIdentity, sessionRevocationProof, validSessionRevocationProof } from '../common/auth';
 const user = {id:'00000000-0000-4000-8000-000000000001',phone:'+70000000000',role:'customer' as const};
 test('prepared HMAC keys preserve existing tokens and reject invalid credentials', () => {
   assert.equal(verifyAccessToken(jwt.sign(user,env.jwtAccessSecret,{expiresIn:60})).id,user.id);
@@ -44,4 +44,14 @@ test('only mobile session-family refresh is non-expiring, access and admin remai
   const admin={...mobile,role:'admin' as const};
   assert.ok((jwt.decode(signRefreshToken(admin)) as jwt.JwtPayload).exp);
   assert.throws(()=>verifyRefreshToken(jwt.sign(user,env.jwtRefreshSecret)));
+});
+
+test('the stable revoke-only family proof is domain-separated and bound to user and family',()=>{
+  const family='00000000-0000-4000-8000-000000000002';
+  const proof=sessionRevocationProof(user.id,family);
+  assert.match(proof,/^[0-9a-f]{64}$/);
+  assert.equal(validSessionRevocationProof(user.id,family,proof),true);
+  assert.equal(validSessionRevocationProof(user.id,user.id,proof),false);
+  assert.equal(validSessionRevocationProof(family,family,proof),false);
+  assert.throws(()=>verifyRefreshToken(proof));
 });

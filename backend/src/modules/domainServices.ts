@@ -14,7 +14,7 @@ import { passwordCrypto as bcrypt } from '../common/passwordCrypto';
 import { Database } from '../infrastructure/db/Database';
 import { ApiError } from '../common/api';
 import { first } from '../common/sql';
-import { AuthUser, signAccessToken, signRefreshToken } from '../common/auth';
+import { AuthUser, sessionRevocationProof, signAccessToken, signRefreshToken } from '../common/auth';
 import { env } from '../common/env';
 import { WapiOtpService, FcmService } from './integrations';
 import { publishToUser, publishToUsers } from '../realtime/sse';
@@ -97,7 +97,8 @@ export class AuthService {
       await issueNewYearGiftForSignup(this.db,user.id);
       if(!existingUser) await scheduleSignupFollowup(this.db,user.id);
     }
-    return { user, accessToken: signAccessToken(user), refreshToken, isNew: !existingUser };
+    return { user, accessToken: signAccessToken(user), refreshToken,
+      ...(user.sessionFamilyId?{sessionRevocationToken:sessionRevocationProof(user.id,user.sessionFamilyId)}:{}),isNew: !existingUser };
   }
 
   async loginWithPassword(phone: string, password: string, persistentSession = false) {
@@ -126,7 +127,8 @@ export class AuthService {
        VALUES ($1,$2,CASE WHEN $5::uuid IS NOT NULL THEN 'infinity'::timestamptz ELSE NOW() + ($3 || ' seconds')::interval END,$4,$5)`,
       [user.id, hashToken(refreshToken), env.jwtRefreshTtlSeconds,authUser.sessionId,authUser.sessionFamilyId??null],
     );
-    return { user: authUser, accessToken: signAccessToken(authUser), refreshToken };
+    return { user: authUser, accessToken: signAccessToken(authUser), refreshToken,
+      ...(authUser.sessionFamilyId?{sessionRevocationToken:sessionRevocationProof(authUser.id,authUser.sessionFamilyId)}:{}) };
   }
 
   async logout(input: { userId: string; refreshToken?: string | null; allDevices?: boolean; deviceToken?: string | null; sessionFamilyId?: string }) {

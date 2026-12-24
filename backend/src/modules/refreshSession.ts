@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ApiError } from '../common/api';
-import { AuthUser, signAccessToken, signRefreshToken, verifyRefreshCredential } from '../common/auth';
+import { AuthUser, sessionRevocationProof, signAccessToken, signRefreshToken, validSessionRevocationProof, verifyRefreshCredential } from '../common/auth';
 import { env } from '../common/env';
 import { Database } from '../infrastructure/db/Database';
 
@@ -38,9 +38,12 @@ export async function rotateRefreshSession(db:Database,input:any) {
       const restored:AuthUser={...user,sessionId:child.id,sessionFamilyId:row.family_id};
       const next=signRefreshToken(restored,Number(row.rotation_issued_at));
       if(hash(next)!==child.token_hash)throw unauthorized();
-      return {user:restored,accessToken:signAccessToken(restored),refreshToken:next};
+      return {user:restored,accessToken:signAccessToken(restored),refreshToken:next,sessionRevocationToken:sessionRevocationProof(restored.id,row.family_id)};
     }
     if(expired||!row.active_expiry)throw unauthorized();
+    // A persistent credential must always rotate with retry recovery enabled.
+    // A downgraded/unsupported client cannot silently disable protection.
+    if(user.sessionFamilyId&&!requestHash)throw new ApiError(400,'invalid_rotation_request','Необходим идентификатор обновления сессии.');
     const persistent=['customer','cleaner'].includes(user.role) &&
       Boolean(user.sessionFamilyId || (input.persistentSession===true && requestHash));
     if(user.sessionFamilyId && row.family_id!==user.sessionFamilyId)throw unauthorized();
@@ -57,16 +60,29 @@ export async function rotateRefreshSession(db:Database,input:any) {
     await tx.query(`INSERT INTO refresh_sessions(user_id,token_hash,expires_at,id,family_id)
       VALUES($1,$2,CASE WHEN $5::uuid IS NOT NULL THEN 'infinity'::timestamptz ELSE NOW()+($3||' seconds')::interval END,$4,$5)`,
       [user.id,hash(next),env.jwtRefreshTtlSeconds,nextUser.sessionId,nextUser.sessionFamilyId??null]);
-    return {user:nextUser,accessToken:signAccessToken(nextUser),refreshToken:next};
+    return {user:nextUser,accessToken:signAccessToken(nextUser),refreshToken:next,
+      ...(nextUser.sessionFamilyId?{sessionRevocationToken:sessionRevocationProof(nextUser.id,nextUser.sessionFamilyId)}:{})};
   });
 }
 
-// Possession of the SHA-256 proof grants REVOKE ONLY. It cannot log in,
+// Possession of the family proof (or legacy hash) grants REVOKE ONLY. It cannot log in,
 // refresh, access account data or revoke another device.
 export async function revokeSessionByProof(db:Database,input:any):Promise<{loggedOut:true;familyId?:string}> {
-  const uid=input?.userId,proof=input?.sessionRevocationToken;
+  const uid=input?.userId,proof=input?.sessionRevocationToken,family=input?.sessionFamilyId;
   if(typeof uid!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uid)||
      typeof proof!=='string'||!/^[0-9a-f]{64}$/.test(proof))throw new ApiError(400,'invalid_session_revocation','Некорректный запрос выхода.');
+  if(family!==undefined) {
+    if(typeof family!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(family))
+      throw new ApiError(400,'invalid_session_revocation','Некорректный запрос выхода.');
+    if(!validSessionRevocationProof(uid,family,proof))return {loggedOut:true};
+    return db.transaction(async tx=>{
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[uid]);
+      await tx.query('UPDATE refresh_sessions SET revoked_at=NOW() WHERE user_id=$1 AND family_id=$2 AND revoked_at IS NULL',[uid,family]);
+      return {loggedOut:true,familyId:family};
+    });
+  }
+  // Compatibility: a not-yet-enrolled legacy client can send its hash
+  // instead. This grants only revocation and never restores an expired login.
   return db.transaction(async tx=>{
     await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[uid]);
     const row=(await tx.query('SELECT id,family_id FROM refresh_sessions WHERE user_id=$1 AND token_hash=$2',[uid,proof])).rows[0];

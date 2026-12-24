@@ -349,4 +349,47 @@ void main() {
       );
     },
   );
+  test(
+      'stable family proof survives rotation and is the only queued offline credential',
+      () async {
+    resetSecure();
+    final store = secureStore();
+    final stable = List.filled(64, 'a').join();
+    final session = BackendSession(
+        accessToken: 'access',
+        refreshToken: 'rotated-secret',
+        userId: 'user',
+        role: 'customer',
+        sessionFamilyId: 'family',
+        sessionRevocationToken: stable);
+    await store.saveBackendSession(session);
+    final prepared = await store.prepareRefresh();
+    expect(prepared?.sessionRevocationToken, stable);
+    await store.logoutLocally();
+    final pending = await store.pendingSessionRevocations();
+    expect(pending, hasLength(1));
+    expect(jsonDecode(pending.single), {
+      'userId': 'user',
+      'sessionFamilyId': 'family',
+      'sessionRevocationToken': stable
+    });
+    expect(pending.single, isNot(contains('rotated-secret')));
+  });
+  test(
+      'interrupted secure migration cleans residual legacy plaintext on next open',
+      () async {
+    resetSecure();
+    final secure = secureStore();
+    final old = nativeSession('legacy-refresh');
+    await secure.saveBackendSession(old);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+        'domly_backend_refresh_token_customer', 'stale-plaintext');
+    await prefs.setString(
+        'domly_backend_access_token_customer', 'stale-access');
+    final reopened = secureStore();
+    expect((await reopened.backendSession())?.refreshToken, old.refreshToken);
+    expect(prefs.getString('domly_backend_refresh_token_customer'), isNull);
+    expect(prefs.getString('domly_backend_access_token_customer'), isNull);
+  });
 }

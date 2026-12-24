@@ -949,6 +949,7 @@ test('persistent mobile sessions recover lost rotation responses, survive idle t
   try {
     await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'customer','approved')",[customer,user.phone]);
     const oldest=await seeded(family,true),other=await seeded(otherFamily,true),legacy=await seeded(legacyId,false);
+    assert.equal((await request('/auth/refresh',{refreshToken:oldest})).status,400,'downgraded refresh client cannot rotate a persistent credential without recovery protection');
     const input={refreshToken:oldest,rotationRequestId:secret(),persistentSession:true};
     const replies=await Promise.all(Array.from({length:5},()=>request('/auth/refresh',input)));
     assert.ok(replies.every(r=>r.status===200),'same request recovers concurrent/lost replies');
@@ -963,18 +964,51 @@ test('persistent mobile sessions recover lost rotation responses, survive idle t
 
     // Upgrade old, still-valid token; later expired predecessor cannot be used
     // as a fresh refresh, only to recover an already committed same request.
-    const upgraded=await request('/auth/refresh',{refreshToken:legacy,rotationRequestId:secret(),persistentSession:true});
+    const legacyRequest={refreshToken:legacy,rotationRequestId:secret(),persistentSession:true};
+    const upgraded=await request('/auth/refresh',legacyRequest);
     assert.equal(upgraded.status,200);assert.equal(verifyRefreshToken(upgraded.data.refreshToken).sessionFamilyId,legacyId);
-    const oldTokenProof={userId:customer,sessionRevocationToken:hashToken(oldest)};
+    // Simulate going offline until the old JWT expires after a committed
+    // upgrade, before receiving the new token. Only the exact request
+    // can recover, while an unrelated expired credential cannot.
+    const originalNow=Date.now;
+    try {
+      Date.now=()=>originalNow()+31*86400*1000;
+      const recovered=await request('/auth/refresh',legacyRequest);
+      assert.equal(recovered.status,200);assert.equal(recovered.data.refreshToken,upgraded.data.refreshToken);
+      assert.equal((await request('/auth/refresh',{...legacyRequest,rotationRequestId:secret()})).status,401);
+    } finally { Date.now=originalNow; }
+    const expiredLegacyId=randomUUID();
+    const expiredLegacy=signRefreshToken({...user,sessionId:expiredLegacyId},Math.floor(Date.now()/1000)-31*86400);
+    await db.query("INSERT INTO refresh_sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,NOW()-INTERVAL '1 day')",[expiredLegacyId,customer,hashToken(expiredLegacy)]);
+    assert.equal((await request('/auth/refresh',{refreshToken:expiredLegacy,rotationRequestId:secret(),persistentSession:true})).status,401);
+
+    const proof=next.sessionRevocationToken;
+    assert.match(proof,/^[0-9a-f]{64}$/);
+    assert.equal((await request('/auth/session/revoke',{userId:customer,sessionFamilyId:otherFamily,sessionRevocationToken:proof})).status,200);
+    // The next-family proof cannot authenticate or revoke the other device.
+    assert.equal((await request('/auth/refresh',{refreshToken:proof,rotationRequestId:secret()})).status,401);
+    const otherNext=await request('/auth/refresh',{refreshToken:other,rotationRequestId:secret()});
+    assert.equal(otherNext.status,200);
+    const second=await request('/auth/refresh',{refreshToken:next.refreshToken,rotationRequestId:secret()});
+    assert.equal(second.status,200);assert.equal(second.data.sessionRevocationToken,proof);
+    assert.equal((await request('/auth/refresh',input)).status,401,'no replay after successor rotation');
+    await db.query('DELETE FROM refresh_sessions WHERE user_id=$1 AND family_id=$2 AND revoked_at IS NOT NULL',[customer,family]);
+    const stableProof={userId:customer,sessionFamilyId:family,sessionRevocationToken:proof};
+    assert.equal((await request('/auth/session/revoke',stableProof)).status,200);
+    assert.equal((await request('/auth/session/revoke',stableProof)).status,200);
+    assert.equal((await request('/me',undefined,second.data.accessToken)).status,401);
+    assert.equal((await request('/auth/refresh',{refreshToken:second.data.refreshToken,rotationRequestId:secret()})).status,401);
+    assert.equal((await request('/me',undefined,otherNext.data.accessToken)).status,200);
+    // A not-yet-enrolled offline client's old hash still revokes the
+    // active upgraded family even if the response was lost.
+    const oldTokenProof={userId:customer,sessionRevocationToken:hashToken(legacy)};
     assert.equal((await request('/auth/session/revoke',oldTokenProof)).status,200);
-    assert.equal((await request('/auth/session/revoke',oldTokenProof)).status,200);
-    assert.equal((await request('/me',undefined,next.accessToken)).status,401);
-    assert.equal((await request('/auth/refresh',input)).status,401);
-    assert.equal((await request('/auth/refresh',{refreshToken:next.refreshToken,rotationRequestId:secret()})).status,401);
-    assert.equal((await request('/auth/refresh',{refreshToken:other,rotationRequestId:secret()})).status,200);
-    await db.query("UPDATE app_users SET status='blocked',auth_version=auth_version+1 WHERE id=$1",[customer]);
-    assert.equal((await request('/auth/refresh',{refreshToken:upgraded.data.refreshToken,rotationRequestId:secret()})).status,401);
     assert.equal((await request('/me',undefined,upgraded.data.accessToken)).status,401);
+    const surviving=await request('/auth/refresh',{refreshToken:otherNext.data.refreshToken,rotationRequestId:secret()});
+    assert.equal(surviving.status,200);
+    await db.query("UPDATE app_users SET status='blocked',auth_version=auth_version+1 WHERE id=$1",[customer]);
+    assert.equal((await request('/auth/refresh',{refreshToken:surviving.data.refreshToken,rotationRequestId:secret()})).status,401);
+    assert.equal((await request('/me',undefined,surviving.data.accessToken)).status,401);
   } finally {
     await new Promise<void>(resolve=>server.close(()=>resolve()));
     await db.query('DELETE FROM app_users WHERE id=$1',[customer]);await db.close();configureAuthDatabase(null);

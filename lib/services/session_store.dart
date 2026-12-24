@@ -58,15 +58,19 @@ class SessionStore {
   static const _migrationKey = 'domly_legacy_session_checked';
   static const _revocationsKey = 'domly_pending_session_revocations';
 
-  Future<T> _serialized<T>(Future<T> Function() action) {
+  Future<T> _serialized<T>(Future<T> Function() action) async {
     final current = surface;
-    final previous = _operations[current] ?? Future<void>.value();
-    final result = previous.then((_) => action());
-    _operations[current] = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace __) {},
-    );
-    return result;
+    final previous = _operations[current];
+    final completed = Completer<void>();
+    final marker = completed.future;
+    _operations[current] = marker;
+    try {
+      if (previous != null) await previous;
+      return await action();
+    } finally {
+      if (identical(_operations[current], marker)) _operations.remove(current);
+      completed.complete();
+    }
   }
 
   Future<bool> isAuthenticated() async => await backendSession() != null;
@@ -98,6 +102,15 @@ class SessionStore {
       final record = BackendSession.fromJson(jsonDecode(encoded));
       if (!acceptsRole(record.role))
         throw StateError('Invalid session surface');
+      // If the process died after the secure write before preference cleanup,
+      // remove leftover plaintext on the next successful secure read.
+      if (secure != null &&
+          (prefs.getString(storageKey(_accessTokenKey)) != null ||
+              prefs.getString(storageKey(_refreshTokenKey)) != null ||
+              prefs.getString(_userRoleKey) == record.role ||
+              prefs.getBool(storageKey('domly_session_v2_migrated')) != true)) {
+        await _write(prefs, record);
+      }
       return record;
     }
     // Existing installs are migrated once. Never restore obsolete plaintext
@@ -238,6 +251,8 @@ class SessionStore {
           role: current.role,
           phone: current.phone,
           rotationRequestId: secret,
+          sessionFamilyId: current.sessionFamilyId,
+          sessionRevocationToken: current.sessionRevocationToken,
         );
         await _mutation(() => _write(prefs, prepared));
         return prepared;
@@ -317,17 +332,22 @@ class SessionStore {
     if (surface == activeSurface) invalidation.value++;
   }
 
-  /// A hash of the refresh token is a revoke-only proof, NOT a login
-  /// credential. Keep it queued across offline logout, never the raw token.
+  /// Stable family proof (or a legacy one-way token hash) grants revoke only.
+  /// Keep it queued across offline logout, never the raw credential.
   Future<BackendSession?> logoutLocally() => _serialized(() async {
         final prefs = await SharedPreferences.getInstance();
         final current = await _read(prefs);
         if (current != null && persistentMobileSession) {
-          final proof =
-              sha256.convert(utf8.encode(current.refreshToken)).toString();
+          final family = current.sessionFamilyId;
+          final stable = current.sessionRevocationToken;
+          final hasStable = family != null && stable != null;
+          final proof = hasStable
+              ? stable
+              : sha256.convert(utf8.encode(current.refreshToken)).toString();
           final entry = jsonEncode({
             'userId': current.userId,
             'sessionRevocationToken': proof,
+            if (hasStable) 'sessionFamilyId': family
           });
           if (!await prefs.setString(
             '${storageKey(_revocationsKey)}_$proof',
@@ -372,9 +392,14 @@ class BackendSession {
     required this.role,
     this.phone,
     this.rotationRequestId,
+    this.sessionFamilyId,
+    this.sessionRevocationToken,
   });
   final String accessToken, refreshToken, userId, role;
-  final String? phone, rotationRequestId;
+  final String? phone,
+      rotationRequestId,
+      sessionFamilyId,
+      sessionRevocationToken;
   Map<String, dynamic> toJson() => {
         'accessToken': accessToken,
         'refreshToken': refreshToken,
@@ -382,6 +407,8 @@ class BackendSession {
         'role': role,
         'phone': phone,
         'rotationRequestId': rotationRequestId,
+        'sessionFamilyId': sessionFamilyId,
+        'sessionRevocationToken': sessionRevocationToken,
       };
   factory BackendSession.fromJson(dynamic data) {
     if (data is! Map ||
@@ -400,6 +427,8 @@ class BackendSession {
       role: data['role'] as String,
       phone: data['phone'] as String?,
       rotationRequestId: data['rotationRequestId'] as String?,
+      sessionFamilyId: data['sessionFamilyId'] as String?,
+      sessionRevocationToken: data['sessionRevocationToken'] as String?,
     );
   }
 }

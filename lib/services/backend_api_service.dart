@@ -637,6 +637,12 @@ class BackendApiService {
       userId: user['id'] as String,
       role: user['role'].toString(),
       phone: user['phone']?.toString(),
+      sessionFamilyId: user['sessionFamilyId'] is String
+          ? user['sessionFamilyId'] as String
+          : null,
+      sessionRevocationToken: data['sessionRevocationToken'] is String
+          ? data['sessionRevocationToken'] as String
+          : null,
     );
   }
 }
