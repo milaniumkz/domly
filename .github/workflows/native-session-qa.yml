@@ -59,6 +59,10 @@ jobs:
     if: always() && github.repository == 'milaniumkz/domly' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/mobile-session-persistence-20261224'
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      # Match the SDK that compiled the locked workmanager_apple plugin and
+      # passed the actual local iOS 26.0 simulator lifecycle.
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,13 +71,19 @@ jobs:
         with:
           flutter-version: 3.44.1
       - run: flutter pub get
+      - name: Verify selected iOS 26 SDK
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = "26.0"
       - name: Build separate iOS simulator app
         run: bash tool/native_session_qa/build_debug.sh ios
       - name: Run lifecycle on one dedicated simulator
         shell: bash
         run: |
           set -euo pipefail
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]; print(a[-1]["identifier"])')
+          RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-26-0
+          xcrun simctl list runtimes -j | python3 -c 'import json,sys; assert any(x["isAvailable"] and x["identifier"]==sys.argv[1] for x in json.load(sys.stdin)["runtimes"])' "$RUNTIME"
           MODEL=$(xcrun simctl list devicetypes -j | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin)["devicetypes"] if x["name"]=="iPhone 16"]; print(a[0]["identifier"])')
           DEVICE=$(xcrun simctl create DomlySessionQA "$MODEL" "$RUNTIME")
           trap 'xcrun simctl shutdown "$DEVICE" || true; xcrun simctl delete "$DEVICE" || true' EXIT
