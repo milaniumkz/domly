@@ -1,3 +1,4 @@
+import '../../utils/calendar_availability.dart';
 import '../../utils/cleaning_start.dart';
 import '../../ui/order_addon_price.dart';
 import '../../models/order_addon_item.dart';
@@ -2959,7 +2960,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                     DateTime.now().month,
                                     DateTime.now().day,
                                   ),
-                                  lastDate: DateTime(DateTime.now().year + 1),
+                                  lastDate: bookingCalendarEnd(DateTime.now()),
                                   currentDate: DateTime.now(),
                                   onDateChanged: (date) => loadSlots(date),
                                   onDisplayedMonthChanged: (month) {

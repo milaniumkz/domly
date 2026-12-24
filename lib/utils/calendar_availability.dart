@@ -30,3 +30,7 @@ Future<List<Map<String, dynamic>>> loadAvailableCalendarDays(
   await Future.wait(List.generate(dates.length.clamp(0, 4), (_) => worker()));
   return results.whereType<Map<String, dynamic>>().toList();
 }
+
+/// Include the entire same month next year, even across December and leap days.
+DateTime bookingCalendarEnd(DateTime today) =>
+    DateTime(today.year + 1, today.month + 1, 0);
