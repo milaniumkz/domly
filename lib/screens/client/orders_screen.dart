@@ -1,3 +1,4 @@
+import '../../ui/booking_availability_watch.dart';
 import '../../utils/calendar_availability.dart';
 import '../../utils/cleaning_start.dart';
 import '../../ui/order_addon_price.dart';
@@ -2720,82 +2721,28 @@ class _OrdersScreenState extends State<OrdersScreen>
         return StatefulBuilder(
           builder: (context, setModalState) {
             TranslationScope.watch(context);
-            List<Map<String, dynamic>> editableDatesForMonth(
-              List<Map<String, dynamic>> serverDates,
-            ) {
-              final today = DateTime.now();
-              final firstAllowed = DateTime(today.year, today.month, today.day);
-              final monthStart = DateTime(
-                visibleMonth.year,
-                visibleMonth.month,
-                1,
-              );
-              final monthEnd = DateTime(
-                visibleMonth.year,
-                visibleMonth.month + 1,
-                0,
-              );
-              final byKey = <String, Map<String, dynamic>>{};
-              for (final item in serverDates) {
-                final dateKey = (item['date'] ?? '').toString();
-                final parsed = DateTime.tryParse(dateKey);
-                if (parsed == null) {
-                  continue;
-                }
-                final normalized = DateTime(
-                  parsed.year,
-                  parsed.month,
-                  parsed.day,
-                );
-                if (normalized.isBefore(firstAllowed)) {
-                  continue;
-                }
-                byKey[dateKey] = item;
-              }
-              for (var cursor = monthStart;
-                  allowsAddons && !cursor.isAfter(monthEnd);
-                  cursor = cursor.add(const Duration(days: 1))) {
-                if (cursor.isBefore(firstAllowed)) {
-                  continue;
-                }
-                final dateKey =
-                    '${cursor.year.toString().padLeft(4, '0')}-${cursor.month.toString().padLeft(2, '0')}-${cursor.day.toString().padLeft(2, '0')}';
-                byKey.putIfAbsent(dateKey, () => {'date': dateKey});
-              }
-              final dates = byKey.values.toList()
-                ..sort(
-                  (a, b) => (a['date'] ?? '').toString().compareTo(
-                        (b['date'] ?? '').toString(),
-                      ),
-                );
-              return dates;
-            }
-
             Future<void> loadDates() async {
-              if (subscriptionId.isEmpty) {
-                return;
+              if (subscriptionId.isEmpty || loadingDates) return;
+              setModalState(() => loadingDates = true);
+              try {
+                final details = await _selectedAddonsDetailed(addonQuantities);
+                final result = await _data.getAvailableDates(
+                  subscriptionId: subscriptionId,
+                  month: visibleMonth,
+                  orderId: (slot['orderId'] ?? slot['id']).toString(),
+                  newAddonsDetailed: details,
+                );
+                if (!context.mounted) return;
+                setModalState(() {
+                  availableDates = (result['dates'] as List? ?? const [])
+                      .map((item) => Map<String, dynamic>.from(item as Map))
+                      .toList();
+                });
+              } catch (error) {
+                if (context.mounted) setModalState(() => slotsError = error.toString());
+              } finally {
+                if (context.mounted) setModalState(() => loadingDates = false);
               }
-              setModalState(() {
-                loadingDates = true;
-                availableDates = <Map<String, dynamic>>[];
-                availableSlots = <Map<String, dynamic>>[];
-                selectedTime = null;
-                showDatePicker = true;
-              });
-              final result = await _data.getAvailableDates(
-                subscriptionId: subscriptionId,
-                month: visibleMonth,
-              );
-              final dates = (result['dates'] as List? ?? const [])
-                  .map((item) => Map<String, dynamic>.from(item as Map))
-                  .toList();
-              if (!context.mounted) {
-                return;
-              }
-              setModalState(() {
-                availableDates = editableDatesForMonth(dates);
-                loadingDates = false;
-              });
             }
 
             Future<void> loadSlots(DateTime date) async {
@@ -2929,6 +2876,11 @@ class _OrdersScreenState extends State<OrdersScreen>
                       ),
                       const SizedBox(height: 12),
                       if (showDatePicker) ...[
+                        BookingAvailabilityWatch(
+                          month: visibleMonth,
+                          busy: loadingDates || loadingSlots,
+                          refresh: loadDates,
+                        ),
                         if (loadingDates)
                           const Center(child: CircularProgressIndicator())
                         else if (availableDates.isEmpty)
@@ -2937,8 +2889,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                             style: TextStyle(
                                 color:
                                     DomlyPalette.foreground(DomlyColors.muted)),
-                          )
-                        else
+                          ),
+                        if (!loadingDates)
                           DecoratedBox(
                             decoration: BoxDecoration(
                               color: DomlyPalette.surface(
@@ -2954,14 +2906,17 @@ class _OrdersScreenState extends State<OrdersScreen>
                                   key: ValueKey(
                                     '${visibleMonth.year}-${visibleMonth.month}-${selectedDate?.toIso8601String() ?? ''}',
                                   ),
-                                  initialDate: selectedDate ?? initialMonth,
+                                  initialDate: null,
+                                  selectableDayPredicate: (day) => availableDates.any(
+                                    (entry) => entry['date'] == calendarDateKey(day),
+                                  ),
                                   firstDate: DateTime(
                                     DateTime.now().year,
                                     DateTime.now().month,
                                     DateTime.now().day,
                                   ),
-                                  lastDate: bookingCalendarEnd(DateTime.now()),
-                                  currentDate: DateTime.now(),
+                                  lastDate: bookingCalendarEnd,
+                                  currentDate: visibleMonth.year == DateTime.now().year && visibleMonth.month == DateTime.now().month ? DateTime.now() : visibleMonth,
                                   onDateChanged: (date) => loadSlots(date),
                                   onDisplayedMonthChanged: (month) {
                                     final normalized = DateTime(

@@ -1,3 +1,4 @@
+import '../../ui/booking_availability_watch.dart';
 import '../../utils/calendar_availability.dart';
 import '../../utils/booking_addon_data.dart';
 import '../../utils/booking_error_message.dart';
@@ -807,6 +808,11 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
                                           ),
                                         ),
                                       ),
+                                      BookingAvailabilityWatch(
+                                        month: _visibleMonth,
+                                        busy: _loadingDates || _loadingSlotsDateKey != null,
+                                        refresh: _loadAvailableDates,
+                                      ),
                                       AbsorbPointer(
                                         absorbing: _loadingSlotsDateKey != null || _loadingDates,
                                         child: Localizations.override(
@@ -820,7 +826,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
                                             initialDate: _initialCalendarDate(),
                                             selectableDayPredicate: (date) => _availableDateKeys.contains(_toDateKey(date)) || _selectedTimes.containsKey(_toDateKey(date)),
                                             firstDate: DateTime.now(),
-                                            lastDate: bookingCalendarEnd(DateTime.now()),
+                                            lastDate: bookingCalendarEnd,
                                             onDateChanged: (date) =>
                                                 _handleDateTap(
                                               date,
@@ -2480,7 +2486,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
 
   DateTime? _initialCalendarDate() {
     final floor = LaunchConfig.bookingFloor(DateTime.now());
-    final end = bookingCalendarEnd(DateTime.now());
+    final end = bookingCalendarEnd;
     final candidates = {..._availableDateKeys, ..._selectedTimes.keys}.toList()..sort();
     for (final key in candidates) {
       final date = DateTime.tryParse(key);

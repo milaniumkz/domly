@@ -39,7 +39,7 @@ import { customerMonthlyProgress,normalizeCustomerTierRules,customerTierDiscount
 import {addonBonusPercent,topUpPendingBonus} from '../../modules/bonusPolicy';
 import {idempotent,idempotentTransaction} from '../../common/idempotency';
 import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
-import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, fullSpecialCleaningDates, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
+import {bookingLimit,checkBookingLimit,validBookingDays,validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, fullSpecialCleaningDates, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
 import {revokeRealtimeSessions} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
 import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueGiftWhatsApp, queueAssistantMessage, acceptMoonChatEvent, verifyMoonChatWebhook, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
@@ -1688,7 +1688,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const deadline = paidMonthBoundary(now, Number(pkg.months));
     const localDeadline = new Date(deadline.getTime() + 5 * 3600000).toISOString();
     if(isSingleCleaning(pkg)){
-      const firstDate=earliestBookingDate(now.getTime()),lastDate=localDeadline.slice(0,10);
+      const limit=await readBookingLimit(deps.db,now.getTime());
+      const firstDate=earliestBookingDate(now.getTime()),lastDate=limit && limit<localDeadline.slice(0,10)?limit:localDeadline.slice(0,10);
       const date=typeof req.query.date==='string'?req.query.date:'';
       if(!date){ok(res,{firstDate,lastDate});return;}
       if(!isBookableDate(date,now.getTime()) || date>lastDate){ok(res,{firstDate,lastDate,startTimes:[]});return;}
@@ -1732,7 +1733,10 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       const selectedAt = Date.now();
       const booking = req.body.selectedBooking;
       if (!booking) throw new ApiError(400,'special_cleaning_booking_required','Выберите дату и время уборки перед оплатой. Если календарь не открылся, оформите заказ на domly.kz.');
-      if(reserveBeforePayment)validateBookingStart(booking?.date, booking?.startTime, selectedAt);
+      if(reserveBeforePayment){
+        validateBookingStart(booking?.date, booking?.startTime, selectedAt);
+        checkBookingLimit(booking.date,await readBookingLimit(deps.db,selectedAt));
+      }
       else validateSpecialCleaningBooking(booking?.date, booking?.startTime, selectedAt);
       selectedBooking = {date: String(booking.date), startTime: String(booking.startTime).slice(0,5), selectedAt};
       if (Date.parse(`${selectedBooking.date}T${selectedBooking.startTime}:00+05:00`) >=
@@ -1821,7 +1825,10 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const tariff = await purchaseTariff(deps.db,customerPackage?.id);
     const manualDispatch = isManuallyDispatchedCleaning(tariff);
     if (manualDispatch) validateSpecialCleaningBooking(req.body.date, req.body.startTime, selectedAt);
-    else validateBookingStart(req.body.date, req.body.startTime);
+    else {
+      validateBookingStart(req.body.date, req.body.startTime);
+      if(selectedAt===undefined)checkBookingLimit(req.body.date,await readBookingLimit(deps.db));
+    }
     if (!customerPackage || customerPackage.status !== (holdForPayment?'pending_payment':'active')) throw new ApiError(402, 'payment_required', 'Сначала подтвердите оплату пакета.');
     if (customerPackage.freeze_until && String(req.body.date) < String(customerPackage.freeze_until).slice(0,10)) throw new ApiError(409,'package_frozen','Пакет заморожен на выбранную дату.');
     if (customerPackage.available_cleanings <= 0) throw new ApiError(400, 'no_cleanings_left', 'В пакете не осталось доступных уборок.');
@@ -2431,7 +2438,10 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       const recordedException=Object.values(current.schedule_overrides??{}).some((approval:any)=>
         approval.date===String(date).slice(0,10) && String(approval.start).slice(0,5)===String(startTime).slice(0,5));
       if (manualDispatch) validateSpecialCleaningBooking(date, startTime);
-      else if(!recordedException)validateBookingStart(date, startTime);
+      else if(!recordedException){
+        validateBookingStart(date, startTime);
+        checkBookingLimit(String(date),await readBookingLimit(deps.db));
+      }
       if (current.customer_package_id) {
         await validatePackagePeriod(deps.db,current.customer_package_id,String(date),String(startTime),current.id);
         const pkg = (await tx.query('SELECT freeze_until::text AS freeze_until FROM customer_packages WHERE id=$1 FOR UPDATE',[current.customer_package_id])).rows[0];
@@ -2761,6 +2771,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       duration=await estimateCleaningDurationMinutes(deps.db,purchase.address_id,extra,tariff)+prepaidMinutes;
     }
     const manualDispatch = editedOrder?.manual_dispatch || isManuallyDispatchedCleaning(tariff);
+    const limit=bookingLimit(settings.bookingDaysAhead,now);
+    if(!manualDispatch && limit && date>limit)return [];
     if (manualDispatch && (date < earliestSpecialCleaningDate(now) || fullSpecialCleaningDates.includes(date))) return [];
     const intervals = (manualDispatch ? specialCleaningStartTimes : slots).filter((start: string) => {
       if (!manualDispatch && (!isBookableStart(date,start,now) || !fitsBookingHours(start,duration))) return false;
@@ -2787,6 +2799,19 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const available = counts.filter(slot => slot.cleanersCount > 0).map(slot => ({...slot, durationMinutes: duration}));
     return available;
   };
+  router.get('/scheduling/availability-revision',auth(),asyncHandler(async(req,res)=>{
+    const month=String(req.query.month??'');
+    if(!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month))throw new ApiError(400,'invalid_month','Неверный месяц.');
+    const {rows}=await deps.db.query(`
+      SELECT (SELECT string_agg(concat_ws('/',w.request_id,w.work_date,w.start_time,w.end_time),',' ORDER BY w.work_date,w.cleaner_id)
+        FROM cleaner_working_days w JOIN cleaner_work_schedule_requests r ON r.id=w.request_id
+        WHERE r.status='approved' AND w.work_date >= $1::date AND w.work_date < $1::date+INTERVAL '1 month') AS shifts,
+        (SELECT max(updated_at)::text FROM service_orders WHERE scheduled_date >= $1::date AND scheduled_date < $1::date+INTERVAL '1 month') AS orders,
+        (SELECT max(updated_at)::text FROM app_settings WHERE key IN ('bookingDaysAhead','slotStartTimes','minutesPerM2','baseCleaningMinutes')) AS settings,
+        (NOW() AT TIME ZONE 'Asia/Almaty')::date::text AS today`,[month+'-01']);
+    res.setHeader('Cache-Control','no-store');
+    ok(res,{revision:createHash('sha256').update(JSON.stringify(rows[0])).digest('hex')});
+  }));
   router.get('/scheduling/available-slots', auth(), asyncHandler(async(req,res)=>{ok(res,await availableSlots(req));}));
   router.use(adminCalendarRouter(deps.db,deps.notifications));
   router.use(adminPushCampaignRouter(deps.db));
@@ -4761,6 +4786,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.post('/admin/settings', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const changes=req.body.settings && typeof req.body.settings==='object' && !Array.isArray(req.body.settings)
       ? req.body.settings : {[req.body.key]:req.body.value};
+    if(Object.prototype.hasOwnProperty.call(changes,'bookingDaysAhead') && !validBookingDays(changes.bookingDaysAhead))
+      throw new ApiError(400,'invalid_booking_days','Укажите целое число дней от 0 до 3650.');
     if(Object.prototype.hasOwnProperty.call(changes,giftPolicyKey) && !validGiftPolicy(changes[giftPolicyKey]))
       throw new ApiError(400,'invalid_gift_policy','Проверьте условия сертификатов DomLY.');
     if (req.body.settings && typeof req.body.settings === 'object' && !Array.isArray(req.body.settings)) {
@@ -5692,6 +5719,11 @@ function addMinutes(time: string, minutes: number): string {
   const [h, m] = time.split(':').map(Number);
   const total = (h * 60 + m + minutes) % (24 * 60);
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+async function readBookingLimit(db: Pick<Database,'query'>, now=Date.now()) {
+  const result=await db.query("SELECT value FROM app_settings WHERE key='bookingDaysAhead'");
+  return bookingLimit(result.rows[0]?.value,now);
 }
 
 async function readAppSettings(db: Pick<Database, 'query'>): Promise<Record<string, any>> {

@@ -31,6 +31,5 @@ Future<List<Map<String, dynamic>>> loadAvailableCalendarDays(
   return results.whereType<Map<String, dynamic>>().toList();
 }
 
-/// Include the entire same month next year, even across December and leap days.
-DateTime bookingCalendarEnd(DateTime today) =>
-    DateTime(today.year + 1, today.month + 1, 0);
+/// Technical bound of YYYY-MM-DD. Only server-returned dates are selectable.
+final bookingCalendarEnd = DateTime(9999, 12, 31);
