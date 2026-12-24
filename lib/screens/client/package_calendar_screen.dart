@@ -820,7 +820,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
                                             initialDate: _initialCalendarDate(),
                                             selectableDayPredicate: (date) => _availableDateKeys.contains(_toDateKey(date)) || _selectedTimes.containsKey(_toDateKey(date)),
                                             firstDate: DateTime.now(),
-                                            lastDate: bookingCalendarEnd(DateTime.now()),
+                                            lastDate: bookingCalendarEnd,
                                             onDateChanged: (date) =>
                                                 _handleDateTap(
                                               date,
@@ -2480,7 +2480,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
 
   DateTime? _initialCalendarDate() {
     final floor = LaunchConfig.bookingFloor(DateTime.now());
-    final end = bookingCalendarEnd(DateTime.now());
+    final end = bookingCalendarEnd;
     final candidates = {..._availableDateKeys, ..._selectedTimes.keys}.toList()..sort();
     for (final key in candidates) {
       final date = DateTime.tryParse(key);

@@ -1,4 +1,4 @@
-import {isBookableDate, isBookableStart, validateBookingStart} from '../../modules/bookingValidation';
+import {checkBookingLimit,isBookableDate, isBookableStart, validateBookingStart} from '../../modules/bookingValidation';
 import {cleaningDurationMinutes} from '../../modules/cleaningDuration';
 import { UnitOfWork } from '../../domain/repositories/UnitOfWork';
 import { timeToMinutes } from '../../shared/Month';
@@ -19,6 +19,7 @@ export class CalendarBookingService {
   constructor(
     private readonly repo: CalendarRepository,
     private readonly uow: UnitOfWork,
+    private readonly getLimit: () => Promise<string | null> = async () => null,
   ) {}
 
   estimateCleaningDuration(area: number): number {
@@ -35,8 +36,10 @@ export class CalendarBookingService {
     const slots = await this.repo.getCleaningSlotsForMonth(start, end, apartment.district);
 
     const now = Date.now();
+    const limit = await this.getLimit();
     const grouped = new Map<string, number>();
     for (const slot of slots) {
+      if (limit && slot.date > limit) continue;
       if (!isBookableStart(slot.date,slot.startTime,now) || slot.isClosed || slot.availableCapacity <= 0 || closedDays.has(slot.date)) continue;
       grouped.set(slot.date, (grouped.get(slot.date) ?? 0) + 1);
     }
@@ -49,6 +52,8 @@ export class CalendarBookingService {
   async getAvailableTimeSlots(date: string, apartmentId: string): Promise<CleaningSlot[]> {
     const now = Date.now();
     if (!isBookableDate(date,now)) return [];
+    const limit = await this.getLimit();
+    if (limit && date > limit) return [];
     const apartment = await this.repo.getApartment(apartmentId);
     if (!apartment) throw new Error('Apartment not found');
     const durationHours = this.estimateCleaningDuration(apartment.area);
@@ -133,6 +138,7 @@ export class CalendarBookingService {
 
   async rescheduleCleaning(cleaningId: string, newDate: string, newTime: { startTime: string; endTime: string }) {
     validateBookingStart(newDate, newTime.startTime);
+    checkBookingLimit(newDate, await this.getLimit());
     const cleaning = await this.repo.getScheduledCleaning(cleaningId);
     if (!cleaning) throw new Error('Cleaning not found');
     const userPackage = await this.repo.getUserPackage(cleaning.userPackageId);

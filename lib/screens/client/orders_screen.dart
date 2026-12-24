@@ -2960,7 +2960,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                     DateTime.now().month,
                                     DateTime.now().day,
                                   ),
-                                  lastDate: bookingCalendarEnd(DateTime.now()),
+                                  lastDate: bookingCalendarEnd,
                                   currentDate: DateTime.now(),
                                   onDateChanged: (date) => loadSlots(date),
                                   onDisplayedMonthChanged: (month) {

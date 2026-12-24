@@ -10550,6 +10550,55 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     );
   }
 
+  Future<void> _editBookingDays(int current) async {
+    final form = GlobalKey<FormState>();
+    var days = current;
+    final result = await showDialog<int>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Запись на обычную уборку'.tr()),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: current.toString(),
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: 'На сколько дней вперёд'.tr(),
+              helperText: '0 — без общего ограничения. Срок пакета и график сохраняются.'.tr(),
+              helperMaxLines: 4,
+            ),
+            validator: (raw) {
+              final value = int.tryParse(raw?.trim() ?? '');
+              if (value == null || value < 0 || value > 3650) {
+                return 'Укажите целое число дней от 0 до 3650.'.tr();
+              }
+              days = value;
+              return null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: Text('Отмена'.tr())),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(dialog, days);
+            },
+            child: Text('Сохранить'.tr()),
+          ),
+        ],
+      ),
+    );
+    if (result == null || result == current || !mounted) return;
+    try {
+      await BackendApiService.instance.postMap('/admin/settings',
+          body: {'key': 'bookingDaysAhead', 'value': result});
+      BackendApiService.instance.dataRevision.value++;
+      if (mounted) setState(() {});
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
   Widget _policies() {
     return StreamBuilder<Map<String, dynamic>>(
       stream: _data.adminPoliciesStream(),
@@ -10558,6 +10607,15 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (snapshot.hasData)
+              ListTile(
+                title: Text('Запись на обычную уборку'.tr()),
+                subtitle: Text((data['bookingDaysAhead'] ?? 0) == 0
+                    ? 'Без общего ограничения'.tr()
+                    : "${'На сколько дней вперёд'.tr()} — ${data['bookingDaysAhead']}"),
+                trailing: const Icon(Icons.edit_calendar_outlined),
+                onTap: () => _editBookingDays(int.tryParse('${data['bookingDaysAhead']}') ?? 0),
+              ),
             const AdminGiftCertificatesSetting(),
             ListTile(
               title: Text('Сумма реферального бонуса'.tr()),

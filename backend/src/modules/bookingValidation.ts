@@ -100,3 +100,19 @@ export function validateSpecialCleaningBooking(date: unknown, time: unknown, now
       'Для специальной уборки выберите 09:00, 10:00, 11:00 или 12:00.');
   }
 }
+
+// Zero leaves the end date to package validity and actual shifts.
+export function validBookingDays(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 3650;
+}
+
+export function bookingLimit(days: unknown, now = Date.now()): string | null {
+  if (!validBookingDays(days) || !days) return null;
+  return earliestBookingDate(now + (days - 1) * 86400000);
+}
+
+export function checkBookingLimit(date: string, limit: string | null) {
+  if (limit && date > limit) {
+    throw new ApiError(409,'booking_too_far','Запись на эту дату ещё не открыта.');
+  }
+}

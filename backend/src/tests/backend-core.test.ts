@@ -2,7 +2,7 @@ import {dispatchInput} from '../modules/adminDispatch';
 import {durationAfterAddonChange} from '../modules/cleaningDuration';
 import {workingScheduleWeeks,normalizeWorkSchedule,workWeekDates} from '../modules/workingSchedule';
 import {cleaningDurationMinutes} from '../modules/cleaningDuration';
-import {fitsBookingHours,validateBookingHours} from '../modules/bookingValidation';
+import {bookingLimit,checkBookingLimit,validBookingDays,fitsBookingHours,validateBookingHours} from '../modules/bookingValidation';
 import { formatAddonRecord, formatServiceDescription } from '../modules/serviceDescription';
 import {gunzipSync} from 'node:zlib';
 import {PublicTextCatalog} from '../modules/publicTextCatalog';
@@ -1474,4 +1474,16 @@ test('only special cleanings on 26 December 2026 are fully booked', async () => 
   }
   validateBookingStart('2026-12-26','10:00',now);
   assert.equal(earliestSpecialCleaningDate(Date.parse('2026-12-24T10:00:00+05:00')),'2026-12-27');
+});
+
+test('booking horizon rolls at Kazakhstan midnight across New Year', () => {
+  const now = Date.parse('2026-12-31T18:59:59Z');
+  assert.equal(bookingLimit(undefined,now),null);
+  assert.equal(bookingLimit(0,now),null);
+  assert.equal(bookingLimit(1,now),'2027-01-01');
+  assert.equal(bookingLimit(1,now+1000),'2027-01-02');
+  assert.equal(bookingLimit(31,now),'2027-01-31');
+  checkBookingLimit('2027-01-31',bookingLimit(31,now));
+  assert.throws(()=>checkBookingLimit('2027-02-01',bookingLimit(31,now)));
+  for(const invalid of [-1,1.5,3651,null,'30'])assert.equal(validBookingDays(invalid),false);
 });
