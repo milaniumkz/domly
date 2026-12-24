@@ -455,6 +455,10 @@ export const openApiSpec = {
       },
     },
     '/preorders/{id}/cancel': { post: { ...secured('Отменить предварительную запись клиентом'), parameters: [path('id')] } },
+    '/scheduling/availability-revision': { get: {
+      ...secured('Версия графика и занятости для обновления календаря'),
+      parameters: [{ name: 'month', in: 'query', required: true, schema: { type: 'string', example: '2027-01' } }],
+    } },
     '/scheduling/available-slots': {
       get: {
         ...secured('Свободные слоты только при наличии доступной уборщицы'),
