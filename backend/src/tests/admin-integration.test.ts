@@ -974,9 +974,17 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(evening.status,200);
         assert.equal(evening.json.data.some((slot:any)=>slot.startTime==='18:00'),false);
         assert.ok(evening.json.data.some((slot:any)=>slot.startTime==='16:00'&&slot.endTime==='19:00'));
+        const revision=async()=>{
+          const result=await request('/scheduling/availability-revision?month=2039-02','GET',undefined,true);
+          assert.equal(result.status,200);
+          return result.json.data.revision;
+        };
+        const beforeShift=await revision();
+        assert.equal(await revision(),beforeShift);
         // A later approved shift can still take longer evening work.
         await approvedFixtureShift(cleaner,'2039-02-03','08:00','23:00');
         await approvedFixtureShift(cleaner,'2039-02-04','08:00','23:00');
+        assert.notEqual(await revision(),beforeShift);
         const longer=await request('/scheduling/available-slots?date=2039-02-03&durationMinutes=240');
         assert.equal(longer.status,200);
         assert.ok(longer.json.data.some((slot:any)=>slot.startTime==='16:00'&&slot.endTime==='20:00'));

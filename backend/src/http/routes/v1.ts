@@ -2799,6 +2799,19 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const available = counts.filter(slot => slot.cleanersCount > 0).map(slot => ({...slot, durationMinutes: duration}));
     return available;
   };
+  router.get('/scheduling/availability-revision',auth(),asyncHandler(async(req,res)=>{
+    const month=String(req.query.month??'');
+    if(!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month))throw new ApiError(400,'invalid_month','Неверный месяц.');
+    const {rows}=await deps.db.query(`
+      SELECT (SELECT string_agg(concat_ws('/',w.request_id,w.work_date,w.start_time,w.end_time),',' ORDER BY w.work_date,w.cleaner_id)
+        FROM cleaner_working_days w JOIN cleaner_work_schedule_requests r ON r.id=w.request_id
+        WHERE r.status='approved' AND w.work_date >= $1::date AND w.work_date < $1::date+INTERVAL '1 month') AS shifts,
+        (SELECT max(updated_at)::text FROM service_orders WHERE scheduled_date >= $1::date AND scheduled_date < $1::date+INTERVAL '1 month') AS orders,
+        (SELECT max(updated_at)::text FROM app_settings WHERE key IN ('bookingDaysAhead','slotStartTimes','minutesPerM2','baseCleaningMinutes')) AS settings,
+        (NOW() AT TIME ZONE 'Asia/Almaty')::date::text AS today`,[month+'-01']);
+    res.setHeader('Cache-Control','no-store');
+    ok(res,{revision:createHash('sha256').update(JSON.stringify(rows[0])).digest('hex')});
+  }));
   router.get('/scheduling/available-slots', auth(), asyncHandler(async(req,res)=>{ok(res,await availableSlots(req));}));
   router.use(adminCalendarRouter(deps.db,deps.notifications));
   router.use(adminPushCampaignRouter(deps.db));

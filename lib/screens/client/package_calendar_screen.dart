@@ -1,3 +1,4 @@
+import '../../ui/booking_availability_watch.dart';
 import '../../utils/calendar_availability.dart';
 import '../../utils/booking_addon_data.dart';
 import '../../utils/booking_error_message.dart';
@@ -806,6 +807,11 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
                                                 DomlyColors.muted),
                                           ),
                                         ),
+                                      ),
+                                      BookingAvailabilityWatch(
+                                        month: _visibleMonth,
+                                        busy: _loadingDates || _loadingSlotsDateKey != null,
+                                        refresh: _loadAvailableDates,
                                       ),
                                       AbsorbPointer(
                                         absorbing: _loadingSlotsDateKey != null || _loadingDates,

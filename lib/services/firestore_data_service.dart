@@ -10300,6 +10300,7 @@ class FirestoreDataService {
 
   Future<Map<String, dynamic>> getAvailableDates({
     required String subscriptionId,
+    String? orderId,
     required DateTime month,
     List<Map<String, dynamic>> newAddonsDetailed = const [],
   }) async {
@@ -10328,6 +10329,7 @@ class FirestoreDataService {
       return _debugAvailableDates(month);
     }
     return _getAvailableDatesDirect(
+      orderId: orderId,
       subscriptionId: subscriptionId,
       month: month,
       newAddonsDetailed: newAddonsDetailed,
@@ -10373,6 +10375,7 @@ class FirestoreDataService {
 
   Future<Map<String, dynamic>> _getAvailableDatesDirect({
     required String subscriptionId,
+    String? orderId,
     required DateTime month,
     List<Map<String, dynamic>> newAddonsDetailed = const [],
   }) async {
@@ -10391,6 +10394,7 @@ class FirestoreDataService {
     final bookedOrders = await BackendApiService.instance.getList('/orders');
     final bookedDateKeys = bookedOrders
         .where(_isActiveScheduleSlot)
+        .where((slot) => orderId == null || slot['id'].toString() != orderId)
         .where(
           (slot) =>
               (slot['customer_package_id'] ?? '').toString() == subscriptionId,
@@ -10413,6 +10417,7 @@ class FirestoreDataService {
     final dates = await loadAvailableCalendarDays(candidates,
         loadSlots: (dateKey) => _loadBackendAvailableSlots(
             dateKey: dateKey,
+            orderId: orderId,
             customerPackageId: subscriptionId,
             newAddonsDetailed: newAddonsDetailed,
             addressId: (subscription['addressId'] ?? '').toString()));
