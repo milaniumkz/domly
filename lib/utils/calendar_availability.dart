@@ -30,3 +30,6 @@ Future<List<Map<String, dynamic>>> loadAvailableCalendarDays(
   await Future.wait(List.generate(dates.length.clamp(0, 4), (_) => worker()));
   return results.whereType<Map<String, dynamic>>().toList();
 }
+
+/// Technical bound of YYYY-MM-DD. Only server-returned dates are selectable.
+final bookingCalendarEnd = DateTime(9999, 12, 31);

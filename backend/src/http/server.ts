@@ -1,3 +1,4 @@
+import {bookingLimit} from '../modules/bookingValidation';
 import {healthHandler} from './health';
 import {telemetryRouter} from '../technical/telemetry';
 import {technicalRouter} from '../technical/router';
@@ -46,7 +47,8 @@ const calendarRepository = new PostgresCalendarRepository(db);
 const customPackageRepository = new PostgresCustomPackageRepository(db);
 
 const schedulerService = new SchedulerService(cleanerRepository, orderRepository, assignmentRepository, db, logger);
-const calendarService = new CalendarBookingService(calendarRepository, db);
+const calendarService = new CalendarBookingService(calendarRepository, db, async () =>
+  bookingLimit((await db.query("SELECT value FROM app_settings WHERE key='bookingDaysAhead'")).rows[0]?.value));
 const customPackageService = new CustomPackageService(customPackageRepository, new PricingEngine(), db);
 
 const app = express();

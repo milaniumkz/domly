@@ -1,3 +1,4 @@
+import {earliestSpecialCleaningDate,fullSpecialCleaningDates} from '../modules/bookingValidation';
 import {dispatchWeek} from '../modules/adminDispatch';
 import {freezePackage} from '../modules/packageFreeze';
 import {refreshPackageUsage,processPackageUsageForPackage,validatePackagePeriod} from '../modules/packageUsage';
@@ -973,9 +974,17 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(evening.status,200);
         assert.equal(evening.json.data.some((slot:any)=>slot.startTime==='18:00'),false);
         assert.ok(evening.json.data.some((slot:any)=>slot.startTime==='16:00'&&slot.endTime==='19:00'));
+        const revision=async()=>{
+          const result=await request('/scheduling/availability-revision?month=2039-02','GET',undefined,true);
+          assert.equal(result.status,200);
+          return result.json.data.revision;
+        };
+        const beforeShift=await revision();
+        assert.equal(await revision(),beforeShift);
         // A later approved shift can still take longer evening work.
         await approvedFixtureShift(cleaner,'2039-02-03','08:00','23:00');
         await approvedFixtureShift(cleaner,'2039-02-04','08:00','23:00');
+        assert.notEqual(await revision(),beforeShift);
         const longer=await request('/scheduling/available-slots?date=2039-02-03&durationMinutes=240');
         assert.equal(longer.status,200);
         assert.ok(longer.json.data.some((slot:any)=>slot.startTime==='16:00'&&slot.endTime==='20:00'));
@@ -2419,22 +2428,22 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house,area) VALUES($1,$2,'Астана','Timing','1',20)",[address,customer]);
         await db.query("INSERT INTO customer_packages(id,customer_id,package_id,address_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,$4,1,1,'active')",[purchase,customer,pkg,address]);
         const tomorrow=new Date(Date.now()+29*3600000).toISOString().slice(0,10);
-        const dayAfterTomorrow=new Date(Date.now()+53*3600000).toISOString().slice(0,10);
+        const firstOpenDay=earliestSpecialCleaningDate();
         const slotsPath=(date:string)=>'/scheduling/available-slots?date='+date+'&customerPackageId='+purchase;
         const booking=(date:string,startTime:string)=>request('/orders','POST',{customerPackageId:purchase,date,startTime},true);
 
         const early=await booking(tomorrow,'09:00');
         assert.equal(early.status,400,JSON.stringify(early.json));
-        assert.equal(early.json.code,'special_cleaning_from_day_after_tomorrow');
+        assert.equal(early.json.code,fullSpecialCleaningDates.includes(tomorrow)?'special_cleaning_fully_booked':'special_cleaning_from_day_after_tomorrow');
         const tomorrowSlots=await request(slotsPath(tomorrow),'GET',undefined,true);
         assert.equal(tomorrowSlots.status,200);
         assert.deepEqual(tomorrowSlots.json.data,[]);
-        const available=await request(slotsPath(dayAfterTomorrow),'GET',undefined,true);
+        const available=await request(slotsPath(firstOpenDay),'GET',undefined,true);
         assert.equal(available.status,200,JSON.stringify(available.json));
         assert.deepEqual(available.json.data.map((slot:any)=>slot.startTime),['09:00','10:00','11:00','12:00']);
         assert.ok(available.json.data.every((slot:any)=>slot.manualDispatch===true));
 
-        const late=await booking(dayAfterTomorrow,'13:00');
+        const late=await booking(firstOpenDay,'13:00');
         assert.equal(late.status,400,JSON.stringify(late.json));
         assert.equal(late.json.code,'special_cleaning_start_time');
         const quote=await request('/packages/quote','POST',{packageId:pkg,area:20},true);
@@ -2442,7 +2451,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(quote.json.data.monthlyPrice,17000);
         if(systemKey==='post_renovation')assert.equal(quote.json.data.estimatedDurationMinutes,500);
 
-        const booked=await booking(dayAfterTomorrow,'09:00');
+        const booked=await booking(firstOpenDay,'09:00');
         assert.equal(booked.status,201,JSON.stringify(booked.json));
         const {order,offer}=booked.json.data;
         visit=order.id;
@@ -2460,7 +2469,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
 
         const movedEarly=await request('/orders/'+visit+'/reschedule','POST',{date:tomorrow,startTime:'12:00'},true);
         assert.equal(movedEarly.json.code,'special_cleaning_from_day_after_tomorrow');
-        const moved=await request('/orders/'+visit+'/reschedule','POST',{date:dayAfterTomorrow,startTime:'12:00'},true);
+        const moved=await request('/orders/'+visit+'/reschedule','POST',{date:firstOpenDay,startTime:'12:00'},true);
         assert.equal(moved.status,200,JSON.stringify(moved.json));
         assert.equal(moved.json.data.start_time,'12:00:00');
       }finally{
