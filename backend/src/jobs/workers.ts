@@ -121,9 +121,14 @@ workers.push(new Worker('maintenance', async (job) => {
     )).rows[0]?.count ?? '0';
     const sessions = (await db.query<{ count: string }>(
       `WITH deleted AS (
-         DELETE FROM refresh_sessions
-         WHERE expires_at < NOW() - INTERVAL '30 days'
-            OR revoked_at < NOW() - INTERVAL '30 days'
+         DELETE FROM refresh_sessions old
+         WHERE (old.expires_at < NOW() - INTERVAL '30 days'
+            OR old.revoked_at < NOW() - INTERVAL '30 days')
+           AND NOT (old.rotation_request_hash IS NOT NULL AND EXISTS(
+             SELECT 1 FROM refresh_sessions successor
+             WHERE successor.id=old.rotation_next_id AND successor.user_id=old.user_id
+               AND successor.family_id=old.family_id AND successor.revoked_at IS NULL AND successor.expires_at>NOW()
+           ))
          RETURNING id
        )
        SELECT COUNT(*)::text AS count FROM deleted`,

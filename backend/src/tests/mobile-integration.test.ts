@@ -919,3 +919,64 @@ test('addon edit checkout persists, coalesces, recovers Kaspi once and keeps exp
   await db.query('DELETE FROM payments WHERE customer_id=$1',[user]);await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[[order,other,separate]]);await db.query('DELETE FROM app_users WHERE id=$1',[user]);await db.query('DELETE FROM catalog_addons WHERE id=$1',[addon]);await db.close();
  }
 });
+
+test('persistent mobile sessions recover lost rotation responses, survive idle time and revoke only their family',
+ {skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL}, async()=>{
+  const {buildV1Router}=await import('../http/routes/v1');
+  const {AuthService,hashToken}=await import('../modules/domainServices');
+  const {signRefreshToken,verifyRefreshToken}=await import('../common/auth');
+  const {randomBytes}=await import('node:crypto');
+  const db=new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
+  configureAuthDatabase(db);
+  const customer=randomUUID(),family=randomUUID(),otherFamily=randomUUID(),legacyId=randomUUID();
+  const app=express();
+  app.use(express.json(),buildV1Router({db,authService:new AuthService(db,{} as any)} as any),errorHandler);
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise<void>(resolve=>server.once('listening',resolve));
+  const base='http://127.0.0.1:'+(server.address() as AddressInfo).port;
+  const secret=()=>randomBytes(32).toString('base64url');
+  const request=async(path:string,body?:object,token?:string)=>{
+    const response=await fetch(base+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
+    return {status:response.status,data:(await response.json() as any).data};
+  };
+  const user={id:customer,role:'customer' as const,phone:'session-fixture-'+customer,authVersion:0};
+  const seeded=async(id:string,persistent:boolean)=>{
+    const token=signRefreshToken({...user,sessionId:id,...(persistent?{sessionFamilyId:id}:{})},persistent?Math.floor(Date.now()/1000)-366*86400:undefined);
+    await db.query(`INSERT INTO refresh_sessions(id,user_id,token_hash,expires_at,family_id)
+      VALUES($1,$2,$3,CASE WHEN $4::uuid IS NULL THEN NOW()+INTERVAL '30 days' ELSE 'infinity'::timestamptz END,$4)`,[id,customer,hashToken(token),persistent?id:null]);
+    return token;
+  };
+  try {
+    await db.query("INSERT INTO app_users(id,phone,role,status) VALUES($1,$2,'customer','approved')",[customer,user.phone]);
+    const oldest=await seeded(family,true),other=await seeded(otherFamily,true),legacy=await seeded(legacyId,false);
+    const input={refreshToken:oldest,rotationRequestId:secret(),persistentSession:true};
+    const replies=await Promise.all(Array.from({length:5},()=>request('/auth/refresh',input)));
+    assert.ok(replies.every(r=>r.status===200),'same request recovers concurrent/lost replies');
+    const next=replies[0].data;
+    assert.ok(replies.every(r=>r.data.refreshToken===next.refreshToken));
+    assert.notEqual(next.refreshToken,oldest);
+    assert.equal(verifyRefreshToken(next.refreshToken).sessionFamilyId,family);
+    assert.equal((await request('/me',undefined,next.accessToken)).status,200);
+    assert.equal((await request('/auth/refresh',{...input,rotationRequestId:secret()})).status,401);
+    assert.equal((await request('/auth/refresh',{refreshToken:oldest})).status,401);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM refresh_sessions WHERE user_id=$1 AND family_id=$2 AND revoked_at IS NULL AND expires_at='infinity'",[customer,family])).rows[0].n,1);
+
+    // Upgrade old, still-valid token; later expired predecessor cannot be used
+    // as a fresh refresh, only to recover an already committed same request.
+    const upgraded=await request('/auth/refresh',{refreshToken:legacy,rotationRequestId:secret(),persistentSession:true});
+    assert.equal(upgraded.status,200);assert.equal(verifyRefreshToken(upgraded.data.refreshToken).sessionFamilyId,legacyId);
+    const oldTokenProof={userId:customer,sessionRevocationToken:hashToken(oldest)};
+    assert.equal((await request('/auth/session/revoke',oldTokenProof)).status,200);
+    assert.equal((await request('/auth/session/revoke',oldTokenProof)).status,200);
+    assert.equal((await request('/me',undefined,next.accessToken)).status,401);
+    assert.equal((await request('/auth/refresh',input)).status,401);
+    assert.equal((await request('/auth/refresh',{refreshToken:next.refreshToken,rotationRequestId:secret()})).status,401);
+    assert.equal((await request('/auth/refresh',{refreshToken:other,rotationRequestId:secret()})).status,200);
+    await db.query("UPDATE app_users SET status='blocked',auth_version=auth_version+1 WHERE id=$1",[customer]);
+    assert.equal((await request('/auth/refresh',{refreshToken:upgraded.data.refreshToken,rotationRequestId:secret()})).status,401);
+    assert.equal((await request('/me',undefined,upgraded.data.accessToken)).status,401);
+  } finally {
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    await db.query('DELETE FROM app_users WHERE id=$1',[customer]);await db.close();configureAuthDatabase(null);
+  }
+});

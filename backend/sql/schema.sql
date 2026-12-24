@@ -337,6 +337,15 @@ CREATE TABLE IF NOT EXISTS refresh_sessions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Mobile session rotation uses a stable family; recover a lost response only
+-- with the same previous credential and a random request secret.
+ALTER TABLE refresh_sessions ADD COLUMN IF NOT EXISTS family_id UUID;
+ALTER TABLE refresh_sessions ADD COLUMN IF NOT EXISTS rotation_request_hash TEXT;
+ALTER TABLE refresh_sessions ADD COLUMN IF NOT EXISTS rotation_next_id UUID;
+ALTER TABLE refresh_sessions ADD COLUMN IF NOT EXISTS rotation_issued_at BIGINT;
+CREATE INDEX IF NOT EXISTS refresh_sessions_active_family ON refresh_sessions(user_id,family_id) WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS refresh_sessions_token_lookup ON refresh_sessions(user_id,token_hash);
+
 CREATE TABLE IF NOT EXISTS device_tokens (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,

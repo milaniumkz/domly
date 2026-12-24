@@ -40,7 +40,7 @@ import {addonBonusPercent,topUpPendingBonus} from '../../modules/bonusPolicy';
 import {idempotent,idempotentTransaction} from '../../common/idempotency';
 import {ensureChecklistReport,saveChecklist} from '../../modules/checklists';
 import {validateBookingStart, fitsBookingHours, validateBookingHours, isBookableDate, isBookableStart, earliestBookingDate, earliestSpecialCleaningDate, fullSpecialCleaningDates, specialCleaningStartTimes, validateSpecialCleaningBooking} from '../../modules/bookingValidation';
-import {revokeRealtimeSessions} from '../../realtime/sse';
+import {revokeRealtimeSessions,revokeRealtimeSessionFamily} from '../../realtime/sse';
 import {inspectUpload,registerUploadedFile} from '../../technical/files';
 import {ensureGuestSession, guestSession, bindGuestSession, matchMoonPaymentStatus, ensureAssistantChat, queueMoonInvoice, queueGiftWhatsApp, queueAssistantMessage, acceptMoonChatEvent, verifyMoonChatWebhook, verifyMoonToken, moonAiReady} from '../../modules/moonAi';
 import {validatePromotionBody} from '../../modules/promotionValidation';
@@ -61,7 +61,8 @@ import fs from 'fs/promises';
 import multer from 'multer';
 import path from 'path';
 import { ok, asyncHandler, ApiError } from '../../common/api';
-import { auth, signAccessToken, signRefreshToken, verifyRefreshToken } from '../../common/auth';
+import { auth } from '../../common/auth';
+import { rotateRefreshSession, revokeSessionByProof } from '../../modules/refreshSession';
 import { otpDeliveryReady, env, validateEnvConfig } from '../../common/env';
 import { pageParams, first } from '../../common/sql';
 import { Database } from '../../infrastructure/db/Database';
@@ -551,7 +552,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   }));
 
   router.post('/auth/otp/verify', asyncHandler(async (req, res) => {
-    const result = await deps.authService.verifyOtp(String(req.body.phone ?? ''), String(req.body.code ?? ''), req.body.role ?? 'customer');
+    const result = await deps.authService.verifyOtp(String(req.body.phone ?? ''), String(req.body.code ?? ''), req.body.role ?? 'customer',req.body.persistentSession===true);
     if ((result as any).isNew) {
       await deps.notifications.createAdminEvent({
         event: (result.user as any).role === 'cleaner' ? 'new_cleaner' : 'new_user',
@@ -566,7 +567,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   }));
 
   router.post('/auth/password/login', asyncHandler(async (req, res) => {
-    ok(res, await deps.authService.loginWithPassword(String(req.body.phone ?? ''), String(req.body.password ?? '')));
+    ok(res, await deps.authService.loginWithPassword(String(req.body.phone ?? ''), String(req.body.password ?? ''),req.body.persistentSession===true));
   }));
 
   router.post('/auth/password/change',auth(),asyncHandler(async(req,res)=>{
@@ -583,40 +584,26 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   }));
 
   router.post('/auth/refresh', asyncHandler(async (req, res) => {
-    const refreshToken = String(req.body.refreshToken ?? '');
-    if (!refreshToken) throw new ApiError(401, 'unauthorized', 'Войдите в аккаунт заново.');
-    const user = verifyRefreshToken(refreshToken);
-    const account=(await deps.db.query('SELECT role,status,deleted_at,auth_version,password_change_required FROM app_users WHERE id=$1',[user.id])).rows[0];
-    if(!account||account.deleted_at||account.status==='blocked'||account.role!==user.role||Number(account.auth_version)!==Number(user.authVersion??0))throw new ApiError(401,'unauthorized','Сессия завершена.');
-    user.authVersion=account.auth_version;user.passwordChangeRequired=account.password_change_required;
-    user.sessionId=crypto.randomUUID();
-    const nextRefreshToken = signRefreshToken(user);
-    const accessToken = signAccessToken(user);
-    await deps.db.transaction(async (tx) => {
-      const session = first((await tx.query(
-        `SELECT id FROM refresh_sessions
-         WHERE user_id=$1 AND token_hash=$2 AND revoked_at IS NULL AND expires_at > NOW()
-         FOR UPDATE`,
-        [user.id, hashToken(refreshToken)],
-      )).rows);
-      if (!session) throw new ApiError(401, 'unauthorized', 'Сессия истекла. Войдите заново.');
-      await tx.query(`UPDATE refresh_sessions SET revoked_at=NOW() WHERE id=$1`, [(session as any).id]);
-      await tx.query(
-        `INSERT INTO refresh_sessions (user_id, token_hash, expires_at,id)
-         VALUES ($1,$2,NOW() + ($3 || ' seconds')::interval,$4)`,
-        [user.id, hashToken(nextRefreshToken), env.jwtRefreshTtlSeconds,user.sessionId],
-      );
-    });
-    ok(res, { accessToken, refreshToken: nextRefreshToken, user });
+    ok(res, await rotateRefreshSession(deps.db,req.body));
+  }));
+
+  router.post('/auth/session/revoke', asyncHandler(async(req,res)=>{
+    const result=await revokeSessionByProof(deps.db,req.body);
+    if(result.familyId)revokeRealtimeSessionFamily(String(req.body.userId),result.familyId);
+    ok(res,{loggedOut:true});
   }));
 
   router.post('/auth/logout', auth(), asyncHandler(async (req, res) => {
-    ok(res, await deps.authService.logout({
+    const result=await deps.authService.logout({
       userId: req.user!.id,
+      sessionFamilyId: req.user!.sessionFamilyId,
       refreshToken: req.body.refreshToken ? String(req.body.refreshToken) : null,
       allDevices: req.body.allDevices === true,
       deviceToken: req.body.deviceToken ? String(req.body.deviceToken) : null,
-    }));
+    });
+    if(req.body.allDevices===true)revokeRealtimeSessions(req.user!.id);
+    else if(req.user!.sessionFamilyId)revokeRealtimeSessionFamily(req.user!.id,req.user!.sessionFamilyId);
+    ok(res,result);
   }));
 
   router.get('/me', auth(), asyncHandler(async (req, res) => {

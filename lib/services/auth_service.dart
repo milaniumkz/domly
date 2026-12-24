@@ -149,7 +149,10 @@ class AuthService {
     }
 
     try {
-      final data = await BackendApiService.instance.sendOtp(phone, role: _config.flavor == AppFlavor.pro ? 'cleaner' : 'customer');
+      final data = await BackendApiService.instance.sendOtp(
+        phone,
+        role: _config.flavor == AppFlavor.pro ? 'cleaner' : 'customer',
+      );
       return OtpRequestResult(
         codeSent: data['codeSent'] != false,
         fallbackCode: data['fallbackCode']?.toString(),
@@ -221,9 +224,9 @@ class AuthService {
       await _persistAuthenticatedSession(true, uid: session.userId);
       _setRestoredSessionUid(session.userId);
     } catch (_) {
-      await SessionStore().clearBackendSession();
-      await _persistAuthenticatedSession(false);
-      _setRestoredSessionUid(null);
+      final current = await SessionStore().backendSession();
+      await _persistAuthenticatedSession(current != null, uid: current?.userId);
+      _setRestoredSessionUid(current?.userId);
     }
   }
 
@@ -391,23 +394,9 @@ class AuthController extends ChangeNotifier {
       return;
     }
 
-    try {
-      final persistedSession =
-          await AuthService.hasPersistedAuthenticatedSession();
-      _restoredSessionUid = persistedSession
-          ? await AuthService.persistedAuthenticatedSessionUid()
-          : null;
-      AuthService._setRestoredSessionUid(_restoredSessionUid);
-      if (_restoredSessionUid != null) {
-        await _authService.restoreAuthenticatedSession(_restoredSessionUid!);
-        final session = await SessionStore().backendSession();
-        _restoredSessionUid = session?.userId ?? _restoredSessionUid;
-        _restoredSessionRole = session?.role;
-      }
-      await _syncUser(null, keepRestoredSession: persistedSession);
-    } catch (_) {
-      await _syncUser(null, keepRestoredSession: _restoredSessionUid != null);
-    }
+    // A saved UID without a backend credential cannot authenticate.
+    await AuthService._persistAuthenticatedSession(false);
+    await _syncUser(null);
   }
 
   Future<void> refresh() =>

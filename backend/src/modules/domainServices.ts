@@ -55,7 +55,7 @@ export class AuthService {
       ...(env.otpShowCode && mayShowCode ? {fallbackCode: code} : {}) };
   }
 
-  async verifyOtp(phone: string, code: string, role: AuthUser['role'] = 'customer') {
+  async verifyOtp(phone: string, code: string, role: AuthUser['role'] = 'customer', persistentSession = false) {
     if (!['customer','cleaner'].includes(role)) throw new ApiError(400, 'invalid_role', 'Недопустимый тип аккаунта.');
     const normalized = normalizePhone(phone);
     const otp = first<{ id: string; code_hash: string }>((await this.db.query(
@@ -86,11 +86,12 @@ export class AuthService {
     )).rows);
     if (!user) throw new ApiError(500, 'auth_failed', 'Не удалось войти. Попробуйте позже.');
     user.sessionId=crypto.randomUUID();
+    if(persistentSession) user.sessionFamilyId=user.sessionId;
     const refreshToken = signRefreshToken(user);
     await this.db.query(
-      `INSERT INTO refresh_sessions (user_id, token_hash, expires_at,id)
-       VALUES ($1,$2,NOW() + ($3 || ' seconds')::interval,$4)`,
-      [user.id, hashToken(refreshToken), env.jwtRefreshTtlSeconds,user.sessionId],
+      `INSERT INTO refresh_sessions (user_id, token_hash, expires_at,id,family_id)
+       VALUES ($1,$2,CASE WHEN $5::uuid IS NOT NULL THEN 'infinity'::timestamptz ELSE NOW() + ($3 || ' seconds')::interval END,$4,$5)`,
+      [user.id, hashToken(refreshToken), env.jwtRefreshTtlSeconds,user.sessionId,user.sessionFamilyId??null],
     );
     if(user.role==='customer') {
       await issueNewYearGiftForSignup(this.db,user.id);
@@ -99,12 +100,12 @@ export class AuthService {
     return { user, accessToken: signAccessToken(user), refreshToken, isNew: !existingUser };
   }
 
-  async loginWithPassword(phone: string, password: string) {
+  async loginWithPassword(phone: string, password: string, persistentSession = false) {
     const normalized = normalizePhone(phone);
     const candidates = (await this.db.query<AuthUser & { password_hash: string | null; status: string }>(
       `SELECT id, role, phone, password_hash, status, auth_version AS "authVersion", password_change_required AS "passwordChangeRequired"
        FROM app_users
-       WHERE phone=$1 AND role IN ('admin','superadmin','cleaner')`,
+       WHERE phone=$1 AND deleted_at IS NULL AND role IN ('admin','superadmin','cleaner')`,
       [normalized],
     )).rows;
     // Never select an arbitrary profile when multiple password accounts share a phone.
@@ -118,29 +119,31 @@ export class AuthService {
     }
     if (user.status === 'blocked') throw new ApiError(403, 'blocked', 'Аккаунт заблокирован.');
     const authUser: AuthUser = { sessionId:crypto.randomUUID(), id: user.id, role: user.role, phone: user.phone, authVersion:user.authVersion, passwordChangeRequired:user.passwordChangeRequired };
+    if(persistentSession && authUser.role==='cleaner')authUser.sessionFamilyId=authUser.sessionId;
     const refreshToken = signRefreshToken(authUser);
     await this.db.query(
-      `INSERT INTO refresh_sessions (user_id, token_hash, expires_at,id)
-       VALUES ($1,$2,NOW() + ($3 || ' seconds')::interval,$4)`,
-      [user.id, hashToken(refreshToken), env.jwtRefreshTtlSeconds,authUser.sessionId],
+      `INSERT INTO refresh_sessions (user_id, token_hash, expires_at,id,family_id)
+       VALUES ($1,$2,CASE WHEN $5::uuid IS NOT NULL THEN 'infinity'::timestamptz ELSE NOW() + ($3 || ' seconds')::interval END,$4,$5)`,
+      [user.id, hashToken(refreshToken), env.jwtRefreshTtlSeconds,authUser.sessionId,authUser.sessionFamilyId??null],
     );
     return { user: authUser, accessToken: signAccessToken(authUser), refreshToken };
   }
 
-  async logout(input: { userId: string; refreshToken?: string | null; allDevices?: boolean; deviceToken?: string | null }) {
-    if (input.refreshToken) {
-      await this.db.query(
-        `UPDATE refresh_sessions SET revoked_at=NOW()
-         WHERE user_id=$1 AND token_hash=$2 AND revoked_at IS NULL`,
-        [input.userId, hashToken(input.refreshToken)],
-      );
-    } else if (input.allDevices === true) {
-      await this.db.query(
-        `UPDATE refresh_sessions SET revoked_at=NOW()
-         WHERE user_id=$1 AND revoked_at IS NULL`,
-        [input.userId],
-      );
-    }
+  async logout(input: { userId: string; refreshToken?: string | null; allDevices?: boolean; deviceToken?: string | null; sessionFamilyId?: string }) {
+    // Account lock orders logout with refresh and security revocation. A late
+    // logout using the predecessor credential still revokes its active child.
+    await this.db.transaction(async tx=>{
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[input.userId]);
+      if (input.allDevices === true) {
+        await tx.query(`UPDATE refresh_sessions SET revoked_at=NOW()
+          WHERE user_id=$1 AND revoked_at IS NULL`,[input.userId]);
+      } else if (input.refreshToken || input.sessionFamilyId) {
+        await tx.query(`UPDATE refresh_sessions SET revoked_at=NOW()
+          WHERE user_id=$1 AND revoked_at IS NULL AND (token_hash=$2 OR family_id=$3::uuid
+            OR family_id IN (SELECT COALESCE(family_id,id) FROM refresh_sessions WHERE user_id=$1 AND token_hash=$2))`,
+          [input.userId,input.refreshToken?hashToken(input.refreshToken):null,input.sessionFamilyId??null]);
+      }
+    });
     if (input.deviceToken) {
       await this.db.query(
         `UPDATE device_tokens SET enabled=FALSE, registration_revoked_at=NOW(),registration_version=registration_version+1, updated_at=NOW()

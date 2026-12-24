@@ -29,3 +29,19 @@ test('request identity reuse is isolated by request, token and database and retr
   fail=false;await requestIdentity(retry,db,token);assert.equal(calls,6);
   await assert.rejects(requestIdentity(req,db,'invalid'));assert.equal(calls,6);
 });
+
+test('only mobile session-family refresh is non-expiring, access and admin remain bounded',()=>{
+  const family='00000000-0000-4000-8000-000000000002';
+  const mobile={...user,sessionId:family,sessionFamilyId:family};
+  const longAgo=Math.floor(Date.now()/1000)-366*86400;
+  const refresh=signRefreshToken(mobile,longAgo);
+  const decoded=jwt.decode(refresh) as jwt.JwtPayload;
+  assert.equal(decoded.exp,undefined);
+  assert.equal(decoded.iat,longAgo);
+  assert.equal(verifyRefreshToken(refresh).sessionFamilyId,family);
+  assert.equal(signRefreshToken(mobile,longAgo),refresh,'exact recovery token');
+  assert.ok((jwt.decode(signAccessToken(mobile)) as jwt.JwtPayload).exp);
+  const admin={...mobile,role:'admin' as const};
+  assert.ok((jwt.decode(signRefreshToken(admin)) as jwt.JwtPayload).exp);
+  assert.throws(()=>verifyRefreshToken(jwt.sign(user,env.jwtRefreshSecret)));
+});

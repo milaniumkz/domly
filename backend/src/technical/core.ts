@@ -12,7 +12,7 @@ export const randomToken=()=>randomBytes(32).toString('base64url');
 export const canonical=(v:any):string=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>(a<b?-1:a>b?1:0))):x);
 export function seal(value:any){if(!secretKey())return null;return createHmac('sha256',secretKey()).update(canonical(value)).digest('hex');}
 export function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
-const secrets=/password|passwd|парол|token|secret|cookie|authorization|credential|signature|private.?key|api.?key|otp|cvv|cvc|(^|_)pin($|_)/i;
+const secrets=/password|passwd|парол|token|secret|cookie|authorization|credential|rotationRequestId|signature|private.?key|api.?key|otp|cvv|cvc|(^|_)pin($|_)/i;
 const privateFields=/phone|телефон|email|name|address|street|house|apartment|user_name|user_agent|entrance|floor|intercom|access_comment|label|^text$|comment|hypothesis|confirmed_cause|device|ip$|gps|location|latitude|longitude|position/i;
 export function safeText(v:unknown,max=500):string {
  return String(v??'').replace(/Bearer\s+\S+/gi,'Bearer [скрыто]').replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,'[токен скрыт]')
