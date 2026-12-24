@@ -3,7 +3,7 @@ import IORedis from 'ioredis';
 import { auth } from '../common/auth';
 
 const realtimeChannel = 'domly:realtime';
-const clients = new Set<{ userId: string; write: (payload: string) => void; close: () => void }>();
+const clients = new Set<{ userId: string; familyId?:string; write: (payload: string) => void; close: () => void }>();
 let publisher: IORedis | null = null;
 let subscriber: IORedis | null = null;
 
@@ -18,6 +18,7 @@ export function buildRealtimeRouter(): Router {
     });
     const client = {
       userId: req.user!.id,
+      familyId: req.user!.sessionFamilyId,
       close: () => res.end(),
       write: (payload: string) => res.write(`event: message\ndata: ${payload}\n\n`),
     };
@@ -42,7 +43,8 @@ function emitToUsers(userIds: string[], event: unknown): void {
   const recipients = new Set(userIds);
   const payload = JSON.stringify(event);
   for (const client of clients) {
-    if (recipients.has(client.userId)) {
+    const revokedFamily=(event as {sessionFamilyId?:string}|null)?.sessionFamilyId;
+    if (recipients.has(client.userId) && (!revokedFamily||client.familyId===revokedFamily)) {
       client.write(payload);
       if ((event as {type?:string} | null)?.type === 'auth.revoked') { clients.delete(client); client.close(); }
     }
@@ -54,6 +56,12 @@ export function revokeRealtimeSessions(userId: string): void {
   emitToUser(userId, event);
   // Do not hold a support operation open during a Redis outage.
   if (publisher) void publishToUser(userId, event).catch(() => undefined);
+}
+
+export function revokeRealtimeSessionFamily(userId:string,sessionFamilyId:string):void {
+  const event={type:'auth.revoked',sessionFamilyId};
+  emitToUser(userId,event);
+  if(publisher)void publishToUser(userId,event).catch(()=>undefined);
 }
 
 export function configureRealtimeBus(redisUrl: string): void {

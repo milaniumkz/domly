@@ -163,7 +163,7 @@ export function technicalRouter(db:Database,storage:StorageService,redis?:{ping:
  router.get('/api/users/:id',required('events.read'),asyncHandler(async(req,res)=>{
   const op=opFor(res),userId=id(req.params.id);scope(op,userId);
   const row=(await db.query('SELECT id,full_name,phone,role,status,last_login_at,created_at,password_change_required,auth_version FROM app_users WHERE id=$1',[userId])).rows[0];if(!row)throw new ApiError(404,'not_found','Пользователь не найден.');
-  const sessions=(await db.query('SELECT id,created_at,expires_at,revoked_at,ip,user_agent FROM refresh_sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[userId])).rows;
+  const sessions=(await db.query('SELECT id,created_at,expires_at::text AS expires_at,revoked_at,ip,user_agent FROM refresh_sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[userId])).rows;
   ok(res,present({user:row,sessions,passwordLoginApplicable:['admin','superadmin'].includes(row.role),identityNote:'Неудачная попытка входа указывает целевой аккаунт, а не доказанную личность исполнителя.'},op));
  }));
  router.post('/api/users/:id/operation',required('users.manage'),asyncHandler(async(req,res)=>{

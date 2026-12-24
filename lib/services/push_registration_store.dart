@@ -11,7 +11,9 @@ Future<String> currentPushInstallationId() =>
     FirebaseInstallations.instance.getId().timeout(const Duration(seconds: 5));
 
 Map<String, dynamic>? readPushGrant(
-    SharedPreferences prefs, SessionStore store) {
+  SharedPreferences prefs,
+  SessionStore store,
+) {
   try {
     final value = prefs.getString(store.storageKey(pushGrantKey));
     if (value == null) return null;
@@ -28,8 +30,11 @@ Map<String, dynamic>? readPushGrant(
 }
 
 Future<void> savePushGrant(
-    Map<String, dynamic> data, SessionStore store, String userId,
-    {String? installationId}) async {
+  Map<String, dynamic> data,
+  SessionStore store,
+  String userId, {
+  String? installationId,
+}) async {
   if (data['registrationId'] is! String ||
       data['registrationSecret'] is! String) return;
   final prefs = await SharedPreferences.getInstance();
@@ -41,13 +46,14 @@ Future<void> savePushGrant(
   if (prefs.getString(store.storageKey('domly_backend_user_id')) != userId)
     return;
   await prefs.setString(
-      store.storageKey(pushGrantKey),
-      jsonEncode({
-        'userId': userId,
-        'installationId': identity,
-        'registrationId': data['registrationId'],
-        'registrationSecret': data['registrationSecret'],
-      }));
+    store.storageKey(pushGrantKey),
+    jsonEncode({
+      'userId': userId,
+      'installationId': identity,
+      'registrationId': data['registrationId'],
+      'registrationSecret': data['registrationSecret'],
+    }),
+  );
 }
 
 Future<void> queuePushRevocation(SessionStore store) async {
@@ -56,14 +62,19 @@ Future<void> queuePushRevocation(SessionStore store) async {
   final grant = readPushGrant(prefs, store);
   if (grant != null) {
     await prefs.setString(
-        store.storageKey(pushRevocationKey), jsonEncode(grant));
+      store.storageKey(pushRevocationKey),
+      jsonEncode(grant),
+    );
   }
 }
 
 /// The revoke permission is push-only, so logout works even after login expiry.
 /// Keep an offline revoke queued across logout for the next background/network run.
-Future<bool> flushPushRevocation(SessionStore store,
-    {http.Client? client, String? installationId}) async {
+Future<bool> flushPushRevocation(
+  SessionStore store, {
+  http.Client? client,
+  String? installationId,
+}) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   final key = store.storageKey(pushRevocationKey);
@@ -94,6 +105,43 @@ Future<bool> flushPushRevocation(SessionStore store,
     return false;
   } catch (_) {
     return false;
+  } finally {
+    if (client == null) transport.close();
+  }
+}
+
+/// Pending proofs cannot authenticate. Retry on background/connectivity sync
+/// after offline logout; server responds identically for already revoked rows.
+Future<bool> flushSessionRevocations(
+  SessionStore store, {
+  http.Client? client,
+}) async {
+  final pending = await store.pendingSessionRevocations();
+  if (pending.isEmpty) return true;
+  final transport = client ?? http.Client();
+  try {
+    final base = AppEnv.backendBaseUrl.replaceFirst(RegExp(r'/+$'), '');
+    for (final entry in pending) {
+      try {
+        final response = await transport
+            .post(
+              Uri.parse('$base/auth/session/revoke'),
+              headers: {'Content-Type': 'application/json'},
+              body: entry,
+            )
+            .timeout(const Duration(seconds: 8));
+        if (response.statusCode < 200 || response.statusCode >= 300)
+          return false;
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map ||
+            decoded['data'] is! Map ||
+            decoded['data']['loggedOut'] != true) return false;
+        await store.acknowledgeSessionRevocation(entry);
+      } catch (_) {
+        return false;
+      }
+    }
+    return true;
   } finally {
     if (client == null) transport.close();
   }

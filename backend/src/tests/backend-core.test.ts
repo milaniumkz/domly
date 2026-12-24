@@ -250,6 +250,7 @@ test('PaymentService markPaid does not revive cancelled or refunded payments', a
 test('AuthService logout revokes sessions and disables device token', async () => {
   const queries: Array<{ sql: string; params?: unknown[] }> = [];
   const fakeDb = {
+    async transaction(work:any) { return work(this); },
     async query(sql: string, params?: unknown[]) {
       queries.push({ sql, params });
       return { rows: [] };
@@ -263,11 +264,12 @@ test('AuthService logout revokes sessions and disables device token', async () =
   });
 
   assert.deepEqual(result, { loggedOut: true });
-  assert.equal(queries.length, 2);
-  assert.match(queries[0].sql, /UPDATE refresh_sessions/);
-  assert.equal(queries[0].params?.[0], 'user-1');
-  assert.match(queries[1].sql, /UPDATE device_tokens/);
-  assert.deepEqual(queries[1].params, ['user-1', 'fcm-token']);
+  assert.equal(queries.length, 3);
+  assert.match(queries[0].sql, /FOR UPDATE/);
+  assert.match(queries[1].sql, /UPDATE refresh_sessions/);
+  assert.equal(queries[1].params?.[0], 'user-1');
+  assert.match(queries[2].sql, /UPDATE device_tokens/);
+  assert.deepEqual(queries[2].params, ['user-1', 'fcm-token']);
 });
 
 test('NotificationService creates backend-driven admin events for admin roles', async () => {
