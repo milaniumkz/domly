@@ -55,6 +55,6 @@ jobs:
           const url='https://app.moonai.kz/api/v1/organizations/'+e.MOON_AI_ORGANIZATION_ID+'/agents/'+e.MOON_AI_AGENT_ID+'/functions';
           const r=await fetch(url,{headers:{Authorization:'Bearer '+e.MOON_AI_REST_API_KEY},redirect:'manual'});
           console.log('STATUS=',r.status,new URL(r.headers.get('location')||url,url).pathname.split('/').slice(-2));const j=await r.json().catch(()=>({}));
-          console.log('ACTIONS='+JSON.stringify([r.status,j.count,(j.results||j).map(f=>[f.name,f.is_active,Array.isArray(f.actions)?f.actions.map(a=>a.type||a.action_type||Object.keys(a)):null])]))
+          console.log('ACTIONS='+JSON.stringify([r.status,j.count,j.results.map(f=>[f.name,f.actions]),j.results.find(f=>f.name==='create_order')?.parameters?.map?.(p=>p.name)]))
           })().catch(e=>{console.error(e.name,e.cause?.code);process.exitCode=1});
           NODE
