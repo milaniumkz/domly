@@ -347,6 +347,40 @@ test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campai
       const rows=(await db.query('SELECT status,payload FROM payments WHERE id=ANY($1::uuid[])',[ids])).rows;
       for(const row of rows){assert.equal(row.status,'invoice_requested');assert.equal(row.payload.moonAiReview.reason,'ambiguous');}
     });
+    await t.test('local Kaspi cancellation uses only the original thread and awaits confirmation', async()=>{
+      const {processInvoiceRevocations}=await import('../modules/moonRevocation');
+      const channel=env.moonAiChannelUrl;
+      const id=randomUUID(), thread=randomUUID(), notices:any[]=[], attempts:any[]=[];
+      const state=async()=> (await db.query('SELECT state FROM moon_invoice_revocations WHERE payment_id=$1',[id])).rows[0]?.state;
+      const notifications={createAdminEvent:async(event:any)=>{notices.push(event)}} as any;
+      let enabled=false;
+      const transport=(async (_url:any,init:any)=>{
+        if(init.method!=='POST')return Response.json({results:[{name:'cancel_invoice',is_active:enabled,actions:['kaspi_cancel_invoice']}]});
+        attempts.push(JSON.parse(init.body));
+        return Response.json({accepted:true,thread_id:'original',external_thread_id:thread});
+      }) as typeof fetch;
+      try{
+        Object.assign(env,{moonAiChannelUrl:'https://app.moonai.kz/api/v1/channels/api/messages'});
+        await db.query("INSERT INTO payments(id,customer_id,provider,status,amount,invoice_phone,invoice_requested_at) VALUES($1,$2,'kaspi','invoice_requested',98765,'+77000000000',now())",[id,user]);
+        await db.query("INSERT INTO moon_ai_outbox(id,customer_id,chat_id,payment_id,kind,dedupe_key,payload,state,provider_thread_id) VALUES($1,$2,$3,$4,'invoice',$5,'{}','sent','original')",[thread,user,chatId,id,'invoice:'+id]);
+        await db.query("UPDATE payments SET status='cancelled' WHERE id=$1",[id]);
+        assert.equal(await state(),'pending');
+        await processInvoiceRevocations(db,notifications,transport);
+        assert.equal(attempts.length,0);assert.equal(notices.length,1);
+        enabled=true;
+        await db.query("UPDATE moon_invoice_revocations SET next_check=now() WHERE payment_id=$1",[id]);
+        await Promise.all([1,2].map(()=>processInvoiceRevocations(db,notifications,transport)));
+        assert.equal(attempts.length,1);assert.equal(attempts[0].thread_id,thread);
+        assert.ok(attempts[0].data.text.includes(id));assert.equal(await state(),'accepted');
+        await db.query("INSERT INTO payment_events(payment_id,provider,event_type,status) VALUES($1,'kaspi','moon_ai_status','cancelled')",[id]);
+        assert.equal(await state(),'confirmed');
+      }finally{
+        Object.assign(env,{moonAiChannelUrl:channel});
+        await db.query('DELETE FROM payment_events WHERE payment_id=$1',[id]);
+        await db.query('DELETE FROM moon_ai_outbox WHERE payment_id=$1',[id]);
+        await db.query('DELETE FROM payments WHERE id=$1',[id]);
+      }
+    });
     await t.test('explicit invoice identity resolves equal amounts without cancelling the other payment', async () => {
       const ids=[randomUUID(),randomUUID()],dateTime=new Date(Date.now()-30000).toISOString();
       for(const id of ids)await db.query("INSERT INTO payments(id,customer_id,provider,status,amount,invoice_phone,invoice_requested_at) VALUES($1,$2,'kaspi','invoice_requested',99107,'+77000000000',NOW()-INTERVAL '2 minutes')",[id,user]);
