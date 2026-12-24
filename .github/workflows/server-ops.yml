@@ -55,6 +55,6 @@ jobs:
           const url='https://app.moonai.kz/api/v1/organizations/'+e.MOON_AI_ORGANIZATION_ID+'/agents/'+e.MOON_AI_AGENT_ID+'/functions';
           const r=await fetch(url,{headers:{Authorization:'Bearer '+e.MOON_AI_REST_API_KEY},redirect:'manual'});
           console.log('STATUS=',r.status,new URL(r.headers.get('location')||url,url).pathname.split('/').slice(-2));const j=await r.json().catch(()=>({}));
-          console.log('ACTIONS='+JSON.stringify([r.status,j.count,j.results.map(f=>[f.name,f.actions]),j.results.find(f=>f.name==='create_order')?.parameters?.map?.(p=>p.name)]))
+          const db=new (require('pg').Client)({connectionString:e.DATABASE_URL});await db.connect();console.log('ACTIONS='+JSON.stringify([e.MOON_AI_CHANNEL_URL==='https://app.moonai.kz/api/v1/channels/api/messages',j.results.map(f=>f.actions).flat(),(await db.query("select count(*) n,count(provider_thread_id) identified from moon_ai_outbox where kind='invoice' and state='sent'")).rows]));await db.end();
           })().catch(e=>{console.error(e.name,e.cause?.code);process.exitCode=1});
           NODE
