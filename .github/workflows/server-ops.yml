@@ -53,8 +53,8 @@ jobs:
           (async()=>{
           const e=process.env;
           const url='https://app.moonai.kz/api/v1/organizations/'+e.MOON_AI_ORGANIZATION_ID+'/agents/'+e.MOON_AI_AGENT_ID+'/functions/';
-          const r=await fetch(url,{headers:{Authorization:'Bearer '+e.MOON_AI_REST_API_KEY},redirect:'error'});
-          const j=await r.json();
-          console.log('ACTIONS='+JSON.stringify([r.status,j.count,j.results?.map(f=>[f.name,f.is_active,f.actions?.map?.(a=>a.type||a.action_type||Object.keys(a))])]))
-          })().catch(e=>{console.error(e.name);process.exitCode=1});
+          const r=await fetch(url,{headers:{Authorization:'Bearer '+e.MOON_AI_REST_API_KEY},redirect:'manual'});
+          console.log('STATUS=',r.status,new URL(r.headers.get('location')||url,url).pathname.split('/').slice(-2));const j=await r.json().catch(()=>({}));
+          console.log('ACTIONS='+JSON.stringify([r.status,j.count,Array.isArray(j.results)?j.results.map(f=>[f.name,f.is_active,Array.isArray(f.actions)?f.actions.map(a=>a.type||a.action_type||Object.keys(a)):null]):Object.keys(j)]))
+          })().catch(e=>{console.error(e.name,e.cause?.code);process.exitCode=1});
           NODE
