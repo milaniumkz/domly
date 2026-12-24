@@ -1,4 +1,4 @@
-name: domly disk partitions aggregate (read only)
+name: domly focused app and temp allocation (read only)
 on:
   push:
     branches: ['ops/disk-partition-readonly-20261224']
@@ -98,10 +98,10 @@ jobs:
               return {'total':fs.f_blocks*fs.f_frsize,'available':fs.f_bavail*fs.f_frsize,
                       'used':(fs.f_blocks-fs.f_bfree)*fs.f_frsize}
           before=disk()
-          raw={};depth=max(4,base.count('/')+1)
+          raw={};depth=1
           # GNU du scans metadata once, same filesystem only, preserves hardlink dedup.
           # Raw paths are parsed in memory; only fixed labels and integer aggregates leave the VPS.
-          argv=['timeout','105s','ionice','-c3','nice','-n','15','du','-x','-B1',f'--max-depth={depth}','--null','--','/']
+          argv=['timeout','80s','ionice','-c3','nice','-n','15','du','-x','-B1',f'--max-depth={depth}','--null','--','/tmp',base]
           p=subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
           pending=b'';read_bytes=0;limit=32*1024*1024;bad=False
           try:
@@ -120,7 +120,7 @@ jobs:
                           raw[key]=int(number)
           finally:
               p.stdout.close();rc=p.wait()
-          state='complete' if rc==0 and not bad and not pending and '/' in raw else 'partial'
+          state='targeted_complete' if rc==0 and not bad and not pending and base in raw and '/tmp' in raw else 'partial'
           try: totals=disjoint(raw,labels)
           except ValueError:totals={};state='partial'
           by_label={labels[k]:k for k in labels}
@@ -128,7 +128,7 @@ jobs:
           for l in ALL_LABELS:
               if l not in by_label or by_label[l] not in eligible: status='missing_or_other_mount';n=None
               elif l not in totals:status='unavailable';n=None
-              else:status='ok' if state=='complete' else 'partial';n=totals[l]
+              else:status='ok' if state=='targeted_complete' else 'partial';n=totals[l]
               rows.append({'category':l,'status':status,'bytes':n})
           out={'time':stamp,'state':state,'seconds':round(time.monotonic()-start,1),'before':before,'after':disk(),
                'measured_root_bytes':raw.get('/'),'categories':rows}
@@ -146,7 +146,7 @@ jobs:
               d=json.loads(raw)
               assert set(d)=={'time','state','seconds','before','after','measured_root_bytes','categories'}
               assert datetime.datetime.fromisoformat(d['time']).utcoffset()==datetime.timedelta(0)
-              assert d['state'] in {'complete','partial'} and 0 <= d['seconds'] <= 130
+              assert d['state'] in {'complete','partial','targeted_complete'} and 0 <= d['seconds'] <= 130
               for k in ('before','after'):
                   assert set(d[k])=={'total','used','available'}
                   assert all(type(v) is int and 0<=v<10**16 for v in d[k].values())
