@@ -392,4 +392,95 @@ void main() {
     expect(prefs.getString('domly_backend_refresh_token_customer'), isNull);
     expect(prefs.getString('domly_backend_access_token_customer'), isNull);
   });
+  test(
+      'hard kill loses pending rotation write but durable seed regenerates exact request',
+      () async {
+    resetSecure();
+    final storage = const FlutterSecureStorage();
+    final old = jwt({'sessionFamilyId': 'family'});
+    final store = secureStore();
+    await store.saveBackendSession(nativeSession(old));
+    const storageKey = 'domly_backend_session_v2_customer';
+    final previousDurableRecord = (await storage.read(key: storageKey))!;
+    final seed =
+        (jsonDecode(previousDurableRecord) as Map)['rotationSeed'] as String;
+    expect(seed, hasLength(43));
+    expect((jsonDecode(previousDurableRecord) as Map)['rotationRequestId'],
+        isNull);
+    String? requestId;
+    final first = BackendApiService.forTesting(
+        sessionStore: store,
+        client: MockClient((request) async {
+          final body = jsonDecode(request.body) as Map;
+          requestId = body['rotationRequestId'] as String;
+          expect(body.containsKey('rotationSeed'), false);
+          throw http.ClientException('committed response lost');
+        }));
+    await expectLater(
+        first.getMap('/orders'), throwsA(isA<http.ClientException>()));
+    expect(requestId, hasLength(43));
+    // Simulate abrupt process death before Android apply() flushed the
+    // pending-ID write: only the previously durable token+seed survived.
+    await storage.write(key: storageKey, value: previousDurableRecord);
+    final reopened = secureStore();
+    expect((await reopened.backendSession())?.rotationRequestId, isNull);
+    final prepared = await reopened.prepareRefresh();
+    expect(prepared?.rotationRequestId, requestId);
+    expect(prepared?.rotationSeed, seed);
+    final successor = BackendSession(
+        accessToken: 'next-access',
+        refreshToken: 'next-token',
+        userId: 'user',
+        role: 'customer');
+    expect(await reopened.replaceAfterRefresh(prepared!, successor), true);
+    expect((await reopened.backendSession())?.rotationSeed, seed);
+    expect(
+        (await reopened.prepareRefresh())?.rotationRequestId, isNot(requestId));
+
+    // Exact same old bearer, independent fresh installation => different proof.
+    SharedPreferences.setMockInitialValues({});
+    resetSecure();
+    final other = secureStore();
+    await other.saveBackendSession(nativeSession(old));
+    final otherPrepared = await other.prepareRefresh();
+    expect(otherPrepared?.rotationSeed, isNot(seed));
+    expect(otherPrepared?.rotationRequestId, isNot(requestId));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys().any((key) => key.toLowerCase().contains('seed')),
+        false);
+  });
+
+  test(
+      'failed durable barrier cannot send refresh; next retry flushes before request',
+      () async {
+    resetSecure();
+    var failFlush = false, flushes = 0, network = 0;
+    final store = SessionStore(
+        surface: SessionSurface.customer,
+        secureStorage: const FlutterSecureStorage(),
+        durabilityBarrier: () async {
+          flushes++;
+          if (failFlush) throw StateError('simulated disk write failure');
+        });
+    await store
+        .saveBackendSession(nativeSession(jwt({'sessionFamilyId': 'family'})));
+    failFlush = true;
+    final api = BackendApiService.forTesting(
+        sessionStore: store,
+        client: MockClient((request) async {
+          network++;
+          expect(flushes, greaterThan(2));
+          if (request.url.path.endsWith('/auth/refresh')) {
+            return http.Response(
+                jsonEncode(reply(jwt({'sessionFamilyId': 'family'}))), 200);
+          }
+          return http.Response('{"data":{"ok":true}}', 200);
+        }));
+    await expectLater(api.getMap('/orders'), throwsStateError);
+    expect(network, 0);
+    expect(await store.backendSession(), isNotNull);
+    failFlush = false;
+    expect((await api.getMap('/orders'))['ok'], true);
+    expect(network, 2);
+  });
 }

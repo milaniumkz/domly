@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'session_native_stub.dart' if (dart.library.io) 'session_native_io.dart';
@@ -10,18 +11,25 @@ import 'session_native_stub.dart' if (dart.library.io) 'session_native_io.dart';
 enum SessionSurface { customer, pro, admin }
 
 class SessionStore {
-  SessionStore({SessionSurface? surface, FlutterSecureStorage? secureStorage})
+  SessionStore(
+      {SessionSurface? surface,
+      FlutterSecureStorage? secureStorage,
+      Future<void> Function()? durabilityBarrier})
       : _surface = surface,
+        _durabilityBarrier = durabilityBarrier ?? _nativeDurabilityBarrier,
         _secureStorage = secureStorage ??
             (nativeMobileSessionStorage ? _mobileStorage : null);
 
   static const _mobileStorage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    aOptions: AndroidOptions(
+        encryptedSharedPreferences: true,
+        sharedPreferencesName: 'FlutterSecureStorage'),
     iOptions: IOSOptions(
       accessibility: KeychainAccessibility.first_unlock_this_device,
     ),
   );
   final FlutterSecureStorage? _secureStorage;
+  final Future<void> Function() _durabilityBarrier;
   final SessionSurface? _surface;
   static SessionSurface activeSurface = SessionSurface.customer;
   static final invalidation = ValueNotifier<int>(0);
@@ -57,6 +65,39 @@ class SessionStore {
   static const _installKey = 'domly_session_install_v2';
   static const _migrationKey = 'domly_legacy_session_checked';
   static const _revocationsKey = 'domly_pending_session_revocations';
+
+  static Future<void> _nativeDurabilityBarrier() async {
+    if (!nativeAndroidSessionStorage) return;
+    // flutter_secure_storage's Android implementation writes via apply().
+    // Flush its private preference file before a retry-dependent network call.
+    final persisted = await const MethodChannel('domly/session_storage')
+        .invokeMethod<bool>('flush');
+    if (persisted != true) throw StateError('Unable to flush session storage');
+  }
+
+  String _randomSecret() {
+    final random = Random.secure();
+    return base64Url
+        .encode(List<int>.generate(32, (_) => random.nextInt(256)))
+        .replaceAll('=', '');
+  }
+
+  BackendSession _seeded(BackendSession session) =>
+      !persistentMobileSession || session.rotationSeed != null
+          ? session
+          : session._withRotation(
+              seed: _randomSecret(), requestId: session.rotationRequestId);
+
+  String _rotationId(BackendSession session) {
+    final key = base64Url.decode(base64Url.normalize(session.rotationSeed!));
+    if (key.length != 32) throw StateError('Invalid private rotation seed');
+    return base64Url
+        .encode(Hmac(sha256, key)
+            .convert(utf8.encode(
+                'domly-refresh-request-v1\u0000' + session.refreshToken))
+            .bytes)
+        .replaceAll('=', '');
+  }
 
   Future<T> _serialized<T>(Future<T> Function() action) async {
     final current = surface;
@@ -99,13 +140,15 @@ class SessionStore {
         ? await secure.read(key: storageKey(_recordKey))
         : prefs.getString(storageKey(_recordKey));
     if (encoded != null) {
-      final record = BackendSession.fromJson(jsonDecode(encoded));
+      final decoded = BackendSession.fromJson(jsonDecode(encoded));
+      final record = _seeded(decoded);
       if (!acceptsRole(record.role))
         throw StateError('Invalid session surface');
       // If the process died after the secure write before preference cleanup,
       // remove leftover plaintext on the next successful secure read.
       if (secure != null &&
-          (prefs.getString(storageKey(_accessTokenKey)) != null ||
+          (!identical(record, decoded) ||
+              prefs.getString(storageKey(_accessTokenKey)) != null ||
               prefs.getString(storageKey(_refreshTokenKey)) != null ||
               prefs.getString(_userRoleKey) == record.role ||
               prefs.getBool(storageKey('domly_session_v2_migrated')) != true)) {
@@ -139,13 +182,13 @@ class SessionStore {
         !acceptsRole(role)) {
       return null;
     }
-    final session = BackendSession(
+    final session = _seeded(BackendSession(
       accessToken: access,
       refreshToken: refresh,
       userId: uid,
       role: role,
       phone: phone,
-    );
+    ));
     await _write(prefs, session);
     return session;
   }
@@ -167,6 +210,7 @@ class SessionStore {
       if (await secure.read(key: storageKey(_recordKey)) != encoded) {
         throw StateError('Secure session storage write could not be verified');
       }
+      if (persistentMobileSession) await _durabilityBarrier();
     } else if (!await prefs.setString(
       storageKey(_recordKey),
       jsonEncode(session.toJson()),
@@ -205,6 +249,7 @@ class SessionStore {
         await prefs.remove(key);
       }
     }
+    if (persistentMobileSession) await _durabilityBarrier();
   }
 
   Future<String?> accessToken() async => (await backendSession())?.accessToken;
@@ -237,23 +282,17 @@ class SessionStore {
   Future<BackendSession?> prepareRefresh() => _serialized(() async {
         final prefs = await SharedPreferences.getInstance();
         final current = await _read(prefs);
-        if (current == null ||
-            !persistentMobileSession ||
-            current.rotationRequestId != null) return current;
-        final random = Random.secure();
-        final secret = base64Url
-            .encode(List<int>.generate(32, (_) => random.nextInt(256)))
-            .replaceAll('=', '');
-        final prepared = BackendSession(
-          accessToken: current.accessToken,
-          refreshToken: current.refreshToken,
-          userId: current.userId,
-          role: current.role,
-          phone: current.phone,
-          rotationRequestId: secret,
-          sessionFamilyId: current.sessionFamilyId,
-          sessionRevocationToken: current.sessionRevocationToken,
-        );
+        if (current == null || !persistentMobileSession) return current;
+        if (current.rotationRequestId != null) {
+          await _durabilityBarrier();
+          return current;
+        }
+        // The seed was generated independently, and persisted with the
+        // credential at login/migration. A lost pending-write can reconstruct
+        // exactly the same request ID. Possession of a refresh token alone is
+        // insufficient to derive the replay proof.
+        final prepared = current._withRotation(
+            seed: current.rotationSeed!, requestId: _rotationId(current));
         await _mutation(() => _write(prefs, prepared));
         return prepared;
       });
@@ -261,6 +300,7 @@ class SessionStore {
   bool _same(BackendSession? a, BackendSession b) =>
       a?.userId == b.userId &&
       a?.refreshToken == b.refreshToken &&
+      a?.rotationSeed == b.rotationSeed &&
       a?.rotationRequestId == b.rotationRequestId;
 
   Future<bool> replaceAfterRefresh(
@@ -272,14 +312,17 @@ class SessionStore {
         if (!_same(await _read(prefs), expected)) return false;
         if (next.userId != expected.userId || next.role != expected.role)
           throw StateError('Refresh identity changed');
-        await _mutation(() => _write(prefs, next));
+        final replacement = expected.rotationSeed != null
+            ? next._withRotation(seed: expected.rotationSeed!, requestId: null)
+            : next;
+        await _mutation(() => _write(prefs, replacement));
         return true;
       });
 
   Future<void> saveBackendSession(BackendSession session) => _serialized(
         () async => _mutation(() async {
           _advanceGeneration();
-          await _write(await SharedPreferences.getInstance(), session);
+          await _write(await SharedPreferences.getInstance(), _seeded(session));
         }),
       );
 
@@ -329,7 +372,11 @@ class SessionStore {
     ]) {
       await prefs.remove(storageKey(key));
     }
-    if (surface == activeSurface) invalidation.value++;
+    try {
+      if (persistentMobileSession) await _durabilityBarrier();
+    } finally {
+      if (surface == activeSurface) invalidation.value++;
+    }
   }
 
   /// Stable family proof (or a legacy one-way token hash) grants revoke only.
@@ -394,12 +441,26 @@ class BackendSession {
     this.rotationRequestId,
     this.sessionFamilyId,
     this.sessionRevocationToken,
+    this.rotationSeed,
   });
   final String accessToken, refreshToken, userId, role;
   final String? phone,
       rotationRequestId,
       sessionFamilyId,
-      sessionRevocationToken;
+      sessionRevocationToken,
+      rotationSeed;
+  BackendSession _withRotation(
+          {required String seed, required String? requestId}) =>
+      BackendSession(
+          accessToken: accessToken,
+          refreshToken: refreshToken,
+          userId: userId,
+          role: role,
+          phone: phone,
+          rotationRequestId: requestId,
+          sessionFamilyId: sessionFamilyId,
+          sessionRevocationToken: sessionRevocationToken,
+          rotationSeed: seed);
   Map<String, dynamic> toJson() => {
         'accessToken': accessToken,
         'refreshToken': refreshToken,
@@ -409,6 +470,7 @@ class BackendSession {
         'rotationRequestId': rotationRequestId,
         'sessionFamilyId': sessionFamilyId,
         'sessionRevocationToken': sessionRevocationToken,
+        'rotationSeed': rotationSeed,
       };
   factory BackendSession.fromJson(dynamic data) {
     if (data is! Map ||
@@ -429,6 +491,7 @@ class BackendSession {
       rotationRequestId: data['rotationRequestId'] as String?,
       sessionFamilyId: data['sessionFamilyId'] as String?,
       sessionRevocationToken: data['sessionRevocationToken'] as String?,
+      rotationSeed: data['rotationSeed'] as String?,
     );
   }
 }
