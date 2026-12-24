@@ -1,3 +1,4 @@
+import '../../utils/calendar_availability.dart';
 import '../../utils/booking_addon_data.dart';
 import '../../utils/booking_error_message.dart';
 import '../../utils/package_availability.dart';
@@ -819,9 +820,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
                                             initialDate: _initialCalendarDate(),
                                             selectableDayPredicate: (date) => _availableDateKeys.contains(_toDateKey(date)) || _selectedTimes.containsKey(_toDateKey(date)),
                                             firstDate: DateTime.now(),
-                                            lastDate: DateTime(
-                                              DateTime.now().year + 1,
-                                            ),
+                                            lastDate: bookingCalendarEnd(DateTime.now()),
                                             onDateChanged: (date) =>
                                                 _handleDateTap(
                                               date,
@@ -2481,7 +2480,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
 
   DateTime? _initialCalendarDate() {
     final floor = LaunchConfig.bookingFloor(DateTime.now());
-    final end = DateTime(DateTime.now().year + 1);
+    final end = bookingCalendarEnd(DateTime.now());
     final candidates = {..._availableDateKeys, ..._selectedTimes.keys}.toList()..sort();
     for (final key in candidates) {
       final date = DateTime.tryParse(key);
