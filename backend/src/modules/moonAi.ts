@@ -241,9 +241,14 @@ export async function processMoonOutbox(db: Database, send: typeof fetch=fetch, 
       if(row.payload.fileUrl) {body.message_type='multi';body.data.attachments=[{url:row.payload.fileUrl,filename:'attachment'}];}
       // Commit the dispatch boundary before the network call. A lost worker can
       // now be distinguished from a request whose outcome is genuinely unknown.
-      const lease=await db.query(`UPDATE moon_ai_outbox SET payload=jsonb_set(payload,'{apiDelivery,phase}','"http_started"'::jsonb)
-        WHERE id=$1 AND state='processing' AND (payload->'apiDelivery'->>'attempt')::int=$2 RETURNING id`,[row.id,row.apiAttempt]);
-      if(!lease.rows.length)continue; // A suspended previous worker no longer owns this attempt.
+      const lease=await db.query(`UPDATE moon_ai_outbox o SET
+        state=CASE WHEN kind='invoice' AND NOT EXISTS(
+          SELECT 1 FROM payments p WHERE p.id=o.payment_id AND p.provider='kaspi'
+            AND p.status IN ('pending','invoice_requested') AND p.paid_at IS NULL
+        ) THEN 'cancelled' ELSE state END,
+        payload=jsonb_set(payload,'{apiDelivery,phase}','"http_started"'::jsonb)
+        WHERE id=$1 AND state='processing' AND (payload->'apiDelivery'->>'attempt')::int=$2 RETURNING id,state`,[row.id,row.apiAttempt]);
+      if(!lease.rows.length || lease.rows[0].state==='cancelled')continue; // A suspended previous worker no longer owns this attempt.
       const response=await send(url,{method:'POST',headers:{'X-API-Key':env.moonAiChannelApiKey,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(15000)}).catch(error=>{apiTransportFailure=true;throw error;});
       if (url.href===moonV11ChannelUrl && response.status===429 && row.apiAttempt<3) {
         const retryAfter=response.headers.get('retry-after');

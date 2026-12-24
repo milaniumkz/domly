@@ -1,3 +1,4 @@
+import {processInvoiceRevocations} from '../modules/moonRevocation';
 import {checkUnpaidOrders} from '../modules/unpaidOrders';
 import {metaEnabled,processMeta} from "../modules/metaPurchase";
 import {expireKaspiInvoices, expireBccSessions} from '../modules/kaspiCancellation';
@@ -213,7 +214,7 @@ void maintenanceQueue.add('expire-order-offers', {}, {
   removeOnComplete: true,
 });
 
-workers.push(new Worker('moon-ai', async()=>{try{await recoverAddonCheckouts(db,notificationService);}catch{console.warn('[addon-checkout] Recovery deferred; normal invoice delivery continues');}await processMoonOutbox(db);await notifyMoonInvoiceFailures(db,notificationService);await notifyDelayedMoonInvoiceReviews(db,notificationService);},{connection}));
+workers.push(new Worker('moon-ai', async()=>{try{await recoverAddonCheckouts(db,notificationService);}catch{console.warn('[addon-checkout] Recovery deferred; normal invoice delivery continues');}await processMoonOutbox(db);await notifyMoonInvoiceFailures(db,notificationService);await notifyDelayedMoonInvoiceReviews(db,notificationService);await processInvoiceRevocations(db,notificationService);},{connection}));
 void (async()=>{
   for(const job of await moonQueue.getRepeatableJobs())if(job.name==='moon-ai-outbox'&&Number(job.every)!==2000)await moonQueue.removeRepeatableByKey(job.key);
   await moonQueue.add('moon-ai-outbox', {}, {jobId:'moon-ai-outbox',repeat:{every:2000},removeOnComplete:true});

@@ -2410,3 +2410,45 @@ END $$;
 DROP TRIGGER IF EXISTS domly_unpaid_window ON service_orders;
 CREATE TRIGGER domly_unpaid_window BEFORE UPDATE OF status,payable_amount ON service_orders
   FOR EACH ROW EXECUTE FUNCTION domly_reset_unpaid_window();
+
+-- Only new local cancellations are eligible. Never replay historical invoices.
+CREATE TABLE IF NOT EXISTS moon_invoice_revocations (
+ payment_id UUID PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
+ thread_id UUID NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','dispatching','accepted','review','confirmed','stopped')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ next_check TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ alerted_at TIMESTAMPTZ,
+ reason TEXT
+);
+CREATE INDEX IF NOT EXISTS moon_revocation_due ON moon_invoice_revocations(next_check)
+ WHERE state IN ('pending','dispatching','accepted','review');
+CREATE OR REPLACE FUNCTION domly_queue_invoice_revocation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.provider='kaspi' AND NEW.status='cancelled' AND OLD.status IN ('draft','pending','invoice_requested')
+    AND NEW.paid_at IS NULL AND NEW.applied_at IS NULL AND NEW.amount>0
+    AND NOT EXISTS(SELECT 1 FROM payment_events WHERE payment_id=NEW.id AND provider='kaspi'
+      AND event_type='moon_ai_status' AND status IN ('cancelled','paid','rejected','refunded')) THEN
+   INSERT INTO moon_invoice_revocations(payment_id,thread_id)
+   SELECT NEW.id,id FROM moon_ai_outbox WHERE payment_id=NEW.id AND kind='invoice'
+    AND dedupe_key='invoice:'||NEW.id::text AND state IN ('processing','sent','uncertain')
+   ON CONFLICT DO NOTHING;
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS domly_invoice_revocation ON payments;
+CREATE TRIGGER domly_invoice_revocation AFTER UPDATE OF status ON payments
+ FOR EACH ROW WHEN (NEW.status='cancelled' AND OLD.status IS DISTINCT FROM NEW.status)
+ EXECUTE FUNCTION domly_queue_invoice_revocation();
+
+CREATE OR REPLACE FUNCTION domly_settle_invoice_revocation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ UPDATE moon_invoice_revocations SET state=CASE WHEN NEW.status='cancelled' THEN 'confirmed' ELSE 'stopped' END,
+   reason='moon_'||NEW.status::text WHERE payment_id=NEW.payment_id AND state NOT IN ('confirmed','stopped');
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS domly_revocation_response ON payment_events;
+CREATE TRIGGER domly_revocation_response AFTER INSERT ON payment_events
+ FOR EACH ROW WHEN (NEW.provider='kaspi' AND NEW.event_type='moon_ai_status'
+    AND NEW.status IN ('cancelled','paid','refunded','rejected'))
+ EXECUTE FUNCTION domly_settle_invoice_revocation();
