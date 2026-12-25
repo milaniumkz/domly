@@ -63,7 +63,16 @@ export async function processInvoiceRevocations(db:Database,notifications:Pick<N
       [id,waitForConfiguration?'pending':'review',waitForConfiguration?'action_unavailable':'unconfirmed']);
   });
   if(!row)return;
-  const text=`Отмена неоплаченного счета Kaspi в этом служебном треде DomLY. paymentId=${row.payment_id}. Используй только cancel_invoice для исходного счёта этого треда. Если он уже оплачен или не найден, ничего не отменяй. Не создавай счет, не делай возврат. Передай фактический статус через настроенный Custom API с исходным paymentId, phone, amount, status, dateTime.`;
+  // Each invoice has a dedicated external thread. MoonAI resolves an empty
+  // payment_id there. The DomLY UUID belongs only in the status callback.
+  const text=[
+    'Запрос отмены счета Kaspi от приложения DomLY.',
+    'Выполни только отмену единственного неоплаченного счёта в этом диалоге через cancel_invoice с payment_id="".',
+    'Если счёт не найден, уже закрыт или есть неоднозначность, не выполняй операцию. При оплате вызови early_escalation.',
+    'Запрещено выставлять новый счёт, повторять предыдущую команду или делать возврат.',
+    'Только после подтверждения от Kaspi передай фактический статус через Custom API: при отмене status=cancelled, исходные phone, amount и время события dateTime.',
+    `Только для обратного вызова DomLY: paymentId=${row.payment_id}. Этот UUID нельзя передавать в payment_id функции Kaspi.`,
+  ].join('\n');
   let accepted=false;
   try{
     const response=await send(moonV11ChannelUrl,{method:'POST',headers:{'X-API-Key':env.moonAiChannelApiKey,'Content-Type':'application/json'},

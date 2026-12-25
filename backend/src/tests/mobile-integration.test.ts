@@ -372,10 +372,18 @@ test('Moon AI invoices, signed events, guest isolation and timed WhatsApp campai
         await Promise.all([1,2].map(()=>processInvoiceRevocations(db,notifications,transport)));
         assert.equal(attempts.length,1);assert.equal(attempts[0].thread_id,thread);
         assert.ok(attempts[0].data.text.includes(id));assert.equal(await state(),'accepted');
-        await db.query("INSERT INTO payment_events(payment_id,provider,event_type,status) VALUES($1,'kaspi','moon_ai_status','cancelled')",[id]);
+        assert.ok(attempts[0].data.text.startsWith('Запрос отмены счета Kaspi от приложения DomLY.'));
+        assert.ok(attempts[0].data.text.includes('cancel_invoice с payment_id=""'));
+        assert.ok(!attempts[0].data.text.includes('create_order'));
+        const callback={phone:'+77000000000',amount:98765,status:'cancelled' as const,dateTime:new Date().toISOString(),paymentId:id};
+        assert.equal((await matchMoonPaymentStatus(db,callback)).resolution,'matched');
+        assert.equal((await matchMoonPaymentStatus(db,callback)).duplicate,true);
+        await processInvoiceRevocations(db,notifications,transport);
+        assert.equal(attempts.length,1);
         assert.equal(await state(),'confirmed');
       }finally{
         Object.assign(env,{moonAiChannelUrl:channel});
+        await db.query('DELETE FROM moon_ai_payment_callbacks WHERE payment_id=$1',[id]);
         await db.query('DELETE FROM payment_events WHERE payment_id=$1',[id]);
         await db.query('DELETE FROM moon_ai_outbox WHERE payment_id=$1',[id]);
         await db.query('DELETE FROM payments WHERE id=$1',[id]);

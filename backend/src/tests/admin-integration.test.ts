@@ -2433,7 +2433,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const booking=(date:string,startTime:string)=>request('/orders','POST',{customerPackageId:purchase,date,startTime},true);
 
         const early=await booking(tomorrow,'09:00');
-        assert.equal(early.status,400,JSON.stringify(early.json));
+        assert.equal(early.status,fullSpecialCleaningDates.includes(tomorrow)?409:400,JSON.stringify(early.json));
         assert.equal(early.json.code,fullSpecialCleaningDates.includes(tomorrow)?'special_cleaning_fully_booked':'special_cleaning_from_day_after_tomorrow');
         const tomorrowSlots=await request(slotsPath(tomorrow),'GET',undefined,true);
         assert.equal(tomorrowSlots.status,200);
@@ -2468,7 +2468,8 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal((await db.query(`SELECT 1 FROM notifications WHERE target_id=$1 AND user_id=$2 AND title_ru='Запись на уборку принята'`,[visit,customer])).rowCount,1);
 
         const movedEarly=await request('/orders/'+visit+'/reschedule','POST',{date:tomorrow,startTime:'12:00'},true);
-        assert.equal(movedEarly.json.code,'special_cleaning_from_day_after_tomorrow');
+        assert.equal(movedEarly.status,early.status);
+        assert.equal(movedEarly.json.code,early.json.code);
         const moved=await request('/orders/'+visit+'/reschedule','POST',{date:firstOpenDay,startTime:'12:00'},true);
         assert.equal(moved.status,200,JSON.stringify(moved.json));
         assert.equal(moved.json.data.start_time,'12:00:00');
