@@ -2433,7 +2433,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const booking=(date:string,startTime:string)=>request('/orders','POST',{customerPackageId:purchase,date,startTime},true);
 
         const early=await booking(tomorrow,'09:00');
-        assert.equal(early.status,400,JSON.stringify(early.json));
+        assert.equal(early.status,fullSpecialCleaningDates.includes(tomorrow)?409:400,JSON.stringify(early.json));
         assert.equal(early.json.code,fullSpecialCleaningDates.includes(tomorrow)?'special_cleaning_fully_booked':'special_cleaning_from_day_after_tomorrow');
         const tomorrowSlots=await request(slotsPath(tomorrow),'GET',undefined,true);
         assert.equal(tomorrowSlots.status,200);
