@@ -231,8 +231,10 @@ class _GateState extends State<QualityGate> {
 }
 
 class QualityForm extends StatefulWidget {
-  const QualityForm({super.key, required this.order, required this.config});
+  const QualityForm(
+      {super.key, required this.order, required this.config, this.api});
   final Map order, config;
+  final BackendApiService? api;
   @override
   State<QualityForm> createState() => _FormState();
 }
@@ -263,7 +265,7 @@ class _FormState extends State<QualityForm> {
         'revision': widget.order['revision']
       };
       if (kind == 'rating') {
-        await _api.postMap('/reviews', body: {
+        await (widget.api ?? _api).postMap('/reviews', body: {
           ...body,
           'rating': score,
           'feedback': feedback,
@@ -276,7 +278,7 @@ class _FormState extends State<QualityForm> {
           ]
         });
       } else {
-        await _api.postMap('/quality',
+        await (widget.api ?? _api).postMap('/quality',
             body: {...body, 'kind': kind, 'note': note, 'photo': photo});
       }
       if (mounted) Navigator.pop(context, true);
@@ -410,6 +412,16 @@ class _FormState extends State<QualityForm> {
                       ] else ...[
                         if (p['kind'] == 'fixed' || fixing)
                           Text(p['details']['note'] ?? ''),
+                        if ((p['kind'] == 'fixed' || fixing) &&
+                            p['details']?['photo'] is String &&
+                            (p['details']['photo'] as String).isNotEmpty)
+                          Image.network(
+                            p['details']['photo'],
+                            height: 200,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) =>
+                                Text('Не удалось загрузить фото'.tr()),
+                          ),
                         if (!fixing && !issue) ...[
                           Text(c['warning']),
                           action('accepted', 'Принимаю без замечаний', true),
