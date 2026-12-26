@@ -1,0 +1,42 @@
+name: Read isolated lab feedback implementation
+on:
+  push:
+    branches: [ops/lab-feedback-observe-20261226]
+    paths: [.github/workflows/lab-feedback-observe.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read exact isolated source (encrypted artifact; no database or feedback content)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          t="$(mktemp -d)"
+          trap 'rm -rf -- "$t"' EXIT
+          printf '%s' "$SSH_KEY" | base64 -d > "$t/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$t/known_hosts"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE' | openssl cms -encrypt -binary -aes256 -outform DER -out isolated-app.cms ops/lab-feedback-observe/recipient.pem
+          set -euo pipefail
+          c=domly-ai-lab
+          test "$(docker inspect --format '{{.State.Running}}' "$c")" = true
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")" = e5ab9e7fdbabb984f931b9850b0d985116cd3ad4
+          docker exec "$c" sh -ec 'cd /app; tar -czf - -- *.py index.html'
+          REMOTE
+          test "$(wc -c < isolated-app.cms)" -gt 1000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-app-encrypted
+          path: isolated-app.cms
+          retention-days: 1
