@@ -1,3 +1,4 @@
+import '../../quality/quality.dart';
 import '../../ui/quarterly_visits_dialog.dart' show packageGiftLabel;
 import '../../ui/special_cleaning_booking_picker.dart';
 import '../../ui/package_consent_dialog.dart';
@@ -1082,6 +1083,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
         );
         if (!mounted || selectedBooking == null) return;
       }
+      if(selectedBooking!=null&&(!await acknowledgeScope(context,'booking',packageId:package['id'].toString(),date:selectedBooking.date,time:selectedBooking.startTime,addons:const [])||!mounted))return;
       final paymentSelection = isDebugAutoSubmit
           ? const DomlyPaymentSelection(
               method: DomlyPaymentMethod.kaspi,

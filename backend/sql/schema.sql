@@ -2443,3 +2443,39 @@ CREATE TRIGGER domly_revocation_response AFTER INSERT ON payment_events
  FOR EACH ROW WHEN (NEW.provider='kaspi' AND NEW.event_type='moon_ai_status'
     AND NEW.status IN ('cancelled','paid','refunded','rejected'))
  EXECUTE FUNCTION domly_settle_invoice_revocation();
+
+-- Preserve acknowledgements independently of mutable catalog and review rows.
+CREATE TABLE IF NOT EXISTS quality_events (
+ id bigserial PRIMARY KEY, order_id uuid REFERENCES service_orders(id) ON DELETE CASCADE,
+ actor_id uuid, kind text NOT NULL, details jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS quality_order_events ON quality_events(order_id,id);
+CREATE INDEX IF NOT EXISTS quality_pending ON quality_events(kind,actor_id,id);
+CREATE OR REPLACE FUNCTION domly_quality_transition() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.status='completed' AND OLD.status IS DISTINCT FROM NEW.status THEN
+ INSERT INTO quality_events(order_id,actor_id,kind) VALUES(NEW.id,NEW.customer_id,'completed');
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS domly_quality_complete ON service_orders;
+CREATE TRIGGER domly_quality_complete AFTER UPDATE OF status ON service_orders
+ FOR EACH ROW EXECUTE FUNCTION domly_quality_transition();
+-- A booking can be acknowledged before the order exists. Link once, only for the same customer, package and slot.
+CREATE OR REPLACE FUNCTION domly_quality_booking() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.start_time IS NOT NULL AND NEW.scheduled_date IS NOT NULL THEN
+ UPDATE quality_events SET order_id=NEW.id WHERE id=(
+ SELECT id FROM quality_events WHERE kind='booking' AND actor_id=NEW.customer_id AND order_id IS NULL
+ AND details->>'date'=to_char(NEW.scheduled_date,'YYYY-MM-DD')
+ AND left(details->>'time',5)=to_char(NEW.start_time,'HH24:MI')
+ AND details#>>'{scope,packageId}'=coalesce(NEW.package_id,(SELECT package_id FROM customer_packages WHERE id=NEW.customer_package_id))::text
+ AND created_at>now()-interval '24 hours' ORDER BY id DESC LIMIT 1 FOR UPDATE
+ ) AND order_id IS NULL;
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS domly_quality_booking_link ON service_orders;
+CREATE TRIGGER domly_quality_booking_link AFTER INSERT OR UPDATE OF scheduled_date,start_time ON service_orders
+ FOR EACH ROW EXECUTE FUNCTION domly_quality_booking();

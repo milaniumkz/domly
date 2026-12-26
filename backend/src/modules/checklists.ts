@@ -12,7 +12,8 @@ export async function ensureChecklistReport(db: Database, order: any) {
     if(existing && (existing.requirements_initialized || ['completed','cancelled'].includes(order.status))) return existing;
     const report=existing ?? (await tx.query("INSERT INTO checklist_reports(order_id,cleaner_id,status) VALUES($1,$2,'open') RETURNING *",[order.id,order.cleaner_id??null])).rows[0];
     const templates=(await tx.query(`SELECT i.title_ru,i.title_kk FROM checklist_templates t JOIN checklist_template_items i ON i.template_id=t.id WHERE t.active AND (t.package_id=$1 OR t.package_id IS NULL) ORDER BY i.sort_order,i.id`,[order.package_id??null])).rows;
-    const required=templates.length?templates:defaultRequiredTasks.map(title_ru=>({title_ru,title_kk:null}));
+    const configured=templates.length?null:(await tx.query("SELECT value->>'scope' AS scope FROM app_settings WHERE key='qualityRules'")).rows[0]?.scope;
+    const required=templates.length?templates:(configured?configured.split('\n').map((t:string)=>t.trim()).filter(Boolean):defaultRequiredTasks).map((title_ru:string)=>({title_ru,title_kk:null}));
     const addons=(await tx.query(`SELECT 'Доп. услуга: '||a.title_ru AS title_ru,a.title_kk FROM order_addons oa JOIN catalog_addons a ON a.id=oa.addon_id WHERE oa.order_id=$1 AND oa.payment_status='paid'`,[order.id])).rows;
     const saved=(await tx.query('SELECT * FROM checklist_report_items WHERE report_id=$1',[report.id])).rows;
     if(existing)await tx.query('UPDATE checklist_report_items SET required=FALSE WHERE report_id=$1',[report.id]);

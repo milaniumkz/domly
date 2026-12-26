@@ -70,7 +70,7 @@ export async function transitionOrder(db: Database, notifications: NotificationS
     await tx.query(`INSERT INTO order_status_history(order_id,old_status,new_status,actor_id) VALUES($1,$2,$3,$4)`, [id,order.status,status,actor.id]);
     const deliveries = [];
     for (const recipient of new Set([order.customer_id, order.cleaner_id,...(await tx.query<{cleaner_id:string}>('SELECT cleaner_id FROM order_team_members WHERE order_id=$1',[id])).rows.map(r=>r.cleaner_id)].filter(Boolean))) {
-      const input: NotificationInput = {userId:recipient, titleRu:title, bodyRu:`Заказ №${order.numeric_id}. ${title}.`, targetType:'order', targetId:id};
+      const input: NotificationInput = {userId:recipient, titleRu:title, bodyRu:status==='completed'&&recipient===order.customer_id?`Заказ №${order.numeric_id}. Проверьте результат вместе с клинером и сообщите о недочётах на месте.`:`Заказ №${order.numeric_id}. ${title}.`, targetType:'order', targetId:id};
       const saved = await notifications.persist(input,tx);
       deliveries.push({input,saved});
     }

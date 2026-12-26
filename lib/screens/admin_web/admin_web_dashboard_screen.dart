@@ -1,3 +1,4 @@
+import '../../quality/admin_quality.dart';
 import '../../ui/admin_gift_certificates_setting.dart';
 import '../../utils/notification_destination.dart';
 import 'admin_finance_screen.dart';
@@ -9174,6 +9175,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                       spacing: 12,
                       runSpacing: 10,
                       children: [
+                        OutlinedButton.icon(onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const AdminQuality())),icon:const Icon(Icons.fact_check_outlined),label:const Text('Приёмка и оценки')),
                         _filterChip(
                           label: 'Все',
                           selected: _statusFilter == 'Все',
