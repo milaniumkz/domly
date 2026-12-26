@@ -1,0 +1,38 @@
+name: Deploy anonymous version notice to isolated AI Lab
+on:
+  push:
+    branches: [deploy/lab-version-notice-20261226]
+    paths: [ops/lab-version-notice/overlay.cms]
+permissions:
+  contents: read
+concurrency:
+  group: domly-isolated-ai-lab
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guarded notice-only release
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        working-directory: ops/lab-version-notice
+        run: |
+          set -euo pipefail
+          umask 077
+          t="$(mktemp -d)"
+          trap 'rm -rf -- "$t"' EXIT
+          printf '%s' "$SSH_KEY" | base64 -d > "$t/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$t/known_hosts"
+          opts=(-i "$t/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts")
+          sha="$(cat overlay.sha256)"
+          [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
+          scp "${opts[@]}" overlay.cms "$VPS_USER@$VPS_HOST:/opt/domly-ai-lab/deployment-20261211/notice-overlay.cms"
+          ssh "${opts[@]}" "$VPS_USER@$VPS_HOST" "bash -s -- $sha" < deploy.sh
