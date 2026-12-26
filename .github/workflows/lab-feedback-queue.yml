@@ -31,25 +31,33 @@ jobs:
           trap 'rm -rf -- "$t"' EXIT
           printf '%s' "$SSH_KEY" | base64 -d > "$t/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$t/known_hosts"
-          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE' > "$t/queue.json"
+          read -r after_id revision < <(python3 - <<'PY'
+          import json,re
+          p=json.load(open('ops/lab-feedback-observe/poll.json'))
+          assert type(p['after_id']) is int and 0<=p['after_id']<2**63
+          assert re.fullmatch(r'[a-f0-9]{40}',p['expected_revision'])
+          print(p['after_id'],p['expected_revision'])
+          PY
+          )
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" "bash -se -- $after_id $revision" <<'REMOTE' > "$t/queue.json"
           set -euo pipefail
           c=domly-ai-lab
           test "$(docker inspect --format '{{.State.Running}}' "$c")" = true
           rev="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")"
-          test "$rev" = e5ab9e7fdbabb984f931b9850b0d985116cd3ad4
+          test "$rev" = "$2"
           data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
           [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]]
           test "$(realpath "$data")" = "$data"
-          python3 - "$data" <<'PY'
+          python3 - "$data" "$1" <<'PY'
           import json,pathlib,sqlite3,sys,contextlib
-          path=pathlib.Path(sys.argv[1])/'feedback.sqlite3'
+          path=pathlib.Path(sys.argv[1])/'feedback.sqlite3';after=int(sys.argv[2])
           if not path.exists():
               print(json.dumps({'rows':[],'count':0,'max_id':0}));sys.exit(0)
           assert path.is_file() and not path.is_symlink()
           with contextlib.closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=2)) as db:
               db.row_factory=sqlite3.Row
               count,maxid=db.execute("SELECT COUNT(*),COALESCE(MAX(id),0) FROM reply_feedback").fetchone()
-              rows=[dict(row) for row in db.execute("SELECT id,turn_id,question,original_answer,expected_answer,context_json,created_at FROM reply_feedback ORDER BY id LIMIT 100")]
+              rows=[dict(row) for row in db.execute("SELECT id,turn_id,question,original_answer,expected_answer,context_json,created_at FROM reply_feedback WHERE id>? ORDER BY id LIMIT 10",(after,))]
               print(json.dumps({'rows':rows,'count':count,'max_id':maxid},ensure_ascii=False))
           PY
           REMOTE
@@ -57,10 +65,12 @@ jobs:
           import json,sys
           obj=json.load(open(sys.argv[1]))
           assert set(obj)=={'rows','count','max_id'}
-          assert isinstance(obj['rows'],list) and len(obj['rows']) <= 100
+          assert isinstance(obj['rows'],list) and len(obj['rows']) <= 10
           print("QUEUE_TOTAL="+str(obj['count'])+" MAX_ID="+str(obj['max_id'])+" EXPORTED="+str(len(obj['rows'])))
           PY
           openssl cms -encrypt -binary -aes256 -in "$t/queue.json" -outform DER -out owner-feedback.cms ops/lab-feedback-observe/recipient.pem
+          # Only encrypted bytes, never the source text, enter Actions logs.
+          printf 'ENCRYPTED_QUEUE_B64='; base64 -w0 owner-feedback.cms; printf '\n'
       - uses: actions/upload-artifact@v4
         with:
           name: owner-feedback-encrypted
