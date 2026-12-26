@@ -1,3 +1,4 @@
+import '../../quality/quality.dart';
 import '../../utils/cleaning_start.dart';
 import '../../ui/cleaner_work_schedule.dart';
 import '../../theme/domly_palette.dart';
@@ -1052,6 +1053,7 @@ class _CleanerDashboardScreenState extends State<CleanerDashboardScreen> {
     }
     if (!cleaningHasStarted(job)) {
       try {
+        if(!await acknowledgeScope(context,'cleaner_start',orderId:orderId)||!mounted)return;
         await _data.advanceOrderStatus(
           orderId: orderId,
           toStatus: 'in_progress',

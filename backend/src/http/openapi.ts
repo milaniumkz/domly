@@ -561,6 +561,7 @@ export const openApiSpec = {
         requestBody: jsonBody({ orderId: 'uuid', text: 'Описание проблемы', photoUrls: [] }),
       },
     },
+    '/quality': {get:secured('Контроль качества'),post:secured('Подтверждение условий и приёмка')},
     '/reviews': {
       get: secured('Список отзывов пользователя или админа'),
       post: {

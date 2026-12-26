@@ -1,3 +1,4 @@
+import '../../quality/quality.dart';
 import '../../utils/cleaner_order_history.dart';
 import '../../theme/domly_palette.dart';
 import '../common/customer_rating_dialog.dart';
@@ -1368,6 +1369,7 @@ class _CleanerOrdersScreenState extends State<CleanerOrdersScreen>
 
     if (status == 'confirmed' || status == 'assigned') {
       try {
+        if(!await acknowledgeScope(context,'cleaner_start',orderId:orderId)||!mounted)return;
         await _data.advanceOrderStatus(
           orderId: orderId,
           toStatus: 'in_progress',

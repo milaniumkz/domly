@@ -1,3 +1,4 @@
+import {qualityConfig,validateQuality,scopeFor,checkTransition} from '../../modules/quality';
 import {debtSql,addonDebtSql} from '../../modules/orderDebt';
 import {serverConversions,installReport,conversionHistory} from '../../modules/serverConversions';
 import {attachPurchase,metaEnabled,mobileOpen} from '../../modules/metaPurchase';
@@ -4571,6 +4572,75 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     ok(res, row);
   }));
 
+  router.get('/quality',auth(),asyncHandler(async(req,res)=>{
+    const u=req.user!;
+    const config=await qualityConfig(deps.db);
+    if(req.query.settings==='1')return ok(res,{config});
+    if(['admin','superadmin'].includes(u.role)){
+      if(req.query.number&&!/^\d{1,15}$/.test(String(req.query.number)))throw new ApiError(400,'invalid_order','Введите номер заказа.');
+      const rows=(await deps.db.query(`SELECT q.*,o.numeric_id FROM quality_events q LEFT JOIN service_orders o ON o.id=q.order_id
+       WHERE ($1::bigint IS NULL OR o.numeric_id=$1) ORDER BY q.id DESC LIMIT 250`,[req.query.number||null])).rows;
+      if(req.query.number){
+        const history=(await deps.db.query(`SELECT o.numeric_id,h.* FROM service_orders o CROSS JOIN LATERAL (
+         SELECT actor_id,created_at,'status' kind,jsonb_build_object('note',new_status) details FROM order_status_history WHERE order_id=o.id
+         UNION ALL SELECT r.cleaner_id,coalesce(i.checked_at,i.created_at),'task',jsonb_build_object('note',concat(CASE WHEN i.checked THEN '✓ ' ELSE '— ' END,i.title_ru)) FROM checklist_reports r JOIN checklist_report_items i ON i.report_id=r.id WHERE r.order_id=o.id
+         UNION ALL SELECT cleaner_id,updated_at,'photos',jsonb_build_object('photos',photo_urls) FROM photo_reports WHERE order_id=o.id
+         UNION ALL SELECT cleaner_id,updated_at,'photos',jsonb_build_object('photos',photo_urls) FROM team_photo_reports WHERE order_id=o.id
+         ) h WHERE o.numeric_id=$1`,[req.query.number])).rows;
+        rows.push(...history);
+        rows.sort((a,b)=>Number(b.created_at)-Number(a.created_at));
+      }
+      return ok(res,{config,rows});
+    }
+    const pending=(await deps.db.query(`SELECT o.id,o.numeric_id,q.kind,q.details,q.id AS revision FROM service_orders o
+      JOIN LATERAL (SELECT id,kind,details FROM quality_events WHERE order_id=o.id AND kind IN ('completed','accepted','absent','issue','fixed') ORDER BY id DESC LIMIT 1) q ON true
+      WHERE o.status='completed' AND ($2<>'customer' OR o.customer_id=$1) AND (o.cleaner_id IS NOT NULL OR EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=o.id AND m.cleaner_id IS NOT NULL))
+      AND (CASE WHEN $2='customer' THEN o.customer_id=$1 AND q.kind!='issue' AND
+       (q.kind='fixed' OR NOT EXISTS(SELECT 1 FROM reviews r WHERE r.order_id=o.id AND r.author_role='customer'))
+       ELSE $2='cleaner' AND q.kind='issue' AND domly_order_has_cleaner(o.id,$1) END)
+      ORDER BY q.id LIMIT 1`,[u.id,u.role])).rows[0];
+    ok(res,{config,pending:pending??null});
+  }));
+
+  router.post('/quality',auth(['customer','cleaner']),asyncHandler(async(req,res)=>{
+    const b=req.body,u=req.user!, kind=String(b.kind), note=String(b.note??'').trim().slice(0,2000);
+    const order:any=b.orderId?await getVisibleOrder(deps.db,b.orderId,u):null;
+    const booking=kind==='booking'&&!order&&u.role==='customer';
+    if(!booking&&!order)throw new ApiError(400,'order_required','Укажите заказ.');
+    const ack=booking||(kind==='change'&&u.role==='customer')||kind===(u.role==='cleaner'?'cleaner_start':'customer_start');
+    if(ack&&order&&u.role==='customer'&&order.customer_id!==u.id)throw new ApiError(403,'forbidden','Чужой заказ.');
+    const scope=ack?await scopeFor(deps.db,u.id,b,order):null;
+    if(ack&&b.preview)return ok(res,{scope});
+    if(ack&&JSON.stringify(scope)!==JSON.stringify(b.scope))throw new ApiError(409,'scope_changed','Состав заказа изменился. Откройте описание повторно.');
+    const photo=typeof b.photo==='string'?b.photo.slice(0,2048):null;
+    const details=ack?{scope,date:String(b.date??'').slice(0,10),time:String(b.time??'').slice(0,8),note,photo}:{note,photo};
+    const event=await deps.db.transaction(async tx=>{
+      if(order){
+        const current=(await tx.query('SELECT * FROM service_orders WHERE id=$1 FOR UPDATE',[order.id])).rows[0];
+        if(!current||current.customer_id!==order.customer_id||
+           (u.role==='cleaner'&&!(await tx.query('SELECT domly_order_has_cleaner($1,$2) allowed',[order.id,u.id])).rows[0].allowed))
+          throw new ApiError(409,'changed','Обновите заказ.');
+        if(ack&&JSON.stringify(await scopeFor(tx,u.id,b,current))!==JSON.stringify(scope))
+          throw new ApiError(409,'scope_changed','Состав заказа изменился. Откройте описание повторно.');
+        if(!ack){
+          const last=(await tx.query("SELECT id,kind FROM quality_events WHERE order_id=$1 AND kind IN ('completed','accepted','absent','issue','fixed') ORDER BY id DESC LIMIT 1",[order.id])).rows[0];
+          if(current.status!=='completed'||last?.id!==b.revision)throw new ApiError(409,'changed','Обновите заказ.');
+          checkTransition(u.role,kind,last.kind,note);
+        }else if(['completed','cancelled'].includes(current.status))throw new ApiError(409,'closed','Заказ закрыт.');
+      }
+      return (await tx.query('INSERT INTO quality_events(order_id,actor_id,kind,details) VALUES($1,$2,$3,$4) RETURNING id',[order?.id??null,u.id,kind,JSON.stringify(details)])).rows[0];
+    });
+    if(!ack){
+      const target=kind==='issue'?order.cleaner_id:kind==='fixed'?order.customer_id:null;
+      const title=kind==='issue'?'Замечания по уборке':'Проверьте исправления';
+      const recipients=new Set<string>(target?[target]:[]);
+      if(kind==='issue')for(const m of (await deps.db.query("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND status='completed'",[order.id])).rows)if(m.cleaner_id)recipients.add(m.cleaner_id);
+      for(const recipient of recipients)await deps.notifications.create({userId:recipient,titleRu:title,bodyRu:'Откройте заказ №'+order.numeric_id,targetType:'order',targetId:order.id,dedupeKey:'quality-'+event.id+'-'+recipient});
+      if(kind==='issue')await deps.notifications.createAdminEvent({event:'review',titleRu:title,bodyRu:'Заказ №'+order.numeric_id,targetType:'order',targetId:order.id,dedupeKey:'quality-admin-'+event.id});
+    }
+    ok(res,event);
+  }));
+
   router.get('/reviews', auth(), asyncHandler(async (req, res) => {
     const filters: string[] = [];
     const values: unknown[] = [];
@@ -4607,7 +4677,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         bodyRu:`Оценка: ${result.review.rating} из 5.${comment?'\n'+comment:''}${toCleaner?'\nОтзывы: Профиль → Рейтинг.':''}`,
         bodyKk:`Баға: 5 ішінен ${result.review.rating}.${comment?'\n'+comment:''}${toCleaner?'\nПікірлер: Профиль → Рейтинг.':''}`,
         targetType:toCleaner?'user':'order',targetId:toCleaner?'review:'+result.review.id:String(req.body.orderId),dedupeKey:'received-review:'+result.review.id});
-      await deps.notifications.createAdminEvent({event:'review',titleRu:'Новый отзыв',bodyRu:`Участник заказа оставил оценку ${result.review.rating}.`,targetType:'review',targetId:result.review.id,dedupeKey:`review-${result.review.id}`});
+      await deps.notifications.createAdminEvent({event:'review',titleRu:result.review.rating<=2?'Срочно • проверить уборку':result.review.rating===3?'Проверить уборку':'Новый отзыв',bodyRu:`Участник заказа оставил оценку ${result.review.rating}.`,targetType:'review',targetId:result.review.id,dedupeKey:`review-${result.review.id}`});
     }
     ok(res,saved.review,saved.created?201:200);
   }));
@@ -4786,6 +4856,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.post('/admin/settings', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const changes=req.body.settings && typeof req.body.settings==='object' && !Array.isArray(req.body.settings)
       ? req.body.settings : {[req.body.key]:req.body.value};
+    if(Object.prototype.hasOwnProperty.call(changes,'qualityRules'))validateQuality(changes.qualityRules);
     if(Object.prototype.hasOwnProperty.call(changes,'bookingDaysAhead') && !validBookingDays(changes.bookingDaysAhead))
       throw new ApiError(400,'invalid_booking_days','Укажите целое число дней от 0 до 3650.');
     if(Object.prototype.hasOwnProperty.call(changes,giftPolicyKey) && !validGiftPolicy(changes[giftPolicyKey]))

@@ -1,3 +1,4 @@
+import '../../quality/quality.dart';
 import '../../theme/domly_palette.dart';
 import 'dart:async';
 import '../../utils/notification_destination.dart';
@@ -534,6 +535,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     Map<String, dynamic> item,
   ) async {
     try {
+      if(confirmed&&!await acknowledgeScope(context,'customer_start',orderId:orderId))return;
       await FirestoreDataService.instance.confirmCleaningStart(
         orderId: orderId,
         confirmed: confirmed,

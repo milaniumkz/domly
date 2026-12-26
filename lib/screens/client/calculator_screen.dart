@@ -1,3 +1,4 @@
+import '../../quality/quality.dart';
 import '../../ui/special_cleaning_booking_picker.dart';
 import '../../ui/package_consent_dialog.dart';
 import '../../ui/quarterly_visits_dialog.dart';
@@ -1714,6 +1715,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         );
         if (!mounted || selectedBooking == null) return;
       }
+      if(selectedBooking!=null&&(!await acknowledgeScope(context,'booking',packageId:pkg!['id'].toString(),date:selectedBooking.date,time:selectedBooking.startTime,addons:_selectedAddonsDetailed())||!mounted))return;
       final paymentSelection = await showPaymentMethodOptionsDialog(
         context,
         bonusBalance: 0,

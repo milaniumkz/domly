@@ -1,3 +1,4 @@
+import '../../quality/quality.dart';
 import '../../ui/booking_availability_watch.dart';
 import '../../utils/calendar_availability.dart';
 import '../../utils/booking_addon_data.dart';
@@ -2048,6 +2049,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
       final selectedTime =
           await _showTimePickerBottomSheet(dateKey: dateKey, slots: slots);
       if (mounted && selectedTime != null) {
+ if(!await acknowledgeScope(context,'booking',subscriptionId:widget.subscriptionId,date:dateKey,time:selectedTime,addons:_allSelectedAddonsForDate(dateKey))||!mounted)return;
         setState(() {
           _selectedTimes[dateKey] = selectedTime;
           if (_pendingAddonDateKey == dateKey) _pendingAddonDateKey = null;

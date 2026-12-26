@@ -1,3 +1,4 @@
+import '../../quality/quality.dart';
 import 'gift_certificates_screen.dart';
 import '../../utils/cleaning_start.dart';
 import '../../ui/customer_cleaning_start_prompt.dart';
@@ -2099,8 +2100,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
       ),
       address: (order['address'] ?? '').toString(),
       schedule: '${cleaningDateLabel(order)} · ${order['time'] ?? ''}',
-      onAnswer: (confirmed) =>
-          _data.confirmCleaningStart(orderId: id, confirmed: confirmed),
+      onAnswer: (confirmed) async{
+ if(confirmed&&!await acknowledgeScope(context,'customer_start',orderId:id))return;
+ await _data.confirmCleaningStart(orderId: id, confirmed: confirmed);
+ },
     );
   }
 

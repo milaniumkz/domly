@@ -1,8 +1,10 @@
+import {validateFeedback} from './quality';
 import {ApiError} from '../common/api';
 import {Database} from '../infrastructure/db/Database';
 import {first} from '../common/sql';
 
 export async function saveOrderReview(db:Database,actor:{id:string;role:string},input:any) {
+  if(input.feedback!=null)validateFeedback(input.feedback);
   const rating=Number(input.rating);
   if(!Number.isInteger(rating)||rating<1||rating>5)throw new ApiError(400,'invalid_rating','Выберите оценку от 1 до 5.');
   if(!input.orderId)throw new ApiError(400,'order_required','Выберите заказ для оценки.');
@@ -18,6 +20,14 @@ export async function saveOrderReview(db:Database,actor:{id:string;role:string},
     if(!participants.length)throw new ApiError(409,'cleaner_required','У заказа не назначена уборщица.');
     const positive=Array.isArray(input.positiveTraits)?input.positiveTraits.map(String).filter(Boolean):[];
     const negative=Array.isArray(input.negativeTraits)?input.negativeTraits.map(String).filter(Boolean):[];
+    if(!cleaner && input.feedback!=null){
+      const last=(await tx.query("SELECT kind FROM quality_events WHERE order_id=$1 AND kind IN ('completed','accepted','absent','issue','fixed') ORDER BY id DESC LIMIT 1",[order.id])).rows[0];
+      if(last&&!['accepted','absent'].includes(last.kind))throw new ApiError(409,'accept_first','Сначала проверьте результат.');
+      if(last && (await tx.query("SELECT 1 FROM quality_events WHERE order_id=$1 AND kind='rating' LIMIT 1",[order.id])).rows.length)
+        throw new ApiError(409,'already_rated','Оценка уже принята. Обновите статус.');
+      if(rating<=3)await tx.query("INSERT INTO complaints(customer_id,cleaner_id,order_id,title,body) VALUES($1,$2,$3,$4,$5)",[actor.id,order.cleaner_id,order.id,(rating<=2?'Срочно • ':'')+'Проверка оценки '+rating+'/5',[...negative,input.comment].filter(Boolean).join('\n')]);
+      await tx.query("INSERT INTO quality_events(order_id,actor_id,kind,details) VALUES($1,$2,'rating',$3)",[order.id,actor.id,JSON.stringify({rating,feedback:input.feedback,positive,negative,comment:input.comment,photo:input.photoUrl})]);
+    }
     const results=[];
     for(const cleanerId of participants){
       const existing=first<any>((await tx.query('SELECT id FROM reviews WHERE order_id=$1 AND author_role=$2 AND cleaner_id=$3 ORDER BY created_at DESC LIMIT 1',[order.id,actor.role,cleanerId])).rows);

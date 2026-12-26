@@ -1,3 +1,4 @@
+import '../quality/quality.dart';
 import '../screens/client/gift_certificates_screen.dart';
 import 'route_parameters.dart';
 import '../ui/customer_new_year.dart';
@@ -1139,7 +1140,7 @@ class _DomlyAppState extends State<DomlyApp> {
 
     if (config.flavor == AppFlavor.pro) {
       return authController.isAuthenticated
-          ? const CleanerDashboardScreen()
+          ? const QualityGate(child:CleanerDashboardScreen())
           : PhoneAuthScreen(
               title: config.title,
               postAuthRoute: config.postAuthRoute,
@@ -1147,7 +1148,7 @@ class _DomlyAppState extends State<DomlyApp> {
     }
 
     return authController.isAuthenticated
-        ? const ClientHomeScreen()
+        ? const QualityGate(child:ClientHomeScreen())
         : PhoneAuthScreen(
             title: config.title,
             postAuthRoute: config.postAuthRoute,
@@ -1205,8 +1206,9 @@ class _DomlyAppState extends State<DomlyApp> {
           settings.name != '/client/profile' &&
           settings.name != '/client/gifts' &&
           settings.name != '/client/training-order') {
-        return _CustomerAddressGate(child: visibleChild);
+        return _CustomerAddressGate(child: QualityGate(child:visibleChild));
       }
+      if(config.flavor==AppFlavor.pro && access==_RouteAccess.cleaner)return QualityGate(child:visibleChild);
       return visibleChild;
     }
 

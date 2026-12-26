@@ -514,6 +514,7 @@
     "key": "t_1f38ce4d9e661a5c",
     "source": "{p0} из 5",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/common/review_screen.dart"
     ]
   },
@@ -1304,6 +1305,13 @@
     ]
   },
   {
+    "key": "t_92ce739a759b551b",
+    "source": "Важно! {p0}",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_28035725e9a7ad55",
     "source": "Важно:",
     "locations": [
@@ -1619,6 +1627,13 @@
     "source": "Верификация подтверждена",
     "locations": [
       "lib/screens/cleaner/cleaner_verification_screen.dart"
+    ]
+  },
+  {
+    "key": "t_5ee12b3f7b052310",
+    "source": "Вернуться",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -2602,6 +2617,13 @@
     ]
   },
   {
+    "key": "t_0c969a8c26b03c59",
+    "source": "Где и что нужно исправить?",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_ec583abf6b6bca60",
     "source": "Генеральная уборка",
     "locations": [
@@ -2772,6 +2794,7 @@
     "key": "t_8d2fab2d123f89ab",
     "source": "Да",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/common/notifications_screen.dart"
     ]
@@ -3030,6 +3053,13 @@
     ]
   },
   {
+    "key": "t_e5c93c6a55eeec36",
+    "source": "Дисциплина",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_edbcae5161c6c3d0",
     "source": "Длинная тревога",
     "locations": [
@@ -3163,6 +3193,13 @@
     "source": "Добавить квартиру",
     "locations": [
       "lib/ui/customer_apartments_card.dart"
+    ]
+  },
+  {
+    "key": "t_6585e64097d0a448",
+    "source": "Добавить фото с разрешения клиента",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -3537,6 +3574,7 @@
     "key": "t_13212df1ad94d346",
     "source": "Дополнительные услуги",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/client/calculator_screen.dart",
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/gift_certificates_screen.dart",
@@ -3835,6 +3873,13 @@
     "source": "Если хотите заменить фото нажмите на него",
     "locations": [
       "lib/screens/client/area_confirmation_screen.dart"
+    ]
+  },
+  {
+    "key": "t_f12b3cd83b1283e5",
+    "source": "Есть замечания",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -4278,6 +4323,13 @@
     ]
   },
   {
+    "key": "t_7439efefc9cea455",
+    "source": "Заказ №{p0} • {p1}",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_6ae4f078633ea08f",
     "source": "Заказ: {p0}",
     "locations": [
@@ -4399,6 +4451,13 @@
     "source": "Заменён новой заявкой",
     "locations": [
       "lib/utils/working_schedule.dart"
+    ]
+  },
+  {
+    "key": "t_494e17030badf1c4",
+    "source": "Замечания клиента",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -5015,6 +5074,13 @@
     ]
   },
   {
+    "key": "t_6e6245d4e0b3b113",
+    "source": "Исправить позже",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_d5fec7479b43780f",
     "source": "История",
     "locations": [
@@ -5353,6 +5419,13 @@
     ]
   },
   {
+    "key": "t_67b0465b72d3b271",
+    "source": "Качество уборки",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_0d70e45710d8dec0",
     "source": "Квартальный пакет",
     "locations": [
@@ -5443,6 +5516,13 @@
     "source": "Клиент: {p0}",
     "locations": [
       "lib/screens/cleaner/cleaner_orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_a9d1d87bdd75c45e",
+    "source": "Клинер опоздала",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -5597,6 +5677,7 @@
     "key": "t_829038c9ec94c152",
     "source": "Комментарий",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/cleaner/cleaner_checklist_screen.dart",
       "lib/screens/common/customer_rating_dialog.dart"
     ]
@@ -6388,6 +6469,7 @@
     "key": "t_f6dab074d7bbc4ac",
     "source": "Назад",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/cleaner/cleaner_checklist_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart",
       "lib/screens/client/online_payment_screen.dart",
@@ -6609,6 +6691,13 @@
     ]
   },
   {
+    "key": "t_ea2e8dfa9cd3b823",
+    "source": "Не могу проверить лично",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_36c1e7511d4b107d",
     "source": "Не найден ID заказа для чек-листа.",
     "locations": [
@@ -6706,6 +6795,13 @@
     "source": "Не распространяется на услуги",
     "locations": [
       "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
+    "key": "t_03bbe6e86fd022fb",
+    "source": "Не уверен(а)",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -7230,6 +7326,20 @@
     ]
   },
   {
+    "key": "t_119811b2279b5531",
+    "source": "Не удалось получить состав уборки. {p0}",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_71e08c68a8e6e283",
+    "source": "Не удалось прикрепить фото",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_2314fbfb7f65c94d",
     "source": "Не удалось принять заказ",
     "locations": [
@@ -7417,6 +7527,7 @@
     "key": "t_f82a8219414c7c8e",
     "source": "Нет",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/common/notifications_screen.dart",
@@ -7795,6 +7906,13 @@
     ]
   },
   {
+    "key": "t_6cc5dc83580ace23",
+    "source": "Обновить статус",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_5ded14de7498b522",
     "source": "Обновление по заказу",
     "locations": [
@@ -7843,6 +7961,13 @@
     "source": "Обучение заказу",
     "locations": [
       "lib/screens/client/training_order_screen.dart"
+    ]
+  },
+  {
+    "key": "t_65ca123b53df5b51",
+    "source": "Общение",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -8860,6 +8985,13 @@
     ]
   },
   {
+    "key": "t_a041095b566199a9",
+    "source": "Отправить оценку",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_fcb56155c16b6dc7",
     "source": "Отправить повторно",
     "locations": [
@@ -9026,6 +9158,13 @@
     ]
   },
   {
+    "key": "t_806bc229a9da5743",
+    "source": "Оцените уборку",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_4a32938e99773047",
     "source": "Оцените уборщицу и оставьте отзыв о визите",
     "locations": [
@@ -9037,6 +9176,13 @@
     "source": "Оценить клиента",
     "locations": [
       "lib/screens/cleaner/cleaner_orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_209be4f826e574c5",
+    "source": "Оценить по категориям",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -9079,6 +9225,20 @@
     "source": "Оценка уборки",
     "locations": [
       "lib/screens/common/review_screen.dart"
+    ]
+  },
+  {
+    "key": "t_75edb7bd5480e796",
+    "source": "Очень плохо",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_5a74ccd3029e4d1e",
+    "source": "Очень хорошо",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -9321,6 +9481,13 @@
     ]
   },
   {
+    "key": "t_8fdb47cb5b5567e4",
+    "source": "Передать на проверку",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_2ce6bd949611082f",
     "source": "Переходы, регистрации, покупки, бонусы",
     "locations": [
@@ -9395,6 +9562,13 @@
     "source": "Плохих оценок",
     "locations": [
       "lib/screens/cleaner/cleaner_rating_screen.dart"
+    ]
+  },
+  {
+    "key": "t_9000447133ee21fd",
+    "source": "Плохо",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -10151,6 +10325,7 @@
     "key": "t_33de18099467b80b",
     "source": "Помощь",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/client/settings_screen.dart"
     ]
   },
@@ -10453,6 +10628,13 @@
     ]
   },
   {
+    "key": "t_8e5eb2e18b23f201",
+    "source": "Превосходно",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_a7c9020875cc7da9",
     "source": "Предварительная запись",
     "locations": [
@@ -10650,6 +10832,7 @@
     "key": "t_d9f970393f361b12",
     "source": "Прикрепить фото",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/common/review_screen.dart"
     ]
   },
@@ -10682,6 +10865,13 @@
     ]
   },
   {
+    "key": "t_c2027813b942b766",
+    "source": "Принимаю без замечаний",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_8b9ab48183dc4501",
     "source": "Принять",
     "locations": [
@@ -10707,6 +10897,20 @@
     "source": "Причина отклонения",
     "locations": [
       "lib/ui/area_document_rejection.dart"
+    ]
+  },
+  {
+    "key": "t_7a95ce9141d2e2ad",
+    "source": "Пришла вовремя",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_daafc2f76965679c",
+    "source": "Приёмка уборки",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -10853,10 +11057,18 @@
     "key": "t_3f75368ab95890bb",
     "source": "Продолжить",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart",
       "lib/screens/client/package_selection_screen.dart",
       "lib/screens/common/purchase_terms_dialog.dart",
       "lib/screens/role_selection_screen.dart"
+    ]
+  },
+  {
+    "key": "t_029139619288f06d",
+    "source": "Продолжить без фото",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -10912,6 +11124,13 @@
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/services/app_config_service.dart"
+    ]
+  },
+  {
+    "key": "t_ae9a09073162c2c8",
+    "source": "Профессионализм",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -11302,6 +11521,13 @@
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
+    "key": "t_d2fd9dec950d4c9b",
+    "source": "С перечнем работ и порядком приёмки ознакомлен(а)",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -11902,6 +12128,20 @@
     "source": "Сообщения и звонок доступны из нижнего меню и карточки заказа.",
     "locations": [
       "lib/ui/first_run_tutorial.dart"
+    ]
+  },
+  {
+    "key": "t_e1c40afbc936b826",
+    "source": "Сообщить о недочётах",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_61f727b36ac74c0c",
+    "source": "Состояние квартиры до уборки • необязательно",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -12846,6 +13086,13 @@
     ]
   },
   {
+    "key": "t_a9bce25e60e97071",
+    "source": "Убрать фото",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_3a42cfebfe4c476e",
     "source": "Уведомление",
     "locations": [
@@ -12920,6 +13167,13 @@
     ]
   },
   {
+    "key": "t_ade894857489cdaf",
+    "source": "Удалить фото",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_6d6538ca9445234a",
     "source": "Удаляем...",
     "locations": [
@@ -12938,6 +13192,13 @@
     "source": "Удобное время",
     "locations": [
       "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_a38aaafd8e509e19",
+    "source": "Удовлетворительно",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -13261,6 +13522,13 @@
     "source": "Фото не добавлены",
     "locations": [
       "lib/screens/common/complaint_screen.dart"
+    ]
+  },
+  {
+    "key": "t_6b852501fa5d6c2b",
+    "source": "Фото не загружено. Можно продолжить без фото.",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -13789,6 +14057,7 @@
     "key": "t_4a43f01778303b73",
     "source": "Что входит в уборку",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/ui/package_consent_dialog.dart"
     ]
   },
@@ -13804,6 +14073,27 @@
     "source": "Что входит:",
     "locations": [
       "lib/ui/info_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_7202e42427cd678d",
+    "source": "Что вы хотите отметить? Можно выбрать несколько пунктов или пропустить.",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_fd27a30ea8acd11d",
+    "source": "Что заметили?",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_ff2d804dc89b1bfe",
+    "source": "Что исправили?",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {

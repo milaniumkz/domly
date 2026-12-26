@@ -1,0 +1,128 @@
+import 'dart:convert';
+import 'package:domly/services/backend_api_service.dart';
+import 'package:domly/services/session_store.dart';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:domly/quality/quality.dart';
+
+void main() {
+  testWidgets('cleaner can confirm scope without selecting or uploading photos',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SessionStore(surface: SessionSurface.pro);
+    await store.saveBackendSession(const BackendSession(
+        accessToken: 'test',
+        refreshToken: 'test',
+        userId: 'cleaner',
+        role: 'cleaner'));
+    final requests = <Map>[];
+    final api = BackendApiService.forTesting(
+        sessionStore: store,
+        client: MockClient((r) async {
+          expect(r.url.path, endsWith('/quality'));
+          final b = jsonDecode(r.body) as Map;
+          requests.add(b);
+          return http.Response(
+              jsonEncode({
+                'ok': true,
+                'data': b['preview'] == true
+                    ? {
+                        'scope': {
+                          'tasks': ['task'],
+                          'extras': [
+                            {
+                              'title_ru': 'oven',
+                              'quantity': 1,
+                              'description_ru': 'inside'
+                            }
+                          ],
+                          'exclusions': 'limits',
+                          'warning': 'check'
+                        }
+                      }
+                    : {'id': '1'}
+              }),
+              200);
+        }));
+    bool? result;
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (context) => Scaffold(
+                body: TextButton(
+                    onPressed: () async {
+                      result = await acknowledgeScope(context, 'cleaner_start',
+                          orderId: 'order', api: api);
+                    },
+                    child: const Text('start'))))));
+    await tester.tap(find.text('start'));
+    await tester.pumpAndSettle();
+    expect(find.text('inside'), findsOneWidget);
+    final next = find.widgetWithText(FilledButton, 'Продолжить без фото');
+    expect(tester.widget<FilledButton>(next).onPressed, isNull);
+    await tester.ensureVisible(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(result, true);
+    expect(requests.length, 2);
+    expect(requests.last['photo'], isNull);
+  });
+
+  for (final width in [320.0, 430.0]) {
+    testWidgets(
+        'quality review $width: no default, mixed feedback, tag reset, no dismissal',
+        (tester) async {
+      tester.view.physicalSize = Size(width, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(
+          home: Builder(
+              builder: (context) => Scaffold(
+                  body: TextButton(
+                      onPressed: () => showDialog(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => MediaQuery(
+                              data: MediaQuery.of(context)
+                                  .copyWith(textScaler: TextScaler.linear(1.4)),
+                              child: const QualityForm(order: {
+                                'numeric_id': 12,
+                                'kind': 'accepted'
+                              }, config: {
+                                '5': 'Вежливая и доброжелательная',
+                                '2': 'Низкое качество уборки',
+                                'repeat': 'Пригласить повторно?',
+                                'recommend': 'Порекомендовать?'
+                              }))),
+                      child: const Text('test'))))));
+      await tester.tap(find.text('test'));
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, 'Отправить оценку'))
+              .onPressed,
+          isNull);
+      await tester.tap(find.byTooltip('5 из 5'));
+      await tester.pumpAndSettle();
+      expect(find.text('Клинер опоздала'), findsOneWidget);
+      expect(find.text('Вежливая и доброжелательная'), findsOneWidget);
+      await tester.tap(find.byTooltip('2 из 5'));
+      await tester.pumpAndSettle();
+      expect(find.text('Вежливая и доброжелательная'), findsNothing);
+      expect(find.text('Низкое качество уборки'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(QualityForm), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

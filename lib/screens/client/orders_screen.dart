@@ -1,3 +1,4 @@
+import '../../quality/quality.dart';
 import '../../ui/booking_availability_watch.dart';
 import '../../utils/calendar_availability.dart';
 import '../../utils/cleaning_start.dart';
@@ -2417,6 +2418,7 @@ class _OrdersScreenState extends State<OrdersScreen>
       return;
     }
     try {
+      if(confirmed&&!await acknowledgeScope(context,'customer_start',orderId:orderId))return;
       await _data.confirmCleaningStart(orderId: orderId, confirmed: confirmed);
       if (!mounted) {
         return;
@@ -3142,6 +3144,14 @@ class _OrdersScreenState extends State<OrdersScreen>
         return;
       }
 
+      if (!await acknowledgeScope(
+        context,
+        'change',
+        orderId: slot['id'].toString(),
+        date: (selectedDate ?? _slotDate(slot)).toIso8601String().split('T').first,
+        time: selectedTime ?? slot['time']?.toString(),
+        addons: nextAddonsDetailed,
+      ) || !mounted) return;
       final saved = await PaymentLinkService.runBlocking(
         context,
         task: () => _data.updateScheduledCleaning(
