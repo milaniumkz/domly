@@ -1,0 +1,68 @@
+name: Read DomLY owner feedback queue
+on:
+  push:
+    branches: [ops/lab-feedback-observe-20261226]
+    paths: [.github/workflows/lab-feedback-queue.yml, ops/lab-feedback-observe/poll.json]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: domly-ai-lab-owner-feedback-read
+  cancel-in-progress: false
+jobs:
+  queue:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read only owner-submitted feedback (encrypted)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          t="$(mktemp -d)"
+          trap 'rm -rf -- "$t"' EXIT
+          printf '%s' "$SSH_KEY" | base64 -d > "$t/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$t/known_hosts"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE' > "$t/queue.json"
+          set -euo pipefail
+          c=domly-ai-lab
+          test "$(docker inspect --format '{{.State.Running}}' "$c")" = true
+          rev="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")"
+          test "$rev" = e5ab9e7fdbabb984f931b9850b0d985116cd3ad4
+          data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
+          [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]]
+          test "$(realpath "$data")" = "$data"
+          python3 - "$data" <<'PY'
+          import json,pathlib,sqlite3,sys,contextlib
+          path=pathlib.Path(sys.argv[1])/'feedback.sqlite3'
+          if not path.exists():
+              print(json.dumps({'rows':[],'count':0,'max_id':0}));sys.exit(0)
+          assert path.is_file() and not path.is_symlink()
+          with contextlib.closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=2)) as db:
+              db.row_factory=sqlite3.Row
+              count,maxid=db.execute("SELECT COUNT(*),COALESCE(MAX(id),0) FROM reply_feedback").fetchone()
+              rows=[dict(row) for row in db.execute("SELECT id,turn_id,question,original_answer,expected_answer,context_json,created_at FROM reply_feedback ORDER BY id LIMIT 100")]
+              print(json.dumps({'rows':rows,'count':count,'max_id':maxid},ensure_ascii=False))
+          PY
+          REMOTE
+          python3 - "$t/queue.json" <<'PY'
+          import json,sys
+          obj=json.load(open(sys.argv[1]))
+          assert set(obj)=={'rows','count','max_id'}
+          assert isinstance(obj['rows'],list) and len(obj['rows']) <= 100
+          print("QUEUE_TOTAL="+str(obj['count'])+" MAX_ID="+str(obj['max_id'])+" EXPORTED="+str(len(obj['rows'])))
+          PY
+          openssl cms -encrypt -binary -aes256 -in "$t/queue.json" -outform DER -out owner-feedback.cms ops/lab-feedback-observe/recipient.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owner-feedback-encrypted
+          path: owner-feedback.cms
+          retention-days: 1
