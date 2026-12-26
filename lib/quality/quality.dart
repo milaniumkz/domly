@@ -1,3 +1,4 @@
+import '../localization/translation_controller.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../app/debug_session.dart';
@@ -62,7 +63,7 @@ Future<bool> acknowledgeScope(BuildContext context, String kind,
                       canPop: false,
                       child: AlertDialog(
                           scrollable: true,
-                          title: const Text('Что входит в уборку'),
+                          title: Text('Что входит в уборку'.tr()),
                           content: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -72,7 +73,7 @@ Future<bool> acknowledgeScope(BuildContext context, String kind,
                                     padding: const EdgeInsets.only(bottom: 8),
                                     child: Text('• $task')),
                               if ((scope['extras'] as List).isNotEmpty)
-                                const Text('Дополнительные услуги',
+                                Text('Дополнительные услуги'.tr(),
                                     style:
                                         TextStyle(fontWeight: FontWeight.bold)),
                               for (final item in scope['extras'])
@@ -92,13 +93,14 @@ Future<bool> acknowledgeScope(BuildContext context, String kind,
                                               color: Color(0xff633400),
                                               fontWeight: FontWeight.bold)))),
                               if (cleaner) ...[
-                                const Text(
-                                    'Состояние квартиры до уборки • необязательно'),
+                                Text(
+                                    'Состояние квартиры до уборки • необязательно'
+                                        .tr()),
                                 TextField(
                                     maxLength: 2000,
                                     onChanged: (v) => note = v,
-                                    decoration: const InputDecoration(
-                                        hintText: 'Что заметили?')),
+                                    decoration: InputDecoration(
+                                        hintText: 'Что заметили?'.tr())),
                                 TextButton(
                                     onPressed: busy
                                         ? null
@@ -128,15 +130,17 @@ Future<bool> acknowledgeScope(BuildContext context, String kind,
                                               }
                                             }
                                           },
-                                    child: Text(photo == null
-                                        ? 'Добавить фото с разрешения клиента'
-                                        : 'Убрать фото'))
+                                    child: Text((photo == null
+                                            ? 'Добавить фото с разрешения клиента'
+                                            : 'Убрать фото')
+                                        .tr()))
                               ],
                               CheckboxListTile(
                                   contentPadding: EdgeInsets.zero,
                                   value: checked,
-                                  title: const Text(
-                                      'С перечнем работ и порядком приёмки ознакомлен(а)'),
+                                  title: Text(
+                                      'С перечнем работ и порядком приёмки ознакомлен(а)'
+                                          .tr()),
                                   onChanged: busy
                                       ? null
                                       : (v) =>
@@ -149,12 +153,13 @@ Future<bool> acknowledgeScope(BuildContext context, String kind,
                                 onPressed: busy
                                     ? null
                                     : () => Navigator.pop(context, false),
-                                child: const Text('Вернуться')),
+                                child: Text('Вернуться'.tr())),
                             FilledButton(
                                 onPressed: checked && !busy ? submit : null,
-                                child: Text(cleaner && photo == null
-                                    ? 'Продолжить без фото'
-                                    : 'Продолжить'))
+                                child: Text((cleaner && photo == null
+                                        ? 'Продолжить без фото'
+                                        : 'Продолжить')
+                                    .tr()))
                           ]));
                 })) ??
         false;
@@ -286,7 +291,8 @@ class _FormState extends State<QualityForm> {
   }
 
   Widget action(String kind, String text, bool enabled) => FilledButton(
-      onPressed: busy || !enabled ? null : () => send(kind), child: Text(text));
+      onPressed: busy || !enabled ? null : () => send(kind),
+      child: Text(text.tr()));
   @override
   Widget build(BuildContext context) {
     final p = widget.order, c = widget.config;
@@ -309,7 +315,7 @@ class _FormState extends State<QualityForm> {
                             child: TextButton(
                                 onPressed: () =>
                                     Navigator.pushNamed(context, '/assistant'),
-                                child: const Text('Помощь'))),
+                                child: Text('Помощь'.tr()))),
                       if (review) ...[
                         stars(score, (i) {
                           if (score != i) tags.clear();
@@ -323,9 +329,11 @@ class _FormState extends State<QualityForm> {
                             'Удовлетворительно',
                             'Очень хорошо',
                             'Превосходно'
-                          ][score]),
-                          const Text(
-                              'Что вы хотите отметить? Можно выбрать несколько пунктов или пропустить.'),
+                          ][score]
+                              .tr()),
+                          Text(
+                              'Что вы хотите отметить? Можно выбрать несколько пунктов или пропустить.'
+                                  .tr()),
                           Wrap(spacing: 5, children: [
                             for (final t in (c['$score'] as String)
                                 .split('\n')
@@ -348,13 +356,13 @@ class _FormState extends State<QualityForm> {
                           ]),
                           CheckboxListTile(
                               value: late,
-                              title: const Text('Клинер опоздала'),
+                              title: Text('Клинер опоздала'.tr()),
                               onChanged: (v) => setState(() {
                                     late = v == true;
                                     if (late) tags.remove('Пришла вовремя');
                                   })),
                           ExpansionTile(
-                              title: const Text('Оценить по категориям'),
+                              title: Text('Оценить по категориям'.tr()),
                               children: [
                                 for (final entry in const {
                                   'quality': 'Качество уборки',
@@ -362,7 +370,7 @@ class _FormState extends State<QualityForm> {
                                   'communication': 'Общение',
                                   'discipline': 'Дисциплина'
                                 }.entries) ...[
-                                  Text(entry.value),
+                                  Text(entry.value.tr()),
                                   stars(feedback[entry.key] ?? 0, (i) {
                                     if (feedback[entry.key] == i) {
                                       feedback.remove(entry.key);
@@ -387,7 +395,7 @@ class _FormState extends State<QualityForm> {
                                         })
                                   .entries)
                                 ChoiceChip(
-                                    label: Text(opt.value),
+                                    label: Text(opt.value.tr()),
                                     selected: feedback[key] == opt.key,
                                     onSelected: (v) => setState(() {
                                           if (v) {
@@ -409,7 +417,7 @@ class _FormState extends State<QualityForm> {
                               onPressed: busy
                                   ? null
                                   : () => setState(() => issue = true),
-                              child: const Text('Есть замечания')),
+                              child: Text('Есть замечания'.tr())),
                           action('absent', 'Не могу проверить лично', true)
                         ]
                       ],
@@ -448,9 +456,10 @@ class _FormState extends State<QualityForm> {
                                       if (mounted) setState(() => busy = false);
                                     }
                                   },
-                            child: Text(photo == null
-                                ? 'Прикрепить фото'
-                                : 'Удалить фото')),
+                            child: Text((photo == null
+                                    ? 'Прикрепить фото'
+                                    : 'Удалить фото')
+                                .tr())),
                         if (review)
                           action('rating', 'Отправить оценку', score > 0)
                         else
@@ -469,21 +478,21 @@ class _FormState extends State<QualityForm> {
                                         note = '';
                                         photo = null;
                                       }),
-                              child: const Text('Назад'))
+                              child: Text('Назад'.tr()))
                       ],
                       if (fixing)
                         TextButton(
                             onPressed: busy
                                 ? null
                                 : () => Navigator.pop(context, false),
-                            child: const Text('Исправить позже')),
+                            child: Text('Исправить позже'.tr())),
                       if (error != null) ...[
                         Text(error!),
                         TextButton(
                             onPressed: busy
                                 ? null
                                 : () => Navigator.pop(context, true),
-                            child: const Text('Обновить статус'))
+                            child: Text('Обновить статус'.tr()))
                       ]
                     ]))));
   }
