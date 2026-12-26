@@ -20,7 +20,7 @@ test('independent categories, rating bands and role boundaries',()=>{
 test('booking, optional photo, acceptance, correction race and rating', {skip:!process.env.DOMLY_INTEGRATION_DATABASE_URL},async()=>{
  const db=new Database(process.env.DOMLY_INTEGRATION_DATABASE_URL!);
  const ids:Record<string,string>={customer:randomUUID(),cleaner:randomUUID(),superadmin:randomUUID()};
- const pkg=randomUUID(),order=randomUUID();
+ const pkg=randomUUID(),order=randomUUID(),zone=randomUUID(),house=randomUUID(),address=randomUUID();
  const app=express();
  app.use(express.json(),buildV1Router({db,notifications:{create:async()=>{},createAdminEvent:async()=>{}}} as any),errorHandler);
  const server=app.listen(0,'127.0.0.1');
@@ -32,6 +32,9 @@ test('booking, optional photo, acceptance, correction race and rating', {skip:!p
  };
  try{
  for(const [role,id] of Object.entries(ids))await db.query("INSERT INTO app_users(id,role,phone) VALUES($1,$2,$3)",[id,role,'quality-'+id]);
+ await db.query("INSERT INTO service_zones(id,name_ru,city) VALUES($1,'Quality test','Quality test')",[zone]);
+ await db.query("INSERT INTO connected_houses(id,zone_id,city,street_ru,house) VALUES($1,$2,'Quality test','Test','1')",[house,zone]);
+ await db.query("INSERT INTO customer_addresses(id,user_id,city,street,house) VALUES($1,$2,'Quality test','Test','1')",[address,ids.customer]);
  await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'test',1,1000)",[pkg]);
  const booking={kind:'booking',packageId:pkg,date:'2035-10-01',time:'10:00'};
  const added=await call('customer',{...booking,addons:[{label:'Oven',quantity:2}],preview:true});
@@ -40,7 +43,7 @@ test('booking, optional photo, acceptance, correction race and rating', {skip:!p
  const {scope}=await call('customer',{...booking,preview:true});
  await call('customer',{...booking,scope:{...scope,warning:'changed'}},'/quality',409);
  await call('customer',{...booking,scope});
- await db.query("INSERT INTO service_orders(id,package_id,customer_id,cleaner_id,status,scheduled_date,start_time) VALUES($1,$2,$3,$4,'assigned','2035-10-01','10:00')",[order,pkg,ids.customer,ids.cleaner]);
+ await db.query("INSERT INTO service_orders(id,package_id,customer_id,cleaner_id,address_id,status,scheduled_date,start_time) VALUES($1,$2,$3,$4,$5,'assigned','2035-10-01','10:00')",[order,pkg,ids.customer,ids.cleaner,address]);
  assert.equal((await db.query("SELECT count(*)::int n FROM quality_events WHERE order_id=$1 AND kind='booking'",[order])).rows[0].n,1);
  for(const role of ['cleaner','customer']){
  const b={kind:role+'_start',orderId:order};
@@ -76,6 +79,9 @@ test('booking, optional photo, acceptance, correction race and rating', {skip:!p
  await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
  await db.query('DELETE FROM quality_events WHERE actor_id=ANY($1::uuid[])',[Object.values(ids)]);
  await db.query('DELETE FROM catalog_packages WHERE id=$1',[pkg]);
+ await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);
+ await db.query('DELETE FROM connected_houses WHERE id=$1',[house]);
+ await db.query('DELETE FROM service_zones WHERE id=$1',[zone]);
  await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[Object.values(ids)]);
  await db.close();
  }

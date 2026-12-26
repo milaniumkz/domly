@@ -11,6 +11,72 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:domly/quality/quality.dart';
 
 void main() {
+  for (final fixing in [false, true]) {
+    testWidgets(
+        fixing ? 'cleaner submits correction' : 'customer submits issue',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = SessionStore(surface: SessionSurface.customer);
+      await store.saveBackendSession(const BackendSession(
+          accessToken: 'test',
+          refreshToken: 'test',
+          userId: 'fixture',
+          role: 'customer'));
+      final requests = <Map>[];
+      final api = BackendApiService.forTesting(
+          sessionStore: store,
+          client: MockClient((r) async {
+            expect(r.url.path, endsWith('/quality'));
+            requests.add(jsonDecode(r.body) as Map);
+            return http.Response('{"ok":true,"data":{"id":"saved"}}', 200);
+          }));
+      bool? result;
+      await tester.pumpWidget(MaterialApp(
+          home: Builder(
+              builder: (context) => Scaffold(
+                  body: TextButton(
+                      onPressed: () async {
+                        result = await showDialog<bool>(
+                            context: context,
+                            builder: (_) => QualityForm(api: api, order: {
+                                  'id': 'order',
+                                  'numeric_id': 12,
+                                  'revision': '9',
+                                  'kind': fixing ? 'issue' : 'completed',
+                                  'details': {
+                                    'note': 'Кухня',
+                                    'photo': 'https://example.invalid/photo.jpg'
+                                  }
+                                }, config: {
+                                  'warning': 'Проверьте уборку'
+                                }));
+                      },
+                      child: const Text('open'))))));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      if (!fixing) {
+        await tester.tap(find.text('Есть замечания'));
+        await tester.pumpAndSettle();
+      } else {
+        expect(find.text('Кухня'), findsOneWidget);
+        expect(find.byType(Image), findsOneWidget);
+      }
+      final action = find.widgetWithText(FilledButton,
+          fixing ? 'Передать на проверку' : 'Сообщить о недочётах');
+      expect(tester.widget<FilledButton>(action).onPressed, isNull);
+      await tester.enterText(find.byType(TextField), 'Кухня исправлена');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(result, true);
+      expect(requests.single['kind'], fixing ? 'fixed' : 'issue');
+      expect(requests.single['revision'], '9');
+      expect(requests.single['note'], 'Кухня исправлена');
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets('cleaner can confirm scope without selecting or uploading photos',
       (tester) async {
     SharedPreferences.setMockInitialValues({});

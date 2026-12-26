@@ -7073,6 +7073,7 @@
     "key": "t_1b382f7e31544371",
     "source": "Не удалось загрузить фото",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/common/complaint_screen.dart",
       "lib/screens/common/photo_report_screen.dart",
       "lib/screens/common/review_screen.dart",
