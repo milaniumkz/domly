@@ -1,0 +1,38 @@
+name: Read isolated target configuration
+on:
+  push:
+    branches: [deploy/lab-version-notice-20261226]
+    paths: [.github/workflows/lab-version-preflight.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 4
+    steps:
+      - name: Inspect exact isolated container only
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          t="$(mktemp -d)"
+          trap 'rm -rf -- "$t"' EXIT
+          printf '%s' "$SSH_KEY" | base64 -d > "$t/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$t/known_hosts"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          docker inspect domly-ai-lab | python3 -c '
+          import json,sys
+          c=json.load(sys.stdin)[0];h=c["HostConfig"]
+          assert c["Name"]=="/domly-ai-lab" and c["State"]["Running"]
+          assert c["Config"]["Labels"]["org.opencontainers.image.revision"]=="e5ab9e7fdbabb984f931b9850b0d985116cd3ad4"
+          print(json.dumps({"ports":h["PortBindings"],"networks":list(c["NetworkSettings"]["Networks"]),"mounts":[{"dest":m["Destination"],"rw":m["RW"],"source":m["Source"]} for m in c["Mounts"]],"memory":h["Memory"],"memory_swap":h["MemorySwap"],"nano_cpus":h["NanoCpus"],"memory_reservation":h["MemoryReservation"],"readonly":h["ReadonlyRootfs"],"privileged":h["Privileged"],"cap_drop":h["CapDrop"],"security_opt":h["SecurityOpt"],"tmpfs":h["Tmpfs"],"restart":h["RestartPolicy"],"pids":h["PidsLimit"],"oom_adj":h["OomScoreAdj"],"user":c["Config"]["User"]}))
+          '
+          curl -fsS --max-time 8 http://127.0.0.1:18090/health | python3 -c 'import json,sys;assert json.load(sys.stdin).get("ok") is True'
+          echo OLD_LAB_HEALTHY
+          REMOTE
