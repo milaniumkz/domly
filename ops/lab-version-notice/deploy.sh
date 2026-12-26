@@ -5,7 +5,7 @@ lab=/opt/domly-ai-lab
 stage="$lab/deployment-20261211"
 container=domly-ai-lab
 oldrev=e5ab9e7fdbabb984f931b9850b0d985116cd3ad4
-release=ac37219db12c3bcc6ebbae58138f7e5860411a39
+release=bf2819bbf8c3e59fdea0699f5f6f3798c2e5324b
 network=domly-ai-lab-release-20261215-guides
 backup=domly-ai-lab-previous-version-notice-20261226
 new_image="domly-ai-lab:release-${release:0:12}"
@@ -38,6 +38,7 @@ test "$(docker exec "$container" sha256sum /app/index.html | cut -d' ' -f1)" = 6
 prod_ready(){ curl -fsS --max-time 12 https://domly.kz/ready | python3 -c 'import json,sys;assert json.load(sys.stdin).get("ok") is True'; }
 lab_ready(){ curl -fsS --max-time 4 http://127.0.0.1:18090/health | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x.get("ok") is True and x.get("isolated") is True'; }
 prod_ready; lab_ready
+echo "PREFLIGHT_OK exact isolated old image, production endpoint healthy"
 test "$(df -Pk "$stage" | awk 'NR==2 {print $4}')" -ge 1048576
 temp="$(mktemp -d "$stage"/notice-overlay.XXXXXX)"
 cutover=0
@@ -73,6 +74,7 @@ with tarfile.open(p/'overlay.tar.gz') as t:
   assert m.isfile() and 0<m.size<400000
   (p/'app'/m.name).write_bytes(t.extractfile(m).read())
 PY
+echo "ARCHIVE_WHITELIST_OK"
 base_image="domly-ai-lab:base-${before#sha256:}"
 docker image tag "$before" "$base_image"
 printf 'FROM %s\nUSER 0\nCOPY app/ /app/\nRUN chmod a+r /app/server.py /app/index.html /app/test_version_notice.py\nUSER 10001:10001\n' "$base_image" > "$temp/Dockerfile"
@@ -81,6 +83,7 @@ docker run --rm --network none --memory=300m --pids-limit=64 -e LAB_DATA=/app/da
 echo 'Pinned image regression passed before cutover'
 # Additive UI version logic only; preserve the same isolated volume. Back up
 # exact state once, never touch the production application or DB.
+echo "CUTOVER isolated AI Lab only"
 cutover=1
 docker stop --time 15 "$container" >/dev/null
 docker rename "$container" "$backup"
