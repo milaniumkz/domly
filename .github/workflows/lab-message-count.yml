@@ -54,7 +54,17 @@ jobs:
           set -euo pipefail
           c=domly-ai-lab
           test "$(docker inspect --format '{{.State.Running}}' "$c")" = true
-          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")" = 8577b1bb48dfe530bdee305286356fd8e48ee062
+          rev="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")"
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
+          printf 'SOURCE_REVISION=%s\n' "$rev" >&2
+          python3 - <<'PY'
+          import json,urllib.request
+          a=json.load(urllib.request.urlopen("http://127.0.0.1:18090/api/version",timeout=6))
+          b=json.load(urllib.request.urlopen("https://domly.kz/ai-lab/api/version",timeout=10))
+          assert a==b and isinstance(a.get("version"),str)
+          import sys
+          print("PUBLIC_LOOPBACK_VERSION_IDENTICAL=True",file=sys.stderr)
+          PY
           data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
           [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]]
           test "$(realpath "$data")" = "$data"
@@ -68,12 +78,13 @@ jobs:
               for p in sorted(files):
                   b=p.read_bytes(); i=tarfile.TarInfo(p.name);i.size=len(b);i.mode=0o600;t.addfile(i,io.BytesIO(b))
           PY
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")" = "$rev"
           REMOTE
           test -s "$t/app.tar.gz"
           openssl cms -encrypt -binary -aes256 -in "$t/app.tar.gz" -outform DER -out ai-lab-source.cms "$t/recipient.pem"
           printf 'ENCRYPTED_SOURCE_BYTES='; wc -c < ai-lab-source.cms
       - uses: actions/upload-artifact@v4
         with:
-          name: ai-lab-source-8577-encrypted
+          name: ai-lab-source-current-encrypted
           path: ai-lab-source.cms
           retention-days: 1
