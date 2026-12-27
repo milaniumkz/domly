@@ -17,7 +17,8 @@ for(const sql of [
 "select left(id::text,6) id,left(address_id::text,6) addr,left(customer_package_id::text,6) pkg,requested_area,approved_area,status,left(document_file_id::text,6) doc,admin_id is not null admin,recalculation_amount,created_at,updated_at from q order by created_at",
 "select created_at,action,left(entity_id,6) id,dense_rank() over(order by actor_id) actor,payload->'fields' f from audit_logs where entity_id in (select id::text from q union select id::text from customer_addresses where user_id in(select id from u) union select id::text from u) order by created_at desc limit 40",
 "select created_at,result->>'qualityCheckId' id,result->>'status' status from bot_area_events where customer_id in(select id from u)",
-"select started_at,action,result from tech_events where user_id in(select id from u) and action ~* 'area|address|quality|profile|package' order by started_at desc limit 35",
+"select to_char(started_at at time zone 'Asia/Almaty','HH24:MI:SS') t,action,result,fields->>'screen' screen,fields->>'label' label from tech_events where user_id in(select id from u) and started_at between '2026-12-27 10:39:30Z' and '2026-12-27 10:43:25Z' and (action not like 'GET%' or action like '%quality%') order by started_at limit 100",
+"select f.created_at,f.size_bytes,f.mime_type from files f where id in(select document_file_id from q)",
 "select a.created_at,old_total,new_total from area_package_adjustments a join customer_packages p on p.id=a.customer_package_id where p.customer_id in(select id from u)"
 ]){let rows=await db.query("with u as (select id,phone from app_users where right(phone,4)='6831' and role='customer'),q as (select * from quality_check_requests where customer_id in(select id from u)) "+sql);result.push(rows.rows)}
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
