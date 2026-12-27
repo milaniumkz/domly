@@ -59,4 +59,36 @@ jobs:
           with contextlib.closing(sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
               print("FEEDBACK_STORE_PRESENT=1 FEEDBACK_COUNT="+str(db.execute("SELECT COUNT(*) FROM reply_feedback").fetchone()[0]))
           PY
+          # Status-only aggregate of AI Lab route in recent host nginx logs. No raw lines or addresses leave host.
+          python3 - <<'PY'
+          import pathlib,gzip,re,collections,datetime,stat
+          root=pathlib.Path("/var/log/nginx")
+          cutoff=datetime.datetime(2026,12,26,9,3,tzinfo=datetime.timezone.utc)
+          pat=re.compile(r'\[([^\]]+)\]\s+"(GET|POST) (/ai-lab(?:/api/(?:chat|feedback|login|session|reset|version))?/?)(?:\?[^\s"]*)? HTTP/[^"]+"\s+(\d{3})\b')
+          result=collections.Counter(); files=0; scanned=0; skipped=0; first=None;last=None
+          if root.is_dir():
+            for p in sorted(root.glob("*access*.log*")):
+              try:
+                if p.is_symlink() or not p.is_file() or p.stat().st_size>200_000_000: skipped+=1;continue
+                if datetime.datetime.fromtimestamp(p.stat().st_mtime,datetime.timezone.utc)<cutoff: continue
+                with (gzip.open(p,"rt",errors="replace") if p.suffix==".gz" else p.open(errors="replace")) as f:
+                  files+=1
+                  for line in f:
+                    scanned+=1
+                    m=pat.search(line)
+                    if not m: continue
+                    stamp,method,path,status=m.groups()
+                    try: when=datetime.datetime.strptime(stamp,"%d/%b/%Y:%H:%M:%S %z")
+                    except ValueError: continue
+                    if when<cutoff: continue
+                    result[(method,path,status)]+=1
+                    first=min(first,when) if first else when
+                    last=max(last,when) if last else when
+              except (OSError,EOFError): skipped+=1
+          print("NGINX_FILES="+str(files)+" SCANNED_LINES="+str(scanned)+" SKIPPED_FILES="+str(skipped))
+          for (method,path,status),num in sorted(result.items()): print("NGINX_TOTAL",method,path,status,num)
+          if first: print("NGINX_LAB_FIRST="+first.isoformat()+" LAST="+last.isoformat())
+          PY
+          # Static feedback functions only: whether database creation is lazy and which route calls storage.
+          docker exec "$c" python -c 'import ast,pathlib; files=[pathlib.Path("server.py"),pathlib.Path("feedback.py")]; files=[p if p.is_file() else pathlib.Path("/app")/p.name for p in files]; s=ast.parse(files[0].read_text()); f=ast.parse(files[1].read_text()); print("FEEDBACK_FUNCTIONS="+",".join(n.name for n in f.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and any(x in n.name.lower() for x in ("feedback","connect","init","schema","save","store","record")))); print("FEEDBACK_SQLITE_PATH_LITERAL="+str(any(isinstance(n,ast.Constant) and isinstance(n.value,str) and "feedback.sqlite3" in n.value for n in ast.walk(s)))+" MODULE="+str(any(isinstance(n,ast.Constant) and isinstance(n.value,str) and "feedback.sqlite3" in n.value for n in ast.walk(f)))); print("FEEDBACK_TABLE_CREATE_IN_FUNCTION="+str(any(isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and any(isinstance(x,ast.Constant) and isinstance(x.value,str) and "CREATE TABLE IF NOT EXISTS reply_feedback" in x.value for x in ast.walk(n)) for n in ast.walk(f))))' 2>/dev/null || printf 'STATIC_FEEDBACK_SCAN_UNAVAILABLE\n'
           REMOTE
