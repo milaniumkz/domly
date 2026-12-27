@@ -2630,6 +2630,21 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const approved=await request('/admin/quality-checks/'+check+'/approve','POST',{approvedArea:91});
         assert.equal(approved.status,200,JSON.stringify(approved.json));
         assert.equal((await db.query('SELECT verified_area FROM customer_addresses WHERE id=$1',[address])).rows[0].verified_area,'91.00');
+        // Submit again with a different photo after approval, as an old client can do.
+        await db.query("UPDATE customer_addresses SET area_invalidated_at=NULL WHERE id=$1",[address]);
+        const repeats=await Promise.all([document,replacement].map(fileId=>
+          request('/quality-checks/from-file','POST',{addressId:address,actualArea:91,fileId},true)));
+        for (const repeat of repeats) {
+          assert.equal(repeat.json.data.request.status,'approved');
+          assert.equal(repeat.json.data.request.id,check);
+        }
+        const checks=await db.query('SELECT document_file_id FROM quality_check_requests WHERE address_id=$1',[address]);
+        assert.deepEqual(checks.rows,[{document_file_id:replacement}]);
+        const changed=await request('/quality-checks/from-file','POST',{addressId:address,actualArea:92,fileId:document},true);
+        assert.equal(changed.json.data.request.status,'pending');
+        assert.notEqual(changed.json.data.request.id,check);
+        await db.query('DELETE FROM notifications WHERE target_id=$1',[changed.json.data.request.id]);
+        await db.query('DELETE FROM quality_check_requests WHERE id=$1',[changed.json.data.request.id]);
       } finally {
         if(check) {await db.query('DELETE FROM notifications WHERE target_id=$1',[check]);await db.query('DELETE FROM quality_check_requests WHERE id=$1',[check]);}
         await db.query('DELETE FROM files WHERE id=ANY($1::uuid[])',[[document,replacement]]);await db.query('DELETE FROM customer_addresses WHERE id=$1',[address]);

@@ -553,6 +553,7 @@
     "locations": [
       "lib/screens/cleaner/cleaner_earnings_screen.dart",
       "lib/screens/cleaner/cleaner_order_history_screen.dart",
+      "lib/screens/client/area_confirmation_screen.dart",
       "lib/screens/client/calculator_screen.dart",
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart",
@@ -6472,6 +6473,7 @@
       "lib/quality/quality.dart",
       "lib/screens/cleaner/cleaner_checklist_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart",
+      "lib/screens/client/area_confirmation_screen.dart",
       "lib/screens/client/online_payment_screen.dart",
       "lib/screens/client/payment_terms_screen.dart",
       "lib/screens/common/legal_document_screen.dart",

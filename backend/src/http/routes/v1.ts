@@ -3965,11 +3965,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const result = await deps.db.transaction(async tx => {
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
         [`quality-check:${req.user!.id}:${req.body.addressId ?? ''}`]);
-      if (req.body.addressId) {
-        const address = first((await tx.query('SELECT id FROM customer_addresses WHERE id=$1 AND user_id=$2 FOR UPDATE',
-          [req.body.addressId,req.user!.id])).rows);
-        if (!address) throw new ApiError(404,'not_found','Адрес не найден.');
-      }
+      const approved = await currentAreaApproval(tx, req.user!.id, req.body.addressId, area);
+      if (approved) return {row:approved,file:null,notify:false};
       const existing = first<any>((await tx.query(
         `SELECT * FROM quality_check_requests WHERE customer_id=$1 AND address_id IS NOT DISTINCT FROM $2::uuid
          AND status IN ('pending','scheduled') ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
@@ -4028,13 +4025,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const result = await deps.db.transaction(async (tx) => {
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
         [`quality-check:${req.user!.id}:${req.body.addressId ?? ''}`]);
-      if (req.body.addressId) {
-        const address = first((await tx.query(
-          'SELECT id FROM customer_addresses WHERE id=$1 AND user_id=$2 FOR UPDATE',
-          [req.body.addressId, req.user!.id],
-        )).rows);
-        if (!address) throw new ApiError(404, 'not_found', 'Адрес не найден.');
-      }
+      const approved = await currentAreaApproval(tx, req.user!.id, req.body.addressId, area);
       const existing = first<any>((await tx.query(
         `SELECT * FROM quality_check_requests WHERE customer_id=$1 AND address_id IS NOT DISTINCT FROM $2::uuid
          AND status IN ('pending','scheduled') ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
@@ -4050,6 +4041,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       if (!file) throw new ApiError(404, 'file_not_found', 'Загрузите фото повторно.');
       if (!file.current_document) throw new ApiError(409,'address_area_reverification_required',
         'Загрузите документ для текущего адреса.');
+      if (approved) return {row:approved,notify:false};
       const fileId = file.id;
       if (existing?.document_file_id===fileId) return {row: existing, notify: false};
       const rejected=(await tx.query(`SELECT 1 FROM quality_check_requests WHERE customer_id=$1
@@ -6090,6 +6082,23 @@ export function buildRuntimeSettingsMeta(settings: Record<string, any>) {
       ]),
     ],
   };
+}
+
+// Lock the current address before accepting another upload. A historical
+// approval alone must never carry over after an address change.
+async function currentAreaApproval(tx: Pick<Database,'query'>, userId: string, addressId: string | undefined, area: number) {
+  const address = (await tx.query(
+    `SELECT id,verified_area,area_reverification_required,area_invalidated_at
+     FROM customer_addresses WHERE user_id=$1 AND
+       (CASE WHEN $2::uuid IS NULL THEN is_primary ELSE id=$2 END)
+     ORDER BY updated_at DESC,id LIMIT 1 FOR UPDATE`, [userId,addressId ?? null])).rows[0];
+  if (!address && addressId) throw new ApiError(404,'not_found','Адрес не найден.');
+  if (!address || address.area_reverification_required || Number(address.verified_area)!==area) return null;
+  const last = (await tx.query(
+    `SELECT id FROM quality_check_requests WHERE customer_id=$1 AND address_id=$2
+     AND status='approved' AND approved_area=$3 AND ($4::timestamptz IS NULL OR updated_at>=$4)
+     ORDER BY updated_at DESC LIMIT 1`, [userId,address.id,area,address.area_invalidated_at])).rows[0];
+  return {id:last?.id ?? null,address_id:address.id,status:'approved',approved_area:address.verified_area};
 }
 
 async function ensurePackageQualityCheck(db: Database, notifications: NotificationService, customerPackageId: string) {

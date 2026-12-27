@@ -107,8 +107,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
+      if (state == 2) {
+        expect(find.text('Площадь подтверждена'), findsOneWidget);
+        expect(find.text('100 м²'), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text('Подтвердить площадь'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        return;
+      }
       expect(
-          find.text(['Не подтверждена', 'На проверке', 'Подтверждено'][state]),
+          find.text(['Не подтверждена', 'На проверке'][state]),
           findsOneWidget);
       expect(find.widgetWithText(ElevatedButton, 'Подтвердить площадь'),
           findsOneWidget);
