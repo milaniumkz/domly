@@ -18,6 +18,7 @@ import '../services/notification_service.dart';
 import '../services/push_token_sync.dart';
 import '../services/ios_notification_badge.dart';
 import '../ui/domly_loading_screen.dart';
+import '../ui/customer_build_retry.dart';
 import '../utils/app_logger.dart';
 import 'app_brand.dart';
 import 'app_config.dart';
@@ -32,6 +33,10 @@ Future<void> bootstrap(AppConfig config) async {
           ? SessionSurface.pro
           : SessionSurface.customer;
   ClientTelemetry.installErrorHandlers();
+  if (kReleaseMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS &&
+      config.flavor == AppFlavor.customer && !config.adminSurface) {
+    ErrorWidget.builder = (_) => const CustomerBuildRetry();
+  }
   runApp(_BootstrapHost(config: config));
   if (config.flavor == AppFlavor.customer && !config.adminSurface && !kIsWeb) {
     unawaited(BackendApiService.instance.recordLaunch());

@@ -1633,13 +1633,13 @@ class _CleanerOfferAlertWatcherState extends State<_CleanerOfferAlertWatcher>
     _subscription?.cancel();
     _profileSubscription?.cancel();
     _offerExpiryTimer?.cancel();
-    OfferAlertSound.stop();
+    if (widget.enabled) OfferAlertSound.stop();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (widget.enabled && state == AppLifecycleState.resumed) {
       OfferAlertSound.prime();
       _handleOffers(_latestOffers);
     }
