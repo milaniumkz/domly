@@ -36,4 +36,20 @@ jobs:
           data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
           if [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]] && test "$(realpath "$data")" = "$data"; then printf 'LAB_MOUNT_GUARD=PASS\n'; else printf 'LAB_MOUNT_GUARD=FAIL\n'; fi
           printf 'LAB_HEALTH='; docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c"
+          test "$rev" = 8577b1bb48dfe530bdee305286356fd8e48ee062
+          test "$(docker inspect --format '{{.State.Running}}' "$c")" = true
+          [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]]
+          test "$(realpath "$data")" = "$data"
+          curl -fsS --max-time 12 'https://domly.kz/ai-lab/api/version' | python3 -c 'import json,sys; x=json.load(sys.stdin); print("PUBLIC_VERSION_MATCH="+str("8577b1bb48dfe530bdee305286356fd8e48ee062" in json.dumps(x)))'
+          python3 - "$data" <<'PY'
+          import pathlib,sqlite3,sys,contextlib
+          p=pathlib.Path(sys.argv[1])/"feedback.sqlite3"
+          if not p.exists(): print("FEEDBACK_STORE_PRESENT=0");sys.exit(0)
+          assert p.is_file() and not p.is_symlink()
+          with contextlib.closing(sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+              cols={r[1] for r in db.execute("PRAGMA table_info(reply_feedback)")}
+              print("FEEDBACK_SCHEMA_COMPATIBLE="+str({"id","turn_id","question","original_answer","expected_answer","context_json","created_at"}.issubset(cols)))
+              n,m=db.execute("SELECT COUNT(*),COALESCE(MAX(id),0) FROM reply_feedback").fetchone()
+              print("FEEDBACK_STORE_PRESENT=1 FEEDBACK_COUNT="+str(n)+" MAX_ID="+str(m))
+          PY
           REMOTE
