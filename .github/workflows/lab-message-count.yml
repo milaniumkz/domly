@@ -27,85 +27,13 @@ jobs:
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE'
           set -euo pipefail
           c=domly-ai-lab
-          test "$(docker inspect --format '{{.State.Running}}' "$c")" = true
-          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")" = bf2819bbf8c3e59fdea0699f5f6f3798c2e5324b
-          data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
-          [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]]
-          test "$(realpath "$data")" = "$data"
+          if ! docker inspect "$c" >/dev/null 2>&1; then printf 'LAB_EXISTS=0\n'; exit 0; fi
+          printf 'LAB_EXISTS=1\n'
+          printf 'LAB_RUNNING='; docker inspect --format '{{.State.Running}}' "$c"
+          rev="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")"
+          if [[ "$rev" =~ ^[0-9a-f]{40}$ ]]; then printf 'LAB_REVISION=%s\n' "$rev"; else printf 'LAB_REVISION=UNRECOGNIZED\n'; fi
           printf 'LAB_STARTED='; docker inspect --format '{{.State.StartedAt}}' "$c"
-          # Inspect only static server route declarations, not request bodies.
-          docker exec "$c" python -c 'import ast,pathlib; p=pathlib.Path("server.py"); p=p if p.is_file() else pathlib.Path("/app/server.py"); t=ast.parse(p.read_text()); print("POST_ROUTES="+",".join(sorted({n.args[0].value for n in ast.walk(t) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and n.func.attr=="post" and n.args and isinstance(n.args[0],ast.Constant) and isinstance(n.args[0].value,str) and n.args[0].value.startswith("/api/")})))' 2>/dev/null || printf 'STATIC_ROUTE_SCAN_UNAVAILABLE\n'
-          # Only access-log method/allowlisted path/status; never emit raw log lines, addresses or message text.
-          docker logs --timestamps --since '2026-12-26T09:03:00Z' "$c" 2>&1 | python3 -c '
-          import sys,re,collections
-          a=collections.Counter(); n=0; matched=0
-          for line in sys.stdin:
-              n+=1
-              m=re.search(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/api/[a-zA-Z0-9_-]+)(?:\?[^\s\"]*)?\s+HTTP/[0-9.]+\"?\s+(\d{3})\b",line)
-              if m:
-                  matched+=1
-                  method,path,status=m.groups()
-                  if path in {"/api/chat","/api/message","/api/reply","/api/ask","/api/voice","/api/feedback","/api/version","/api/session","/api/settings","/api/login","/api/transcribe","/api/chat-stream","/api/chat_stream"}:
-                      a[method,path,status]+=1
-          print("ACCESS_LOG_LINES="+str(n)+" MATCHED_API="+str(matched))
-          for (method,path,status),num in sorted(a.items()): print("REQUEST_TOTAL",method,path,status,num)
-          '
-          # Metadata only: whether feedback storage exists and total submissions. No conversation or user records exported.
-          python3 - "$data" <<'PY'
-          import pathlib,sqlite3,sys,contextlib
-          p=pathlib.Path(sys.argv[1])/"feedback.sqlite3"
-          if not p.exists(): print("FEEDBACK_STORE_PRESENT=0");sys.exit(0)
-          assert p.is_file() and not p.is_symlink()
-          with contextlib.closing(sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
-              print("FEEDBACK_STORE_PRESENT=1 FEEDBACK_COUNT="+str(db.execute("SELECT COUNT(*) FROM reply_feedback").fetchone()[0]))
-          PY
-          # Status-only aggregate of AI Lab route in recent host nginx logs. No raw lines or addresses leave host.
-          python3 - <<'PY'
-          import pathlib,gzip,re,collections,datetime,stat
-          root=pathlib.Path("/var/log/nginx")
-          cutoff=datetime.datetime(2026,12,26,9,3,tzinfo=datetime.timezone.utc)
-          pat=re.compile(r'\[([^\]]+)\]\s+"(GET|POST) (/ai-lab(?:/api/(?:chat|feedback|login|session|reset|version))?/?)(?:\?[^\s"]*)? HTTP/[^"]+"\s+(\d{3})\b')
-          result=collections.Counter(); files=0; scanned=0; skipped=0; first=None;last=None
-          if root.is_dir():
-            for p in sorted(root.glob("*access*.log*")):
-              try:
-                if p.is_symlink() or not p.is_file() or p.stat().st_size>200_000_000: skipped+=1;continue
-                if datetime.datetime.fromtimestamp(p.stat().st_mtime,datetime.timezone.utc)<cutoff: continue
-                with (gzip.open(p,"rt",errors="replace") if p.suffix==".gz" else p.open(errors="replace")) as f:
-                  files+=1
-                  for line in f:
-                    scanned+=1
-                    m=pat.search(line)
-                    if not m: continue
-                    stamp,method,path,status=m.groups()
-                    try: when=datetime.datetime.strptime(stamp,"%d/%b/%Y:%H:%M:%S %z")
-                    except ValueError: continue
-                    if when<cutoff: continue
-                    result[(method,path,status)]+=1
-                    first=min(first,when) if first else when
-                    last=max(last,when) if last else when
-              except (OSError,EOFError): skipped+=1
-          print("NGINX_FILES="+str(files)+" SCANNED_LINES="+str(scanned)+" SKIPPED_FILES="+str(skipped))
-          for (method,path,status),num in sorted(result.items()): print("NGINX_TOTAL",method,path,status,num)
-          if first: print("NGINX_LAB_FIRST="+first.isoformat()+" LAST="+last.isoformat())
-          PY
-          # Static feedback functions only: whether database creation is lazy and which route calls storage.
-          docker exec "$c" python -c 'import ast,pathlib; files=[pathlib.Path("server.py"),pathlib.Path("feedback.py")]; files=[p if p.is_file() else pathlib.Path("/app")/p.name for p in files]; s=ast.parse(files[0].read_text()); f=ast.parse(files[1].read_text()); print("FEEDBACK_FUNCTIONS="+",".join(n.name for n in f.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and any(x in n.name.lower() for x in ("feedback","connect","init","schema","save","store","record")))); print("FEEDBACK_SQLITE_PATH_LITERAL="+str(any(isinstance(n,ast.Constant) and isinstance(n.value,str) and "feedback.sqlite3" in n.value for n in ast.walk(s)))+" MODULE="+str(any(isinstance(n,ast.Constant) and isinstance(n.value,str) and "feedback.sqlite3" in n.value for n in ast.walk(f)))); print("FEEDBACK_TABLE_CREATE_IN_FUNCTION="+str(any(isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and any(isinstance(x,ast.Constant) and isinstance(x.value,str) and "CREATE TABLE IF NOT EXISTS reply_feedback" in x.value for x in ast.walk(n)) for n in ast.walk(f))))' 2>/dev/null || printf 'STATIC_FEEDBACK_SCAN_UNAVAILABLE\n'
-          # Read only allowlisted reverse-proxy containers; output aggregate exact AI Lab URL only.
-          while IFS= read -r proxy; do
-            [[ "$proxy" =~ ^[a-zA-Z0-9_.-]+$ ]] || continue
-            printf 'PROXY_MATCHED=1\n'
-            docker logs --since '2026-12-26T09:03:00Z' "$proxy" 2>&1 | python3 -c '
-          import sys,re,collections
-          c=collections.Counter();n=0
-          for line in sys.stdin:
-              n+=1
-              m=re.search(r"\b(GET|POST)\s+(/ai-lab(?:/api/(?:chat|feedback|login|session|reset|version))?/?)(?:\?[^\s\"]*)?\s+HTTP/[0-9.]+\"?\s+(\d{3})\b",line)
-              if m:c[m.groups()]+=1
-          print("PROXY_LOG_LINES="+str(n))
-          for (method,path,status),num in sorted(c.items()): print("PROXY_TOTAL",method,path,status,num)
-          ' || printf 'PROXY_READ_INCOMPLETE=1\n'
-          done < <(docker ps --format '{{.Names}}' | grep -Ei '(^|[-_.])(nginx|proxy|caddy|traefik|gateway)([-_.]|$)' || true)
-          # Report storage implementation using AST identifiers, never user content.
-          docker exec "$c" python -c 'import ast,pathlib; p=pathlib.Path("server.py"); p=p if p.is_file() else pathlib.Path("/app/server.py"); t=ast.parse(p.read_text()); print("STORAGE_IMPORTS="+",".join(sorted({a.name for n in ast.walk(t) if isinstance(n,ast.Import) for a in n.names if a.name in ("sqlite3","redis","shelve","pickle")}))); print("SESSION_STORE_IDENTIFIERS="+",".join(sorted({n.id for n in ast.walk(t) if isinstance(n,ast.Name) and ("session" in n.id.lower() or "history" in n.id.lower()) and any(k in n.id.lower() for k in ("store","state","cache","path","file","db","sessions","history"))})[:25])); print("CHAT_ROUTE_FUNCTIONS="+",".join(n.name for n in ast.walk(t) if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and any(isinstance(d,ast.Call) and d.args and isinstance(d.args[0],ast.Constant) and d.args[0].value in ("/api/chat","/api/feedback") for d in n.decorator_list)))' 2>/dev/null || printf 'STATIC_STORAGE_SCAN_UNAVAILABLE\n'
+          data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
+          if [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]] && test "$(realpath "$data")" = "$data"; then printf 'LAB_MOUNT_GUARD=PASS\n'; else printf 'LAB_MOUNT_GUARD=FAIL\n'; fi
+          printf 'LAB_HEALTH='; docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c"
           REMOTE
