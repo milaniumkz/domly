@@ -91,4 +91,21 @@ jobs:
           PY
           # Static feedback functions only: whether database creation is lazy and which route calls storage.
           docker exec "$c" python -c 'import ast,pathlib; files=[pathlib.Path("server.py"),pathlib.Path("feedback.py")]; files=[p if p.is_file() else pathlib.Path("/app")/p.name for p in files]; s=ast.parse(files[0].read_text()); f=ast.parse(files[1].read_text()); print("FEEDBACK_FUNCTIONS="+",".join(n.name for n in f.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and any(x in n.name.lower() for x in ("feedback","connect","init","schema","save","store","record")))); print("FEEDBACK_SQLITE_PATH_LITERAL="+str(any(isinstance(n,ast.Constant) and isinstance(n.value,str) and "feedback.sqlite3" in n.value for n in ast.walk(s)))+" MODULE="+str(any(isinstance(n,ast.Constant) and isinstance(n.value,str) and "feedback.sqlite3" in n.value for n in ast.walk(f)))); print("FEEDBACK_TABLE_CREATE_IN_FUNCTION="+str(any(isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and any(isinstance(x,ast.Constant) and isinstance(x.value,str) and "CREATE TABLE IF NOT EXISTS reply_feedback" in x.value for x in ast.walk(n)) for n in ast.walk(f))))' 2>/dev/null || printf 'STATIC_FEEDBACK_SCAN_UNAVAILABLE\n'
+          # Read only allowlisted reverse-proxy containers; output aggregate exact AI Lab URL only.
+          while IFS= read -r proxy; do
+            [[ "$proxy" =~ ^[a-zA-Z0-9_.-]+$ ]] || continue
+            printf 'PROXY_MATCHED=1\n'
+            docker logs --since '2026-12-26T09:03:00Z' "$proxy" 2>&1 | python3 -c '
+          import sys,re,collections
+          c=collections.Counter();n=0
+          for line in sys.stdin:
+              n+=1
+              m=re.search(r"\b(GET|POST)\s+(/ai-lab(?:/api/(?:chat|feedback|login|session|reset|version))?/?)(?:\?[^\s\"]*)?\s+HTTP/[0-9.]+\"?\s+(\d{3})\b",line)
+              if m:c[m.groups()]+=1
+          print("PROXY_LOG_LINES="+str(n))
+          for (method,path,status),num in sorted(c.items()): print("PROXY_TOTAL",method,path,status,num)
+          ' || printf 'PROXY_READ_INCOMPLETE=1\n'
+          done < <(docker ps --format '{{.Names}}' | grep -Ei '(^|[-_.])(nginx|proxy|caddy|traefik|gateway)([-_.]|$)' || true)
+          # Report storage implementation using AST identifiers, never user content.
+          docker exec "$c" python -c 'import ast,pathlib; p=pathlib.Path("server.py"); p=p if p.is_file() else pathlib.Path("/app/server.py"); t=ast.parse(p.read_text()); print("STORAGE_IMPORTS="+",".join(sorted({a.name for n in ast.walk(t) if isinstance(n,ast.Import) for a in n.names if a.name in ("sqlite3","redis","shelve","pickle")}))); print("SESSION_STORE_IDENTIFIERS="+",".join(sorted({n.id for n in ast.walk(t) if isinstance(n,ast.Name) and ("session" in n.id.lower() or "history" in n.id.lower()) and any(k in n.id.lower() for k in ("store","state","cache","path","file","db","sessions","history"))})[:25])); print("CHAT_ROUTE_FUNCTIONS="+",".join(n.name for n in ast.walk(t) if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and any(isinstance(d,ast.Call) and d.args and isinstance(d.args[0],ast.Constant) and d.args[0].value in ("/api/chat","/api/feedback") for d in n.decorator_list)))' 2>/dev/null || printf 'STATIC_STORAGE_SCAN_UNAVAILABLE\n'
           REMOTE
