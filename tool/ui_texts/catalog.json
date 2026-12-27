@@ -1413,6 +1413,13 @@
     ]
   },
   {
+    "key": "t_38de81abdd591b02",
+    "source": "Ваш сертификат — {amount} ₸",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_1555faf499d5ed55",
     "source": "Ваш текущий статус",
     "locations": [
@@ -1467,6 +1474,13 @@
     "source": "Ваши заказанные уборки",
     "locations": [
       "lib/ui/first_run_tutorial.dart"
+    ]
+  },
+  {
+    "key": "t_2ac0064f29a8d1b7",
+    "source": "Ваши сертификаты — {amount} ₸",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
@@ -9992,6 +10006,7 @@
     "locations": [
       "lib/screens/client/area_confirmation_screen.dart",
       "lib/screens/client/profile_screen.dart",
+      "lib/screens/common/kaspi_invoice_request_dialog.dart",
       "lib/ui/customer_apartments_card.dart"
     ]
   },
@@ -14181,6 +14196,13 @@
     "source": "Чтобы оплатить новые допуслуги, отправьте номер KASPI.KZ позже из истории платежей.",
     "locations": [
       "lib/screens/client/orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_1e946ded30df1b93",
+    "source": "Чтобы применить подарок, подтвердите площадь квартиры. Пока сумма счёта не уменьшена.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {

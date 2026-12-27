@@ -1094,6 +1094,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
               bonusBalance: 0,
               maxBonusToSpend: 0,
               paymentAmount: price,
+              giftAddressId: (apartment?['addressId'] ?? _latestProfile['addressId'])?.toString(),
               giftPackageId: package['id']?.toString(),
               personalOnly: PackageCatalogUtils.requiresSpecialBooking(package),
               giftBalance: (_latestProfile['giftBalance'] as num?)?.toInt() ?? 0,

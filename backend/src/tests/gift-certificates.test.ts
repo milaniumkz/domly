@@ -142,9 +142,27 @@ test('gift checkout can be switched on and a shareable purchase activates after 
     assert.equal(before.registered,false);
     await db.query("INSERT INTO app_users(id,phone,role,is_phone_verified) VALUES($1,$2,'customer',TRUE)",[recipient,phone]);
     const home = (await db.query("INSERT INTO customer_addresses(user_id,city,street,house) VALUES($1,'Астана','Тест','1') RETURNING id",[recipient])).rows[0];
+    const pending=async (options={})=>(await (await request('/gifts/checkout-balance',recipient,options)).json() as any).data;
+    const beforeArea=await pending();
+    assert.equal(beforeArea.pendingAreaAmount,5000);
+    assert.equal(beforeArea.pendingAreaCount,1);
+    assert.equal(beforeArea.balance,0);
+    const campaignKey='qa-'+recipient;
+    await db.query("INSERT INTO gift_certificate_campaigns(campaign_key,amount,starts_at,ends_at) VALUES($1,3000,NOW(),NOW()+interval '1 day')",[campaignKey]);
+    try {
+      await db.query("INSERT INTO gift_certificate_campaign_awards(campaign_key,user_id,amount) VALUES($1,$2,3000)",[campaignKey,recipient]);
+      const both=await pending();
+      assert.equal(both.pendingAreaAmount,8000);
+      assert.equal(both.pendingAreaCount,2);
+      assert.equal((await pending({personalOnly:true})).pendingAreaAmount,5000);
+    } finally {
+      await db.query('DELETE FROM gift_certificate_campaign_awards WHERE campaign_key=$1',[campaignKey]);
+      await db.query('DELETE FROM gift_certificate_campaigns WHERE campaign_key=$1',[campaignKey]);
+    }
     await db.atomic(async()=>confirmArea(db,recipient,home.id,60));
     const after = (await (await request('/gifts/my',recipient)).json() as any).data;
     assert.equal(after.balance,5000);
+    assert.equal((await pending()).pendingAreaAmount,0);
     assert.ok(after.received[0].redeemed_at);
     const formattedPhone = '8 ('+phone.slice(2,5)+') '+phone.slice(5);
     const [activated] = await adminList('activated',formattedPhone);

@@ -3117,7 +3117,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const balance=await deps.db.atomic(async()=>{
       await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[userId]);
       await activateGiftsForEligibleArea(deps.db,userId);
-      const total=Number((await giftAccount(deps.db,userId))?.gift_balance ?? 0);
+      const account=await giftAccount(deps.db,userId);
+      const total=Number(account?.gift_balance ?? 0);
       const policy=await companyPolicy(deps.db);
       let allowed=req.body?.personalOnly!==true;
       if(req.body?.extras===true) allowed=policy.extras;
@@ -3126,7 +3127,20 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         allowed=!!pkg && policy[giftCategory(pkg)];
       }
       const personal=await personalGiftBalance(deps.db,userId,total);
-      return {balance:allowed?total:personal,companyPolicy:policy,companyAllowed:allowed,hasCompany:total>personal};
+      // Activation above consumes every eligible gift. Remaining issued gifts
+      // need area confirmation and must not reduce the payable amount yet.
+      const pending=account ? (await deps.db.query(`
+        SELECT COALESCE(SUM(amount),0) AS amount,COUNT(*) AS count FROM (
+          SELECT amount FROM gift_certificate_campaign_awards
+          WHERE user_id=$1 AND redeemed_at IS NULL AND $3::boolean
+          UNION ALL
+          SELECT g.amount FROM gift_certificates g JOIN payments p ON p.id=g.payment_id
+          WHERE g.recipient_phone=$2 AND g.issued_at IS NOT NULL AND g.redeemed_at IS NULL
+            AND (g.recipient_id IS NULL OR g.recipient_id=$1)
+            AND p.status='paid' AND (g.sent_at IS NOT NULL OR g.share_enabled)
+        ) awaiting_area`,[userId,account.phone,allowed])).rows[0] : null;
+      return {pendingAreaAmount:Number(pending?.amount ?? 0),pendingAreaCount:Number(pending?.count ?? 0),
+        balance:allowed?total:personal,companyPolicy:policy,companyAllowed:allowed,hasCompany:total>personal};
     });
     ok(res,balance);
   }));
