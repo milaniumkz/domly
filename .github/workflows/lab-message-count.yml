@@ -52,4 +52,26 @@ jobs:
               n,m=db.execute("SELECT COUNT(*),COALESCE(MAX(id),0) FROM reply_feedback").fetchone()
               print("FEEDBACK_STORE_PRESENT=1 FEEDBACK_COUNT="+str(n)+" MAX_ID="+str(m))
           PY
+          # Compare public version document to exact live container loopback version; version may be a UI hash, not image revision.
+          python3 - <<'PY'
+          import subprocess,json,urllib.request,re,hashlib
+          obj=json.loads(subprocess.check_output(["docker","inspect","domly-ai-lab"]))[0]
+          ports=obj.get("NetworkSettings",{}).get("Ports") or {}
+          public=urllib.request.urlopen("https://domly.kz/ai-lab/api/version",timeout=10).read()
+          doc=json.loads(public)
+          print("PUBLIC_VERSION_KEYS="+",".join(sorted(k for k in doc if isinstance(k,str) and re.fullmatch(r"[a-zA-Z_]+",k))))
+          for k,v in doc.items():
+              if isinstance(k,str) and isinstance(v,str) and re.fullmatch(r"[a-zA-Z_]+",k) and re.fullmatch(r"[a-f0-9]{8,128}",v):print("PUBLIC_VERSION_HASH",k,v)
+          matched=False
+          for k,maps in ports.items():
+            for m in maps or []:
+              if m.get("HostIp") not in ("127.0.0.1","0.0.0.0","::1","::"): continue
+              port=m.get("HostPort","")
+              if not port.isdigit():continue
+              try:
+                local=urllib.request.urlopen("http://127.0.0.1:"+port+"/api/version",timeout=4).read()
+                matched=matched or json.loads(local)==doc
+              except Exception: pass
+          print("PUBLIC_LOOPBACK_VERSION_IDENTICAL="+str(matched))
+          PY
           REMOTE
