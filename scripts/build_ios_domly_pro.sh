@@ -9,6 +9,7 @@ cat > "$IOS_FLUTTER_DIR/Release.xcconfig" <<'CFG'
 #include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
 #include "Generated.xcconfig"
 PRODUCT_BUNDLE_IDENTIFIER = com.domly.pro
+DOMLY_INFO_SUFFIX = -Pro
 APP_DISPLAY_NAME = Domly Pro
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIconDomlyPro
 MAPS_API_KEY =
