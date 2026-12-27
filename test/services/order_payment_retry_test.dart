@@ -12,6 +12,50 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('pending gift opens the selected apartment without invoicing',
+      (tester) async {
+    DomlyPaymentSelection? result;
+    SharedPreferences.setMockInitialValues({});
+    final store=SessionStore();
+    await store.saveBackendSession(const BackendSession(
+      accessToken:'checkout-test',refreshToken:'fixture',userId:'buyer',role:'customer',
+    ));
+    final api=BackendApiService.forTesting(sessionStore:store,client:MockClient((request) async {
+      final balance=request.url.path.endsWith('/gifts/checkout-balance');
+      if (balance) expect(request.method,'POST');
+      else expect(request.url.path,endsWith('/payments/methods'));
+      return http.Response(jsonEncode({'ok':true,'data':balance?{'balance':0,'pendingAreaAmount':3000,'pendingAreaCount':1}:{'online':true}}),200);
+    }));
+    await tester.pumpWidget(MaterialApp(routes: {
+      '/client/area-confirmation': (ctx) {
+        expect(ModalRoute.of(ctx)!.settings.arguments,{'fromGift':true,'addressId':'chosen'});
+        return const Scaffold(body:Text('Area check'));
+      }
+    },home: Scaffold(body: Builder(
+      builder: (context) => TextButton(
+        onPressed: () async {
+          result = await showPaymentMethodOptionsDialog(
+            context, paymentAmount: 11000, giftPackageId: "single", giftAddressId: "chosen", giftBalance: 0, api: api,
+          );
+        },
+        child: const Text('Open'),
+      ),
+    ))));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ваш сертификат — 3 000 ₸'), findsOneWidget);
+    expect(find.text('Сумма нового счёта: 11000 ₸'), findsOneWidget);
+    expect(find.text('Бонусов на балансе: 0 ₸'), findsNothing);
+    expect(find.text('Оплатить сертификатом'), findsNothing);
+    await tester.tap(find.text('Подтвердить площадь'));
+    await tester.pumpAndSettle();
+    expect(find.text('Area check'), findsOneWidget);
+    Navigator.pop(tester.element(find.text('Area check')));
+    await tester.pumpAndSettle();
+    expect(result, isNull);
+  });
+
   testWidgets('gift balance shows the exact balance due and can be deselected',
       (tester) async {
     DomlyPaymentSelection? result;

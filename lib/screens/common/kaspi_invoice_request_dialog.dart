@@ -56,6 +56,7 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
   int? giftBalance,
   bool personalOnly = false,
   String? giftPackageId,
+  String? giftAddressId,
   bool extras = false,
   bool allowKaspi = true,
   BackendApiService? api,
@@ -70,6 +71,8 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
   } catch (_) {}
   String terms = '';
   bool blocked = false;
+  int pendingAmount = 0;
+  int pendingCount = 0;
   if (personalOnly || giftPackageId != null) giftBalance = 0;
   if (giftBalance != null || extras) {
     try {
@@ -79,6 +82,10 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
             if (giftPackageId != null) 'packageId': giftPackageId,
             if (extras) 'extras': true,
           });
+      if (giftPackageId != null && !extras) {
+        pendingAmount = (gifts['pendingAreaAmount'] as num?)?.toInt() ?? 0;
+        pendingCount = (gifts['pendingAreaCount'] as num?)?.toInt() ?? 0;
+      }
       if(gifts['hasCompany']==true){
         blocked=gifts['companyAllowed']==false;
         terms=companyGiftTerms(gifts['companyPolicy']);
@@ -97,7 +104,11 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
   final availableGift = (giftBalance ?? 0).clamp(0, paymentAmount).toInt();
   var useGift = availableGift > 0;
   var useBonus = false;
-  return showDialog<DomlyPaymentSelection>(
+  bool verifyArea = false;
+  final formattedAmount = pendingAmount.toString().replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'), (match) => '${match[1]} ',
+  );
+  final selection = await showDialog<DomlyPaymentSelection>(
     context: context,
     barrierDismissible: true,
     builder: (dialogContext) {
@@ -190,6 +201,37 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                   color: DomlyPalette.foreground(DomlyColors.foreground),
                 ),
               ),
+              if (pendingAmount > 0) ...[
+                const SizedBox(height: 12),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          pendingCount > 1
+                              ? 'Ваши сертификаты — {amount} ₸'.tr(params: {'amount': formattedAmount})
+                              : 'Ваш сертификат — {amount} ₸'.tr(params: {'amount': formattedAmount}),
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 6),
+                        Text('Чтобы применить подарок, подтвердите площадь квартиры. Пока сумма счёта не уменьшена.'.tr()),
+                        const SizedBox(height: 10),
+                        FilledButton(
+                          onPressed: () {
+                            if (verifyArea) return;
+                            verifyArea = true;
+                            Navigator.of(dialogContext).pop();
+                          },
+                          child: Text('Подтвердить площадь'.tr()),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               if (availableGift > 0)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -221,7 +263,7 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                         fontSize: 17, fontWeight: FontWeight.w800)),
               ],
               if (bonusBalance > 0 ||
-                  (paymentAmount > 0 && availableGift == 0)) ...[
+                  (paymentAmount > 0 && availableGift == 0 && pendingAmount == 0)) ...[
                 const SizedBox(height: 6),
                 Text('Бонусов на балансе: {amount} ₸'
                     .tr(params: {'amount': '$bonusBalance'})),
@@ -330,6 +372,17 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
       });
     },
   );
+  if (verifyArea && context.mounted) {
+    await Navigator.of(context).pushNamed(
+      '/client/area-confirmation',
+      arguments: {
+        'fromGift': true,
+        if (giftAddressId != null) 'addressId': giftAddressId,
+      },
+    );
+    return null;
+  }
+  return selection;
 }
 
 Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
