@@ -340,10 +340,33 @@ class _AreaConfirmationScreenState extends State<AreaConfirmationScreen> {
                       'area':_targetAddress!['area'],
                       'apartmentArea':_targetAddress!['area'],
                       'actualArea':_targetAddress!['area'],
+                      'verifiedArea':_targetAddress!['verified_area'],
                       'areaVerified':_targetAddress!['verified_area'] != null,
                     },
                   };
                   final areaVerified = profile['areaVerified'] == true;
+                  final confirmed = profile['verifiedArea'] ?? profile['area'];
+                  if (areaVerified && !_addressLoading && !_addressFailed &&
+                      (_initialAreaFromRoute == null ||
+                          _initialAreaFromRoute == _readAreaValue(confirmed))) {
+                    return ListView(
+                      padding: const EdgeInsets.all(24),
+                      children: [
+                        const Icon(Icons.check_circle_outline, size: 56),
+                        const SizedBox(height: 16),
+                        Text('Площадь подтверждена'.tr(),
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.headlineSmall),
+                        if (confirmed != null)
+                          Text('$confirmed м²', textAlign: TextAlign.center),
+                        const SizedBox(height: 20),
+                        OutlinedButton(
+                          onPressed: () => Navigator.maybePop(context),
+                          child: Text('Назад'.tr()),
+                        ),
+                      ],
+                    );
+                  }
                   final rawArea = _initialAreaFromRoute ??
                       _readAreaValue(profile['actualArea']) ??
                       _readAreaValue(profile['apartmentArea']) ??
