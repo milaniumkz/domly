@@ -498,7 +498,7 @@
 					CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 					DEVELOPMENT_TEAM = Z3NZN92Y7P;
 				ENABLE_BITCODE = NO;
-				INFOPLIST_FILE = Runner/Info.plist;
+				INFOPLIST_FILE = "Runner/Info$(DOMLY_INFO_SUFFIX).plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -679,7 +679,7 @@
 					CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 					DEVELOPMENT_TEAM = Z3NZN92Y7P;
 				ENABLE_BITCODE = NO;
-				INFOPLIST_FILE = Runner/Info.plist;
+				INFOPLIST_FILE = "Runner/Info$(DOMLY_INFO_SUFFIX).plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -700,7 +700,7 @@
 					CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 					DEVELOPMENT_TEAM = Z3NZN92Y7P;
 				ENABLE_BITCODE = NO;
-				INFOPLIST_FILE = Runner/Info.plist;
+				INFOPLIST_FILE = "Runner/Info$(DOMLY_INFO_SUFFIX).plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

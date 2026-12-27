@@ -7,3 +7,5 @@ MAPS_API_KEY =
 DOMLY_URL_SCHEME = domly-pro
 CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements
 APS_ENVIRONMENT = production
+
+DOMLY_INFO_SUFFIX = -Pro
