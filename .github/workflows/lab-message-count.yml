@@ -1,0 +1,62 @@
+name: Read AI Lab request totals
+on:
+  push:
+    branches: [ops/lab-message-count-20261227]
+    paths: [.github/workflows/lab-message-count.yml]
+permissions:
+  contents: read
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 4
+    steps:
+      - name: Count only isolated AI Lab requests without reading message bodies
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY_B64 }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          t="$(mktemp -d)"
+          trap 'rm -rf -- "$t"' EXIT
+          printf '%s' "$SSH_KEY" | base64 -d > "$t/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$t/known_hosts"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          c=domly-ai-lab
+          test "$(docker inspect --format '{{.State.Running}}' "$c")" = true
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")" = bf2819bbf8c3e59fdea0699f5f6f3798c2e5324b
+          data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
+          [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]]
+          test "$(realpath "$data")" = "$data"
+          printf 'LAB_STARTED='; docker inspect --format '{{.State.StartedAt}}' "$c"
+          # Inspect only static server route declarations, not request bodies.
+          docker exec "$c" python -c 'import ast,pathlib; p=pathlib.Path("server.py"); p=p if p.is_file() else pathlib.Path("/app/server.py"); t=ast.parse(p.read_text()); print("POST_ROUTES="+",".join(sorted({n.args[0].value for n in ast.walk(t) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and n.func.attr=="post" and n.args and isinstance(n.args[0],ast.Constant) and isinstance(n.args[0].value,str) and n.args[0].value.startswith("/api/")})))' 2>/dev/null || printf 'STATIC_ROUTE_SCAN_UNAVAILABLE\n'
+          # Only access-log method/allowlisted path/status; never emit raw log lines, addresses or message text.
+          docker logs --timestamps --since '2026-12-26T09:03:00Z' "$c" 2>&1 | python3 -c '
+          import sys,re,collections
+          a=collections.Counter(); n=0; matched=0
+          for line in sys.stdin:
+              n+=1
+              m=re.search(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/api/[a-zA-Z0-9_-]+)(?:\?[^\s\"]*)?\s+HTTP/[0-9.]+\"?\s+(\d{3})\b",line)
+              if m:
+                  matched+=1
+                  method,path,status=m.groups()
+                  if path in {"/api/chat","/api/message","/api/reply","/api/ask","/api/voice","/api/feedback","/api/version","/api/session","/api/settings","/api/login","/api/transcribe","/api/chat-stream","/api/chat_stream"}:
+                      a[method,path,status]+=1
+          print("ACCESS_LOG_LINES="+str(n)+" MATCHED_API="+str(matched))
+          for (method,path,status),num in sorted(a.items()): print("REQUEST_TOTAL",method,path,status,num)
+          '
+          # Metadata only: whether feedback storage exists and total submissions. No conversation or user records exported.
+          python3 - "$data" <<'PY'
+          import pathlib,sqlite3,sys,contextlib
+          p=pathlib.Path(sys.argv[1])/"feedback.sqlite3"
+          if not p.exists(): print("FEEDBACK_STORE_PRESENT=0");sys.exit(0)
+          assert p.is_file() and not p.is_symlink()
+          with contextlib.closing(sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+              print("FEEDBACK_STORE_PRESENT=1 FEEDBACK_COUNT="+str(db.execute("SELECT COUNT(*) FROM reply_feedback").fetchone()[0]))
+          PY
+          REMOTE
