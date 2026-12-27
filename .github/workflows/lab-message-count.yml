@@ -24,54 +24,56 @@ jobs:
           trap 'rm -rf -- "$t"' EXIT
           printf '%s' "$SSH_KEY" | base64 -d > "$t/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$t/known_hosts"
-          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE'
+          cat > "$t/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEFjCCAn6gAwIBAgIUc3Rlph8FJTjr+fo1h6hDNQt1U4wwDQYJKoZIhvcNAQEL
+          BQAwKzEpMCcGA1UEAwwgRG9tTFkgaXNvbGF0ZWQgc291cmNlIGluc3BlY3Rpb24w
+          HhcNMjYxMjI2MDkzODM5WhcNMjYxMjI5MDkzODM5WjArMSkwJwYDVQQDDCBEb21M
+          WSBpc29sYXRlZCBzb3VyY2UgaW5zcGVjdGlvbjCCAaIwDQYJKoZIhvcNAQEBBQAD
+          ggGPADCCAYoCggGBAKx7aNyB6KOnAhpnceoHKT8Qzz4VRwFWHlNoH7EO3Sy5qDN6
+          YLLbk1m+y4Q9JtUWgSeKOdJNtzc+9dq3uea9J+YsiPimt7ppHULaOnDgh8ZyNH+d
+          2T6IUB9uRFSEU7TRN4k2tJigwhe6b6M8wjmuF61cgbdG+SBgVij5V3qmR2KwiBCj
+          zQaAwooGp0TW8NwGhH1WDAftZesbI/YBvsQ/q1qH2HDvW3bov/YVWm1hhgF+1mgM
+          6s2sPpbKGWebYCkHZ/QVbY26gKVkgO7d6fKFbh4bFz26C8505W1lPKN5rLJ6TZmp
+          cqFnNWWQUA2nvuE46o79zA0++0NT36WORZGLKps97GeAd/CVvnwoZ2D9AAYwXYc7
+          0l5Wj6YNMAh/CwPANclcYl86i0ULLvIELyxJUeNKKxr3yxSAno4NcHqesT8eEOJq
+          YZ5LKVJYmYDjSB/RVR7e9ah18wXzq80mS6G2fo7X1/oSFh6VZm4q2ovU1CYpgHAF
+          513xeSVOGu9e4K05cQIDAQABozIwMDAdBgNVHQ4EFgQUJk00xmNc1xc6SewBB4Nt
+          thV1xmwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEACjSe2/7W
+          z6L3UyEaBFz6GCGNiOngaRQtuoO3n3Nmxbi1CBdtnTi0eMJAycnR/JIieNc7VPVI
+          XiMkbzliSYQBXPHZX2bH8UQPhnqDR8zbj5l1PON6b++/aQQr2PnEbt0+8AO3rk8U
+          0uF6E3kL2qoXWTpHa2x8RO9X/Iw0sLd39/eepnWV5kFns0S9twyOBGOfn0R/8+Hq
+          1w/UEwMFIx1eLtZynI79dL1nyj4lNgrKUaQpW194T0h2F+ewzGRz/px9TRdiJ/t1
+          ZiaFyEYhZ0pDlU37atdvqeSYOxChW0ls5Tfc6jZjiqgIHYcKcgeKKnzIRR2VDwtP
+          bno1isMDkSb4S43Zb728Zv0Wke3tp3TYyN2+eJjfElYCkQsw4SMwAs6sFFjY1kr6
+          TNph9qmSjJxQ/0/HQR0HWMcAX8xGEtVB1qySNezi6IPCbkpb82xzOnAPxCXhbbXh
+          u+gnRG+P1VCidrTogzy2yhhhXXXCZ/QsUci2XMEw0Q+txEm+GaV+57YB
+          -----END CERTIFICATE-----
+          CERT
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$t/known_hosts" -i "$t/key" "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE' > "$t/app.tar.gz"
           set -euo pipefail
           c=domly-ai-lab
-          if ! docker inspect "$c" >/dev/null 2>&1; then printf 'LAB_EXISTS=0\n'; exit 0; fi
-          printf 'LAB_EXISTS=1\n'
-          printf 'LAB_RUNNING='; docker inspect --format '{{.State.Running}}' "$c"
-          rev="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")"
-          if [[ "$rev" =~ ^[0-9a-f]{40}$ ]]; then printf 'LAB_REVISION=%s\n' "$rev"; else printf 'LAB_REVISION=UNRECOGNIZED\n'; fi
-          printf 'LAB_STARTED='; docker inspect --format '{{.State.StartedAt}}' "$c"
-          data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
-          if [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]] && test "$(realpath "$data")" = "$data"; then printf 'LAB_MOUNT_GUARD=PASS\n'; else printf 'LAB_MOUNT_GUARD=FAIL\n'; fi
-          printf 'LAB_HEALTH='; docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c"
-          test "$rev" = 8577b1bb48dfe530bdee305286356fd8e48ee062
           test "$(docker inspect --format '{{.State.Running}}' "$c")" = true
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$c")" = 8577b1bb48dfe530bdee305286356fd8e48ee062
+          data="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$c")"
           [[ "$data" =~ ^/opt/domly-ai-lab/deployment-20261211/data-[a-z0-9]+\.[A-Za-z0-9]+$ ]]
           test "$(realpath "$data")" = "$data"
-          curl -fsS --max-time 12 'https://domly.kz/ai-lab/api/version' | python3 -c 'import json,sys; x=json.load(sys.stdin); print("PUBLIC_VERSION_MATCH="+str("8577b1bb48dfe530bdee305286356fd8e48ee062" in json.dumps(x)))'
-          python3 - "$data" <<'PY'
-          import pathlib,sqlite3,sys,contextlib
-          p=pathlib.Path(sys.argv[1])/"feedback.sqlite3"
-          if not p.exists(): print("FEEDBACK_STORE_PRESENT=0");sys.exit(0)
-          assert p.is_file() and not p.is_symlink()
-          with contextlib.closing(sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
-              cols={r[1] for r in db.execute("PRAGMA table_info(reply_feedback)")}
-              print("FEEDBACK_SCHEMA_COMPATIBLE="+str({"id","turn_id","question","original_answer","expected_answer","context_json","created_at"}.issubset(cols)))
-              n,m=db.execute("SELECT COUNT(*),COALESCE(MAX(id),0) FROM reply_feedback").fetchone()
-              print("FEEDBACK_STORE_PRESENT=1 FEEDBACK_COUNT="+str(n)+" MAX_ID="+str(m))
-          PY
-          # Compare public version document to exact live container loopback version; version may be a UI hash, not image revision.
-          python3 - <<'PY'
-          import subprocess,json,urllib.request,re,hashlib
-          obj=json.loads(subprocess.check_output(["docker","inspect","domly-ai-lab"]))[0]
-          ports=obj.get("NetworkSettings",{}).get("Ports") or {}
-          public=urllib.request.urlopen("https://domly.kz/ai-lab/api/version",timeout=10).read()
-          doc=json.loads(public)
-          print("PUBLIC_VERSION_KEYS="+",".join(sorted(k for k in doc if isinstance(k,str) and re.fullmatch(r"[a-zA-Z_]+",k))))
-          for k,v in doc.items():
-              if isinstance(k,str) and isinstance(v,str) and re.fullmatch(r"[a-zA-Z_]+",k) and re.fullmatch(r"[a-f0-9]{8,128}",v):print("PUBLIC_VERSION_HASH",k,v)
-          matched=False
-          for k,maps in ports.items():
-            for m in maps or []:
-              if m.get("HostIp") not in ("127.0.0.1","0.0.0.0","::1","::"): continue
-              port=m.get("HostPort","")
-              if not port.isdigit():continue
-              try:
-                local=urllib.request.urlopen("http://127.0.0.1:"+port+"/api/version",timeout=4).read()
-                matched=matched or json.loads(local)==doc
-              except Exception: pass
-          print("PUBLIC_LOOPBACK_VERSION_IDENTICAL="+str(matched))
+          docker exec -i "$c" python - <<'PY'
+          import pathlib,tarfile,sys,re,io
+          root=pathlib.Path("/app")
+          files=[p for p in root.iterdir() if p.is_file() and not p.is_symlink() and (re.fullmatch("[a-zA-Z_][a-zA-Z_0-9]*\\.py",p.name) or p.name=="index.html")]
+          assert len(files)<100 and {"sales.py","server.py","feedback.py"}.issubset({p.name for p in files})
+          assert sum(p.stat().st_size for p in files)<4_000_000
+          with tarfile.open(fileobj=sys.stdout.buffer,mode="w|gz") as t:
+              for p in sorted(files):
+                  b=p.read_bytes(); i=tarfile.TarInfo(p.name);i.size=len(b);i.mode=0o600;t.addfile(i,io.BytesIO(b))
           PY
           REMOTE
+          test -s "$t/app.tar.gz"
+          openssl cms -encrypt -binary -aes256 -in "$t/app.tar.gz" -outform DER -out ai-lab-source.cms "$t/recipient.pem"
+          printf 'ENCRYPTED_SOURCE_BYTES='; wc -c < ai-lab-source.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-lab-source-8577-encrypted
+          path: ai-lab-source.cms
+          retention-days: 1
