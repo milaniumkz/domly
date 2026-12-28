@@ -399,7 +399,7 @@ class _FormState extends State<QualityForm> {
   int score = 0;
   final tags = <String>{};
   final feedback = <String, dynamic>{};
-  bool busy = false, issue = false, late = false;
+  bool busy = false, late = false;
   String note = '';
   String? error;
   bool get pro => widget.order['kind'] == 'client_rating';
@@ -469,7 +469,7 @@ class _FormState extends State<QualityForm> {
                     children: [
                       if (pro)
                         Text('Отзыв увидят только сотрудники DOMLY.'.tr()),
-                      if (!fixing && !pro)
+                      if (review && !pro)
                         Align(
                             alignment: Alignment.centerRight,
                             child: TextButton(
@@ -612,7 +612,7 @@ class _FormState extends State<QualityForm> {
                       ] else ...[
                         if (p['kind'] == 'fixed' || fixing)
                           Text(p['details']['note'] ?? ''),
-                        if (!fixing && !issue) ...[
+                        if (!fixing) ...[
                           if (p['scope'] is Map) ...[
                             ExpansionTile(
                                 title: Text('Что входит в уборку'.tr()),
@@ -640,24 +640,16 @@ class _FormState extends State<QualityForm> {
                                       style: const TextStyle(
                                           color: Color(0xff694618))))),
                           action('accepted', 'Претензий не имею', true),
-                          OutlinedButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => setState(() => issue = true),
-                              child: Text('Есть замечания'.tr())),
                         ]
                       ],
-                      if (review || issue || fixing) ...[
+                      if (review || fixing) ...[
                         TextField(
                             maxLines: 3,
                             maxLength: 2000,
                             onChanged: (v) => setState(() => note = v),
                             decoration: InputDecoration(
-                                hintText: review
-                                    ? 'Комментарий'
-                                    : fixing
-                                        ? 'Что исправили?'
-                                        : 'Где и что нужно исправить?')),
+                                hintText:
+                                    review ? 'Комментарий' : 'Что исправили?')),
                         if (pro && score > 0 && score <= 2)
                           Text('Комментарий обязателен при 1–2 звёздах'.tr()),
                         if (review)
@@ -667,21 +659,8 @@ class _FormState extends State<QualityForm> {
                               score > 0 &&
                                   (!pro || score > 2 || note.trim().isNotEmpty))
                         else
-                          action(
-                              fixing ? 'fixed' : 'issue',
-                              fixing
-                                  ? 'Передать на проверку'
-                                  : 'Сообщить о недочётах',
+                          action('fixed', 'Передать на проверку',
                               note.trim().isNotEmpty),
-                        if (issue)
-                          TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => setState(() {
-                                        issue = false;
-                                        note = '';
-                                      }),
-                              child: Text('Назад'.tr()))
                       ],
                       if (pro)
                         TextButton(

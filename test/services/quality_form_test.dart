@@ -14,8 +14,9 @@ import 'package:domly/quality/quality.dart';
 void main() {
   for (final fixing in [false, true]) {
     testWidgets(
-        fixing ? 'cleaner submits correction' : 'customer submits issue',
-        (tester) async {
+        fixing
+            ? 'cleaner submits correction'
+            : 'customer has one acceptance action', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = SessionStore(surface: SessionSurface.customer);
       await store.saveBackendSession(const BackendSession(
@@ -55,26 +56,34 @@ void main() {
                       child: const Text('open'))))));
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
+      final action = find.widgetWithText(
+          FilledButton, fixing ? 'Передать на проверку' : 'Претензий не имею');
       if (!fixing) {
-        await tester.tap(find.text('Есть замечания'));
-        await tester.pumpAndSettle();
+        expect(find.text('Проверьте уборку'), findsOneWidget);
+        expect(find.text('Есть замечания'), findsNothing);
+        expect(find.byType(TextField), findsNothing);
+        expect(find.byType(OutlinedButton), findsNothing);
+        expect(
+            find.descendant(
+                of: find.byType(QualityForm),
+                matching: find.byType(TextButton)),
+            findsNothing);
+        expect(find.byType(FilledButton), findsOneWidget);
       } else {
         expect(find.text('Кухня'), findsOneWidget);
         expect(find.byType(Image), findsNothing);
+        expect(tester.widget<FilledButton>(action).onPressed, isNull);
+        await tester.enterText(find.byType(TextField), 'Кухня исправлена');
+        await tester.pumpAndSettle();
       }
-      final action = find.widgetWithText(FilledButton,
-          fixing ? 'Передать на проверку' : 'Сообщить о недочётах');
-      expect(tester.widget<FilledButton>(action).onPressed, isNull);
-      await tester.enterText(find.byType(TextField), 'Кухня исправлена');
-      await tester.pumpAndSettle();
       await tester.ensureVisible(action);
       await tester.pumpAndSettle();
       await tester.tap(action);
       await tester.pumpAndSettle();
       expect(result, true);
-      expect(requests.single['kind'], fixing ? 'fixed' : 'issue');
+      expect(requests.single['kind'], fixing ? 'fixed' : 'accepted');
       expect(requests.single['revision'], '9');
-      expect(requests.single['note'], 'Кухня исправлена');
+      expect(requests.single['note'], fixing ? 'Кухня исправлена' : '');
       expect(tester.takeException(), isNull);
     });
   }
