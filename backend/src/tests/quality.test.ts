@@ -41,6 +41,7 @@ test('booking, optional photo, acceptance, correction race and rating', {skip:!p
  assert.equal(added.scope.extras[0].quantity,2);
  assert.equal(added.scope.extras[0].title_ru,'Oven');
  const {scope}=await call('customer',{...booking,preview:true});
+ assert.ok(scope.tasks.includes("Комнаты и гостиная:"));assert.match(scope.warning,/поддержки DOMLY/);
  await call('customer',{...booking,scope:{...scope,warning:'changed'}},'/quality',409);
  await call('customer',{...booking,scope});
  await db.query("INSERT INTO service_orders(id,package_id,customer_id,cleaner_id,address_id,status,scheduled_date,start_time) VALUES($1,$2,$3,$4,$5,'assigned','2035-10-01','10:00')",[order,pkg,ids.customer,ids.cleaner,address]);
