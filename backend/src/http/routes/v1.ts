@@ -1,5 +1,5 @@
 import {checkDeadlines} from '../../modules/directDeadline';
-import {kaspiWeb} from '../../modules/kaspiWeb';
+import {canCloseRemote,kaspiWeb} from '../../modules/kaspiWeb';
 import {qualityConfig,validateQuality,scopeFor,checkTransition} from '../../modules/quality';
 import {debtSql,addonDebtSql} from '../../modules/orderDebt';
 import {serverConversions,installReport,conversionHistory} from '../../modules/serverConversions';
@@ -3078,7 +3078,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         // A closed QR can still be replaced with a remote invoice.
         if(st.provider!=='kaspi_manual'||!st.kaspiPosOperationId||st.kaspiPosBankState!==bankState||
           !['cancelled','failed','expired'].includes(bankState))return bankState;
-        if(st.previousLink&&!['expired','cancelled','insufficient_funds'].includes(st.previousLink.kaspiPosBankState))return 'verifying';
+        if(!canCloseRemote(st))return 'verifying';
         const cancelled=(await deps.db.query("UPDATE payments SET status='cancelled',updated_at=now() WHERE id=$1 RETURNING *",[id])).rows[0];
         await cancelDirectInvoice(deps.db,cancelled);
         return 'cancelled';
@@ -5653,9 +5653,9 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   };
   const reconcileKaspiSwitches=async()=>{
     await checkDeadlines(deps.db,deps.notifications,syncDirect,cashier.cancelOverdue);
-    await cashier.reconcileSwitched(async(id,number)=>{
-    await deps.notifications.createAdminEvent({event:'new_payment',titleRu:'Две оплаты Kaspi',
-      bodyRu:'Платёж №'+number+' оплачен по ссылке и удалённому счёту. Проверьте возврат.',
+    await cashier.reconcileSwitched(async(id,number,late)=>{
+    await deps.notifications.createAdminEvent({event:'new_payment',titleRu:late?'Оплата после отмены':'Две оплаты Kaspi',
+      bodyRu:late?'Платёж №'+number+' поступил по старой ссылке после отмены. Проверьте возврат.':'Платёж №'+number+' оплачен по ссылке и удалённому счёту. Проверьте возврат.',
       targetType:'payment',targetId:id,dedupeKey:'kaspi-double-'+id});
   });
   };

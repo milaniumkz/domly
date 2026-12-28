@@ -4,6 +4,12 @@ import {ApiError} from '../common/api';
 const {createKaspiService}=require('../../kaspi/kaspi_pos');
 
 const conflict=()=>new ApiError(409,'kaspi_conflict','Проверьте действующий счёт. Повторное выставление заблокировано.');
+export function canCloseRemote(state:any){
+  if(!state.previousLink)return true;
+  const link=state.previousLink.kaspiPosBankState;
+  return ['expired','cancelled','insufficient_funds'].includes(link) ||
+    (link==='pending' && state.remoteRejected===true && state.kaspiPosBankState==='failed');
+}
 export function kaspiWeb(db: Database, options:any={}) {
   const context=new AsyncLocalStorage<{id:string;previous:boolean}>();
   const store={
@@ -164,19 +170,21 @@ export function kaspiWeb(db: Database, options:any={}) {
       duplicate:linkState==='paid'&&result.bankState==='paid'};
   }
 
-  async function reconcileSwitched(alert:(id:string,number:string)=>Promise<void>){
+  async function reconcileSwitched(alert:(id:string,number:string,late:boolean)=>Promise<void>){
     if(!enabled())return;
-    const rows=(await db.query(`SELECT p.id,p.customer_id,p.numeric_id FROM kaspi_web_operations o JOIN payments p ON p.id=o.payment_id
+    const rows=(await db.query(`SELECT p.id,p.customer_id,p.numeric_id,p.status FROM kaspi_web_operations o JOIN payments p ON p.id=o.payment_id
       WHERE o.state ? 'previousLink' AND p.provider='kaspi_direct' AND p.created_at>now()-interval '48 hours'
       AND o.state ? 'kaspiPosOperationId' AND NOT (o.state ? 'duplicateAlertAt')
       AND coalesce(o.state->'previousLink'->>'kaspiPosBankState','') NOT IN ('cancelled','expired')
-      AND coalesce(o.state->>'kaspiPosBankState','') NOT IN ('cancelled','failed')
+      AND (coalesce(o.state->>'kaspiPosBankState','') NOT IN ('cancelled','failed') OR (p.status='cancelled' AND o.state->>'remoteRejected'='true'))
       ORDER BY o.updated_at LIMIT 10`)).rows;
     for(const row of rows){
       try{
-        const r=await operate(row.id,row.customer_id,true,true);
+        const late=row.status==='cancelled';
+        const r=late ? {duplicate:(await invoke(row.id,row.customer_id,'checkPaymentLink',true)).bankState==='paid'}
+          : await operate(row.id,row.customer_id,true,true);
         if(r.duplicate){
-          await alert(row.id,row.numeric_id);
+          await alert(row.id,row.numeric_id,late);
           await db.query("UPDATE kaspi_web_operations SET state=state||jsonb_build_object('duplicateAlertAt',now()) WHERE payment_id=$1",[row.id]);
         }
       }catch{console.warn('kaspi_switched_status_pending');}

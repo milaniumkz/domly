@@ -338,6 +338,7 @@ function createKaspiService(options = {}) {
         const current = s.payments.find(x => x.paymentId === p.paymentId);
         if (!current || current.kaspiPosOperationId !== p.kaspiPosOperationId) throw new KaspiError('KASPI_PAYMENT_BINDING_MISMATCH');
         if (current.kaspiPosBankState === 'paid') bankState='paid';
+        current.remoteRejected = details.Status === 'RemotePaymentRejected' && bankState === 'failed';
         if (bankState !== 'unknown') current.kaspiPosCreateState = 'sent';
         current.kaspiPosBankState = bankState; current.kaspiPosCheckedAt = new Date(now()).toISOString();
         audit(s, auth, 'kaspiPosInvoiceChecked', current, { bankState });
