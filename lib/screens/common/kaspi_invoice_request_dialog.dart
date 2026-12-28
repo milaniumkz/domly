@@ -29,15 +29,18 @@ class DomlyPaymentSelection {
     required this.method,
     required this.useBonus,
     this.useGiftCertificate,
+    this.giftApplied=0,
   });
 
   final DomlyPaymentMethod method;
   final bool useBonus;
   final bool? useGiftCertificate;
+  final int giftApplied;
 }
 
-Future<String?> showKaspiInvoiceRequestDialog(BuildContext context) async {
-  final result = await showKaspiInvoiceRequestOptionsDialog(context);
+String kaspiSum(int n)=>n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'),(m)=>'${m[1]} ');
+Future<String?> showKaspiInvoiceRequestDialog(BuildContext context,{int total=0,int gift=0,bool switching=false}) async {
+  final result = await showKaspiInvoiceRequestOptionsDialog(context,webTotal:total,webGift:gift, switching:switching);
   return result?.phone;
 }
 
@@ -128,6 +131,7 @@ Future<DomlyPaymentSelection?> showPaymentMethodOptionsDialog(
                 ? () => Navigator.of(dialogContext).pop(
                       DomlyPaymentSelection(
                           method: method,
+                          giftApplied:useGift?availableGift:0,
                           useGiftCertificate:
                               giftBalance == null ? null : useGift,
                           useBonus:
@@ -392,6 +396,7 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
   int maxBonusToSpend = 0,
   int paymentAmount = 0,
   bool initialUseBonus = false,
+  int webTotal=0, int webGift=0, bool switching=false,
 }) async {
   var direct=kIsWeb && const bool.fromEnvironment('DOMLY_KASPI_WEB');
   if(direct){
@@ -404,15 +409,52 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
     }
   }
   if(direct){
-    final mode=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(
-      title:const Text('Kaspi.kz'),
-      children:[
-        ListTile(leading:const Icon(Icons.open_in_new),title:Text('Перейти к оплате'.tr()),subtitle:Text('Открыть Kaspi с суммой счёта'.tr()),onTap:()=>Navigator.pop(ctx,'link')),
-        ListTile(leading:const Icon(Icons.phone_android),title:Text('Выставить удалённый счёт'.tr()),subtitle:Text('Указать номер телефона'.tr()),onTap:()=>Navigator.pop(ctx,'remote')),
-      ]));
+    final giftApplied=webGift;
+    if(webTotal>0)paymentAmount=webTotal;
+    final availableBonus=bonusBalance.clamp(0,maxBonusToSpend).clamp(0,paymentAmount).toInt();
+    final due = paymentAmount - giftApplied - (initialUseBonus ? availableBonus : 0);
+    final mode = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal:16,vertical:24),
+        contentPadding: const EdgeInsets.fromLTRB(18,14,18,16),
+        title: const Text('Kaspi.kz'),
+        children: [
+          if (paymentAmount>0) ...[
+            if(giftApplied>0) ...[
+              Text('Стоимость пакета: {amount} ₸'.tr(params:{'amount':kaspiSum(paymentAmount)})),
+              Text('С сертификата: {amount} ₸'.tr(params:{'amount':kaspiSum(giftApplied)})),
+            ],
+            Text('${'К оплате'.tr()}  ${kaspiSum(due.clamp(0,paymentAmount).toInt())} ₸',
+              style:const TextStyle(fontWeight:FontWeight.w800,fontSize:20)),
+            const SizedBox(height:16),
+          ],
+          FilledButton(
+            style:FilledButton.styleFrom(
+              backgroundColor:const Color(0xffF14635),foregroundColor:Colors.white,
+              shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16)),
+              minimumSize:const Size(0,64),
+              padding:const EdgeInsets.symmetric(horizontal:14,vertical:12)),
+            onPressed:()=>Navigator.pop(ctx,'link'),
+            child:Row(children:[
+              Container(
+                padding:const EdgeInsets.all(3),
+                decoration:const BoxDecoration(color:Colors.white,shape:BoxShape.circle),
+                child:Image.network(Uri.base.resolve('kaspi-mark.png').toString(),width:36,height:36,
+                  excludeFromSemantics:true,errorBuilder:(_,__,___)=>const Icon(Icons.payment,color:Color(0xffF14635)))),
+              const SizedBox(width:12),
+              Expanded(child:Text('Перейти к оплате'.tr(),style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
+              const Icon(Icons.arrow_forward_rounded,size:20),
+            ])),
+          const SizedBox(height:10),
+          ListTile(contentPadding:const EdgeInsets.symmetric(horizontal:6),
+            leading:const Icon(Icons.phone_android),title:Text('Выставить удалённый счёт'.tr()),
+            subtitle:Text('Указать номер телефона'.tr()),onTap:()=>Navigator.pop(ctx,'remote')),
+        ]));
     if(mode==null||!context.mounted)return null;
     if(mode=='link')return KaspiInvoiceRequestResult(phone:'kaspi-web:link',useBonus:initialUseBonus);
   }
+  if(direct && webTotal>0)paymentAmount=(webTotal-webGift).clamp(0,webTotal).toInt();
   final controller = TextEditingController(text: '+7 ');
   String? errorText;
   final availableBonus =
@@ -468,6 +510,10 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
                     Text(
                       'На этот номер будет выставлен счёт на оплату.'.tr(),
                     ),
+                    if(direct && switching) Padding(
+                      padding:const EdgeInsets.only(top:12),
+                      child:Text('После выставления счёта не оплачивайте по старой ссылке. Она может оставаться активной.'.tr(),style:const TextStyle(fontWeight:FontWeight.w700)),
+                    ),
                     if (paymentAmount > 0) ...[
                       const SizedBox(height: 10),
                       Builder(builder: (_) {
@@ -492,7 +538,7 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
                         );
                       }),
                     ],
-                    if (bonusBalance > 0 || paymentAmount > 0) ...[
+                    if (bonusBalance > 0 || (!direct && paymentAmount > 0)) ...[
                       const SizedBox(height: 6),
                       Text('Бонусов на балансе: {amount} ₸'
                           .tr(params: {'amount': '$bonusBalance'})),

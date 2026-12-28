@@ -132,7 +132,18 @@ const bccRecoveryTimer = setInterval(() => {
 }, 60_000);
 bccRecoveryTimer.unref();
 
+let checkingSwitches=false;
+const kaspiSwitchTimer=setInterval(async()=>{
+  if(checkingSwitches)return;
+  checkingSwitches=true;
+  try{await v1.reconcileKaspiSwitches();}
+  catch{logger.error('kaspi_switch_check_unavailable');}
+  finally{checkingSwitches=false;}
+},60000);
+kaspiSwitchTimer.unref();
+
 async function shutdown(signal: string) {
+  clearInterval(kaspiSwitchTimer);
   clearInterval(bccRecoveryTimer);
   logger.info('domly_backend_stopping', { signal });
   server.close(async () => {

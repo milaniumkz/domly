@@ -5588,7 +5588,12 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       });
     });
   };
-  return {router, recoverOnlinePayments};
+  const reconcileKaspiSwitches=()=>cashier.reconcileSwitched(async(id,number)=>{
+    await deps.notifications.createAdminEvent({event:'new_payment',titleRu:'Две оплаты Kaspi',
+      bodyRu:'Платёж №'+number+' оплачен по ссылке и удалённому счёту. Проверьте возврат.',
+      targetType:'payment',targetId:id,dedupeKey:'kaspi-double-'+id});
+  });
+  return {router, recoverOnlinePayments,reconcileKaspiSwitches};
 }
 
 function buildAdminListQuery(section: string, query: any, limit: number, offset: number) {
