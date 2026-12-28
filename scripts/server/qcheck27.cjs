@@ -12,6 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select jsonb_object_keys(value) k from app_settings where key='qualityRules'")).rows);result.push((await db.query("select count(*) from checklist_templates where active")).rows);
+result.push((await db.query("select t.package_id,i.title_ru from checklist_templates t join checklist_template_items i on i.template_id=t.id where t.active order by i.sort_order limit 15")).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
