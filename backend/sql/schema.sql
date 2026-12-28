@@ -2479,3 +2479,21 @@ END $$;
 DROP TRIGGER IF EXISTS domly_quality_booking_link ON service_orders;
 CREATE TRIGGER domly_quality_booking_link AFTER INSERT OR UPDATE OF scheduled_date,start_time ON service_orders
  FOR EACH ROW EXECUTE FUNCTION domly_quality_booking();
+
+-- Separate channel. Existing Kaspi / MoonAI payments retain their provider.
+ALTER TYPE payment_provider ADD VALUE IF NOT EXISTS 'kaspi_direct';
+CREATE TABLE IF NOT EXISTS kaspi_web_operations (
+ payment_id uuid PRIMARY KEY REFERENCES payments(id),
+ state jsonb NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS kaspi_web_bank_ref ON kaspi_web_operations
+ ((state->>'kaspiPosOrganizationId'),(state->>'kaspiPosOperationId'));
+CREATE TABLE IF NOT EXISTS kaspi_web_audit (
+ id bigserial PRIMARY KEY, event jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS kaspi_web_config (
+ singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(singleton),
+ audience TEXT NOT NULL CHECK(audience IN ('off','pilot','web')),
+ pilot_id UUID, organization TEXT, changed_by UUID, changed_at timestamptz DEFAULT now()
+);

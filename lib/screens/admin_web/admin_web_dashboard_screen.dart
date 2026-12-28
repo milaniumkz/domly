@@ -1,3 +1,4 @@
+import 'kaspi_cashier.dart';
 import '../../quality/admin_quality.dart';
 import '../../ui/admin_gift_certificates_setting.dart';
 import '../../utils/notification_destination.dart';
@@ -1017,6 +1018,14 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           icon: Icons.payments_outlined,
           builder: _payments,
         ),
+        if (kIsWeb && _canManagePolicies)
+          _AdminSection(
+            key: 'kaspi_cashier',
+            title: 'Kaspi кассир',
+            subtitle: 'Подключение кассы для оплаты на сайте',
+            icon: Icons.point_of_sale_outlined,
+            builder: () => const KaspiCashier(),
+          ),
         _AdminSection(
           key: 'finance',
           title: 'Финансы',

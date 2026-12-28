@@ -1,3 +1,4 @@
+import {kaspiWeb} from '../../modules/kaspiWeb';
 import {qualityConfig,validateQuality,scopeFor,checkTransition} from '../../modules/quality';
 import {debtSql,addonDebtSql} from '../../modules/orderDebt';
 import {serverConversions,installReport,conversionHistory} from '../../modules/serverConversions';
@@ -103,6 +104,24 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.use(mobileRouter(deps.db,deps.notifications));
   router.use(botRouter(deps.db,deps.notifications));
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
+  const cashier=kaspiWeb(deps.db);
+  router.use((req,_res,next)=>{
+    if(req.body?.provider==='kaspi_direct')return next(new ApiError(400,'invalid_provider','Недопустимый способ оплаты.'));
+    next();
+  });
+  router.post('/admin/kaspi-cashier/:action',auth(['superadmin']),asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,await cashier.admin(String(req.params.action),req.body||{},req.user!.id));
+  }));
+  router.get('/kaspi-web/ready',auth(['customer']),asyncHandler(async(_req,res)=>{
+    res.set('Cache-Control','no-store');
+    const active=await cashier.active(_req.user!.id);
+    ok(res,{active,ready:active && await cashier.ready()});
+  }));
+  router.post('/kaspi-web/:id/issue',auth(['customer']),asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,await cashier.operate(String(req.params.id),req.user!.id));
+  }));
   const initConfiguredPayment = async (gateway: PaymentGatewayService, result: {payment: unknown; payableAmount: number}, req: any, description: string) => {
     const payment=result.payment as any;
     if (payment?.provider==='bcc' && result.payableAmount>0) {
@@ -120,6 +139,11 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       return gateway.createBccPayment({paymentId:payment.id,externalOrderId:reference,amount:result.payableAmount,
         description,clientIp:req.ip,language:req.user?.language ?? req.body.language ?? 'ru',
         mInfo:payment.payload?.mInfo,customerPhone:req.user?.phone});
+    }
+    if(req.body.kaspiWebMode && payment?.provider==='kaspi' && result.payableAmount>0){
+      const direct=await cashier.prepare(payment.id,req.user.id,req.body.kaspiWebMode,req.body.invoicePhone);
+      Object.assign(payment,direct,{provider:'kaspi_direct',status:'invoice_requested'});
+      return null;
     }
     if(env.moonAiEnabled && payment?.provider==='kaspi' && result.payableAmount>0) {
       if(!payment.invoice_phone) return null;
@@ -3016,7 +3040,13 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     ok(res, row);
   }));
 
+  const directCheck=async(payment:any)=>{
+    if(payment?.provider!=='kaspi_direct'||payment.status==='paid')return;
+    const result=await cashier.operate(payment.id,payment.customer_id,true);
+    if(result.bankState!=='paid')throw new ApiError(409,'kaspi_unconfirmed','Kaspi ещё не подтвердил оплату.');
+  };
   router.post('/payments/:id/confirm', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
+    await directCheck((await deps.db.query('SELECT * FROM payments WHERE id=$1',[req.params.id])).rows[0]);
     const payment = await deps.payments.markPaid(String(req.params.id),req.user!.id);
     if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
     await recordAudit('payment.confirmed', 'payment', String(req.params.id), { source: 'admin' }, req.user?.id);
@@ -3222,12 +3252,17 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       return;
     }
     const phone = String(req.body.invoicePhone ?? req.body.kaspiPhone ?? '').trim();
+    if(req.body.kaspiWebMode && req.user!.role==='customer'){
+      const direct=await cashier.prepare(String(req.params.id),req.user!.id,req.body.kaspiWebMode,phone);
+      ok(res,{...direct,payment:{...payment,provider:'kaspi_direct',status:'invoice_requested'}});
+      return;
+    }
     if (!phone) throw new ApiError(400, 'phone_required', 'Укажите номер KASPI.KZ.');
     const updated = first((await deps.db.query(
       `UPDATE payments
        SET provider='kaspi', invoice_phone=$2, status='invoice_requested', invoice_requested_at=COALESCE(invoice_requested_at,NOW()), updated_at=NOW()
        WHERE id=$1 AND status IN ('pending','invoice_requested')
-       AND (payload->>'kind' IS DISTINCT FROM 'gift_certificate' OR provider<>'bcc')
+       AND provider<>'kaspi_direct' AND (payload->>'kind' IS DISTINCT FROM 'gift_certificate' OR provider<>'bcc')
        AND ($3=FALSE OR status='pending' OR regexp_replace(invoice_phone,'[^0-9]','','g')=regexp_replace($2,'[^0-9]','','g'))
        RETURNING *`,
       [req.params.id, phone, env.moonAiEnabled],
@@ -3264,7 +3299,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
            payload=CASE WHEN payload->>'kind'='addon_edit_checkout' THEN payload||jsonb_build_object('addonCheckoutSelected',true) ELSE payload END,
            updated_at=NOW()
          WHERE id=$1 AND status IN ('pending','invoice_requested')
-           AND (provider<>'kaspi' OR status<>'invoice_requested')
+           AND provider<>'kaspi_direct' AND (provider<>'kaspi' OR status<>'invoice_requested')
          RETURNING *`,
         [req.params.id],
       )).rows);
@@ -3279,6 +3314,12 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.post('/payments/:id/status-check', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const payment = first((await deps.db.query(`SELECT * FROM payments WHERE id=$1`, [req.params.id])).rows);
     if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
+    if ((payment as any).provider==='kaspi_direct'){
+      await directCheck(payment);
+      const paid=await deps.payments.markPaid(String(req.params.id),req.user!.id);
+      ok(res,{payment:await applyPaidPayment(paid)});
+      return;
+    }
     if ((payment as any).provider==='bcc') {
       const result=await reconcileBccPayment(deps.db,deps.paymentGateway,payment);
       if (!result.testMode && result.payment.status==='paid') await applyPaidPayment(result.payment);

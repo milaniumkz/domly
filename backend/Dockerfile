@@ -6,6 +6,7 @@ RUN npm ci
 FROM deps AS build
 COPY tsconfig.json ./
 COPY src ./src
+COPY kaspi ./kaspi
 RUN npm run build
 
 FROM node:22-alpine AS runtime
@@ -17,6 +18,7 @@ RUN apk add --no-cache postgresql-client curl
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
+COPY kaspi ./kaspi
 COPY sql ./sql
 COPY docs ./docs
 COPY assets ./assets

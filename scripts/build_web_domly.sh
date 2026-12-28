@@ -13,6 +13,7 @@ rm -rf "$TMP_OUT_DIR"
 cd "$PROJECT_DIR"
 
 "$FLUTTER_BIN" build web --release --base-href /customer/ \
+  --dart-define="DOMLY_KASPI_WEB=${DOMLY_KASPI_WEB:-true}" \
   --target "lib/main_customer.dart" \
   --dart-define="DOMLY_APP_VERSION=$(git rev-parse --short=12 HEAD)" \
   --no-web-resources-cdn \
