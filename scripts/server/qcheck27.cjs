@@ -1,17 +1,18 @@
-const c=require('crypto'),db=new(require('pg').Client)({connectionString:process.env.DATABASE_URL});
-const pub=`
------BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtFZnpuUtTCeiGuACgDdP
-8h5zA0MdJCXeZ0yIQGKt5LKe510bMPDkzaIi1/uGmyS2GHyyD5OKnPqRAyiHIK6M
-nVGIJFXSVt+sZj0cRi5bD6g7ZlByJt9lYfOfXEGTEyGM/Kxv2hroWq82rtcrNrfJ
-wuY7oZTdRdRlY47VhPtsidyrCSc1IjTSnId0KOcXe53dW6RH37oR096ZOZ+vdUPl
-gRO1wWZtTVTBz6c4oKjLAO/WnqheHlI49nO+hzksYRWBUWEX1z6HvsnDoHZ/Vo8a
-pblJ4EPqBkUtZYSWsh+QtVQZwlU7I6D9ri+SsGsPWEIsnudsSyw48qrVNY5JSIWt
-vQIDAQAB
------END PUBLIC KEY-----
-`.trim();
-(async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
-let result=[];
-for(const sql of ["select numeric_id,status,to_jsonb(o)->>'started_at' started,to_jsonb(o)->>'start_requested_at' requested from service_orders o where numeric_id=144","select kind,created_at from quality_events where order_id in(select id from service_orders where numeric_id=144)","select to_char(started_at at time zone 'Asia/Almaty','HH24:MI:SS') t,action,http_status,error_code,left(failure_reason,120) reason,left(fields->>'label',70) label from tech_events where user_id in(select cleaner_id from service_orders where numeric_id=144) and started_at>'2026-12-28 08:20Z' and (action like '%quality%' or action like '%status%' or action like '%checklist%' or action='ui.action.started' or http_status>=400) order by started_at desc limit 45","select title_ru,quantity,length(coalesce(a.full_description_ru,a.description_ru)) len from order_addons oa join catalog_addons a on oa.addon_id=a.id where order_id=(select id from service_orders where numeric_id=144) and oa.payment_status='paid'"])result.push((await db.query(sql)).rows);
-await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
-})().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
+const {Database}=require('./dist/infrastructure/db/Database'),{NotificationService}=require('./dist/modules/domainServices'),{FcmService}=require('./dist/modules/integrations');
+const db=new Database(process.env.DATABASE_URL),ns=new NotificationService(db,new FcmService());
+(async()=>{
+const r=await db.transaction(async tx=>{
+ await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('domly:booking-create-reschedule',0))");
+ const orders=(await tx.query("SELECT * FROM service_orders WHERE numeric_id=144 AND scheduled_date='2026-12-28' AND scheduled_date=(now() at time zone 'Asia/Almaty')::date AND start_time='11:00' AND end_time='15:43' AND cleaner_id is not null AND customer_id is not null AND payable_amount=0 FOR UPDATE")).rows;
+ if(orders.length!==1)throw Error('guard');
+ const o=orders[0];
+ if(o.status!=='assigned'||o.started_at||o.cleaning_start_rejected||o.cleaning_start_confirmed)return console.log('RESULT',o.status,'skipped');
+ const input={userId:o.customer_id,titleRu:'Подтвердите начало уборки',bodyRu:'Заказ №144. Подтвердите начало уборки.',targetType:'order',targetId:o.id,dedupeKey:'support-start-'+o.id};
+ const saved=await ns.persist(input,tx);
+ if(!saved.created)throw Error('duplicate');
+ await tx.query("UPDATE service_orders SET status='start_pending',start_requires_customer_confirmation=true,cleaning_start_confirmed=false,cleaning_start_rejected=false,updated_at=now() WHERE id=$1",[o.id]);
+ await tx.query("INSERT INTO order_status_history(order_id,old_status,new_status,comment) VALUES($1,'assigned','start_pending','По запросу администрации отправлено подтверждение клиенту при сбое кнопки клинера')",[o.id]);
+ return {input,saved};
+});
+if(r){console.log('RESULT start_pending persisted');await ns.deliver(r.saved.notification,r.input,{throwOnError:true});console.log('RESULT delivery processed')}
+})().catch(e=>{console.log('RESULT failed',e.code||e.name);process.exitCode=1}).finally(()=>db.close())
