@@ -28,8 +28,10 @@ test('Cashier, owned payments, link, invoice, retries and bank checks',async t=>
  };
  let clock=Date.now();
  const options={now:()=>clock,env:{MTAXI_KASPI_POS_ENABLED:'true',DOMLY_KASPI_WEB:'true'},vault:{load:()=>structuredClone(state),save:v=>state=structuredClone(v)},protocolFactory:()=>bank};
- const web=kaspiWeb(db,options);
+ const failures=[];
+ const web=kaspiWeb(db,{...options,onFailure:(...args)=>failures.push(args)});
  assert.equal(await web.ready(),false);
+ assert.equal(await web.ready(),false);assert.equal(failures.length,1);
  const {challengeId}=await web.admin('startLogin',{phone},'admin');
  await assert.rejects(web.admin('verifyLogin',{challengeId,otp:'1234'},'other'));
  await web.admin('verifyLogin',{challengeId,otp:'1234'},'admin');
@@ -91,7 +93,8 @@ test('Cashier, owned payments, link, invoice, retries and bank checks',async t=>
  await assert.rejects(web.operate(race,owner),{code:'kaspi_paid'});
  assert.equal(invoices,1);
  const lost=await add(); fail=true;await web.prepare(lost,owner,'remote',phone);
- await assert.rejects(web.operate(lost,owner));
+ await assert.rejects(web.operate(lost,owner),{message:'Оплата временно недоступна.'});
+ assert.ok(failures.some(([stage,code,id])=>stage==='Удалённый счёт'&&code&&id===lost));
  await assert.rejects(kaspiWeb(db,options).operate(lost,owner));assert.equal(invoices,2);
  bank.invoiceHistory=async()=>[{Id:202,Comment:'DomLY '+lost}];
  bank.invoiceDetails=async()=>({Id:202,Amount:'500 ₸',ClientMobile:phone,Status:'RemotePaymentRejected'});

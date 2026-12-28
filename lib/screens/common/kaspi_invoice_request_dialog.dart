@@ -402,11 +402,17 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
 }) async {
   var direct=kIsWeb && const bool.fromEnvironment('DOMLY_KASPI_WEB');
   if(direct){
-    final status=await BackendApiService.instance.getMap('/kaspi-web/ready');
+    late final Map<String,dynamic> status;
+    try {
+      status=await BackendApiService.instance.getMap('/kaspi-web/ready');
+    } catch (_) {
+      if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Оплата временно недоступна.'.tr())));
+      return null;
+    }
     if(!context.mounted)return null;
     direct=status['active']==true;
     if(direct&&status['ready']!=true){
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Касса Kaspi временно недоступна. Выберите онлайн-платёж.'.tr())));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Оплата временно недоступна.'.tr())));
       return null;
     }
   }
@@ -752,7 +758,7 @@ class _KaspiWaitingState extends State<_KaspiWaiting> with WidgetsBindingObserve
       timer?.cancel();
       timer=Timer.periodic(const Duration(seconds:2),(_)=>poll());
     }catch(e){
-      if(mounted)setState(()=>issue=e.toString());
+      if(mounted)setState(()=>issue=e is BackendApiException && ['kaspi_paid','kaspi_invoice_active','kaspi_conflict','kaspi_status_unknown'].contains(e.code) ? e.message : 'Оплата временно недоступна.'.tr());
     }finally{
       if(mounted){setState(()=>changing=false);poll();}
     }

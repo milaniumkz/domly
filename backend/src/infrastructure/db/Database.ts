@@ -41,6 +41,8 @@ export class Database implements UnitOfWork<Queryable> {
     return result;
   }
 
+  outsideTransaction<T>(work: () => T): T { return this.scope.exit(work); }
+
   async afterCommit(effect: () => Promise<void>): Promise<void> {
     const active = this.scope.getStore();
     if (active) active.afterCommit.push(effect);
