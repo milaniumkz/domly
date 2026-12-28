@@ -57,15 +57,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         final notifications =
             snapshot.data?.items ?? const <Map<String, dynamic>>[];
         final sortedNotifications = [...notifications]..sort((a, b) {
-            final aRead = a['read'] == true;
-            final bRead = b['read'] == true;
-            if (aRead != bRead) {
-              return aRead ? 1 : -1;
-            }
-            return _timestampMillis(
-              b['createdAt'],
-            ).compareTo(_timestampMillis(a['createdAt']));
-          });
+          final time = _timestampMillis(b['createdAt'])
+              .compareTo(_timestampMillis(a['createdAt']));
+          return time != 0 ? time : '${b['id']}'.compareTo('${a['id']}');
+        });
         final hasError = snapshot.hasError;
         final isLoading = snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData;
@@ -131,7 +126,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         ),
                       ),
                       if (widget.historySource == null &&
-                          notifications.any((item) => item['read'] != true))
+                          (snapshot.data?.hasUnread == true ||
+                              notifications.any((item) => item['read'] != true)))
                         IconButton(
                           tooltip: 'Прочитать все'.tr(),
                           color: DomlyPalette.foreground(Colors.white),
@@ -192,37 +188,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                       );
                                     }
                                     final item = sortedNotifications[index];
-                                    final previous = index == 0
-                                        ? null
-                                        : sortedNotifications[index - 1];
-                                    final showHeader = index == 0 ||
-                                        previous?['read'] != item['read'];
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (showHeader) ...[
-                                          Padding(
-                                            padding: EdgeInsets.only(
-                                              top: index == 0 ? 0 : 8,
-                                              bottom: 10,
-                                            ),
-                                            child: Text(
-                                              item['read'] == true
-                                                  ? 'Прочитанные'.tr()
-                                                  : 'Непрочитанные'.tr(),
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w800,
-                                                color: DomlyPalette.foreground(
-                                                    DomlyColors.foreground),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                        _notificationCard(context, item),
-                                      ],
-                                    );
+                                    return _notificationCard(context, item);
                                   },
                                 ),
                 ),
@@ -609,11 +575,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
   }
 
+  DateTime? _notificationDate(dynamic value) {
+    if (value is Timestamp) return value.toDate().toLocal();
+    if (value is DateTime) return value.toLocal();
+    if (value is String) return DateTime.tryParse(value)?.toLocal();
+    return null;
+  }
+
   String _timestampLabel(dynamic value) {
-    if (value is! Timestamp) {
-      return 'Недавно'.tr();
-    }
-    final date = value.toDate();
+    final date = _notificationDate(value);
+    if (date == null) return 'Недавно'.tr();
     final dd = date.day.toString().padLeft(2, '0');
     final mm = date.month.toString().padLeft(2, '0');
     final hh = date.hour.toString().padLeft(2, '0');
@@ -621,13 +592,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     return '$dd.$mm.${date.year} · $hh:$min';
   }
 
-  int _timestampMillis(dynamic value) {
-    if (value is Timestamp) {
-      return value.millisecondsSinceEpoch;
-    }
-    if (value is DateTime) {
-      return value.millisecondsSinceEpoch;
-    }
-    return 0;
-  }
+  int _timestampMillis(dynamic value) =>
+      _notificationDate(value)?.millisecondsSinceEpoch ?? 0;
 }

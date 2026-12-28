@@ -2024,6 +2024,13 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const first=await request('/notifications/page','GET',undefined,true);
         assert.equal(first.status,200);
         assert.equal(first.json.data.items.length,50);
+        const newest=first.json.data.items[0].id;
+        assert.equal((await request('/notifications/'+newest+'/read','POST',{},true)).status,200);
+        const refreshed=(await request('/notifications/page?limit=1','GET',undefined,true)).json.data;
+        assert.equal(refreshed.items[0].id,newest);
+        assert.ok(refreshed.items[0].read_at);
+        assert.equal(refreshed.hasUnread,true);
+        assert.equal((await request('/notifications','GET',undefined,true)).json.data[0].id,newest);
         const total=first.json.data.total;
         assert.ok(total>=65);
         const all=(await request('/notifications/page?limit='+total,'GET',undefined,true)).json.data;
