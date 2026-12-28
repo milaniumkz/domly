@@ -214,6 +214,44 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
     }
   }
 
+  bool get _canRepeat => !_locked || (_result != null && !_sending);
+
+  Future<void> _repeatPromotion(Map<String, dynamic> row) async {
+    if (!_canRepeat) return;
+    if (_result == null &&
+        (_title.text.isNotEmpty || _body.text.isNotEmpty ||
+            _audience != null || _isPromotion)) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Заменить текущий черновик?'),
+          content: const Text('Текст и получатели будут взяты из выбранной акции.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Назад')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Заменить')),
+          ],
+        ),
+      );
+      if (!mounted || replace != true || !_canRepeat) return;
+    }
+    FocusScope.of(context).unfocus();
+    _newDraft();
+    setState(() {
+      _title.text = row['title'] as String;
+      _body.text = row['body'] as String;
+      _audience = row['audience'] as String;
+      _isPromotion = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _form.currentContext != null) {
+        Scrollable.ensureVisible(_form.currentContext!,
+            duration: const Duration(milliseconds: 250));
+      }
+    });
+  }
+
   void _newDraft() => setState(() {
         _isPromotion = false;
         _title.clear();
@@ -436,6 +474,14 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                     Text('Непрочитано: ${row['unread_count'] ?? '—'}'),
                   ],
                 ),
+                if (row['is_promotion'] == true && row['is_campaign'] != false &&
+                    labels.containsKey(row['audience']) &&
+                    row['title'] is String && row['body'] is String)
+                  TextButton.icon(
+                    icon: const Icon(Icons.replay),
+                    label: const Text('Повторить акцию'),
+                    onPressed: _canRepeat ? () => _repeatPromotion(row) : null,
+                  ),
               ],
             ),
             childrenPadding: const EdgeInsets.all(16),

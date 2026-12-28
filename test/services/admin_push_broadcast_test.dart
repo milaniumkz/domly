@@ -26,6 +26,45 @@ Future<void> fill(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('repeat promotion creates an editable draft and requires confirmation', (tester) async {
+    tester.view.physicalSize = const Size(375, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final sends = <Map>[];
+    final previews = <Map>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AdminPushBroadcast(
+      loadHistory: (_, __) async => [
+        for (final id in ['original', 'system', 'regular'])
+          {'id': id, 'title': 'Подарок', 'body': 'Дарим скидку', 'audience': 'customer',
+           'is_promotion': id != 'regular', 'is_campaign': id != 'system',
+           'requestKey': 'old'}
+      ],
+      preview: (draft) async { previews.add(draft); return {'recipients': 9}; },
+      submit: (draft) async { sends.add(draft); return {'recipientCount': 9}; },
+    ))));
+    await tester.pumpAndSettle();
+    final repeat = find.text('Повторить акцию');
+    expect(repeat, findsOneWidget);
+    await tester.ensureVisible(repeat);
+    await tester.tap(repeat);
+    await tester.pumpAndSettle();
+    expect(previews, isEmpty);
+    expect(sends, isEmpty);
+    await tester.ensureVisible(repeat);
+    await tester.tap(repeat);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Назад'));
+    await tester.pumpAndSettle();
+    await prepare(tester);
+    expect(previews.single, {'audience':'customer','title':'Подарок','body':'Дарим скидку','isPromotion':true});
+    expect(sends, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('confirm-broadcast')));
+    await tester.pumpAndSettle();
+    expect(sends.single['expectedRecipients'], 9);
+    expect(sends.single['requestKey'], startsWith('push-'));
+  });
+
   testWidgets(
       'phone form requires audience and review, supports cancellation and prevents double submit',
       (tester) async {
