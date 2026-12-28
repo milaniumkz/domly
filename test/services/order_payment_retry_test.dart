@@ -159,7 +159,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Перейти к оплате'), findsOneWidget);
     await tester.tap(find.text('Выставить удалённый счёт'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(TextField), findsOneWidget);
   });
   testWidgets('retry exposes full bonus payment when saved policy permits 100 percent', (tester) async {
