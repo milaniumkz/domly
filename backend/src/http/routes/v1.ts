@@ -4191,7 +4191,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
        FROM notifications n
        LEFT JOIN notification_reads nr ON nr.notification_id=n.id AND nr.user_id=$1
        WHERE n.user_id=$1 OR (n.user_id IS NULL AND n.role=$2)
-       ORDER BY COALESCE(n.read_at, nr.read_at) NULLS FIRST, n.created_at DESC`,
+       ORDER BY n.created_at DESC, n.id DESC`,
       [req.user!.id, req.user!.role],
     )).rows);
   }));
@@ -4202,15 +4202,17 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       throw new ApiError(400, 'invalid_request', 'Некорректный размер страницы.');
     }
     const rows = (await deps.db.query(
-      `SELECT n.*, COALESCE(n.read_at, nr.read_at) AS read_at, COUNT(*) OVER()::int AS history_total
+      `SELECT n.*, COALESCE(n.read_at, nr.read_at) AS read_at, COUNT(*) OVER()::int AS history_total,
+              BOOL_OR(COALESCE(n.read_at, nr.read_at) IS NULL) OVER() AS history_unread
        FROM notifications n
        LEFT JOIN notification_reads nr ON nr.notification_id=n.id AND nr.user_id=$1
        WHERE n.user_id=$1 OR (n.user_id IS NULL AND n.role=$2)
-       ORDER BY (COALESCE(n.read_at, nr.read_at) IS NOT NULL), n.created_at DESC, n.id DESC
+       ORDER BY n.created_at DESC, n.id DESC
        LIMIT $3`, [req.user!.id, req.user!.role, limit],
     )).rows;
     ok(res, { total: rows[0]?.history_total ?? 0,
-      items: rows.map(({ history_total, ...item }) => item) });
+      hasUnread: rows[0]?.history_unread ?? false,
+      items: rows.map(({ history_total, history_unread, ...item }) => item) });
   }));
 
   router.get('/notifications/unread-count', auth(), asyncHandler(async (req, res) => {

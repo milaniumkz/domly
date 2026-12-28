@@ -54,7 +54,8 @@ String _newIdempotencyKey() {
 }
 
 class NotificationHistoryPage {
-  const NotificationHistoryPage({required this.items, required this.total});
+  const NotificationHistoryPage({required this.items, required this.total, this.hasUnread = false});
+  final bool hasUnread;
   final List<Map<String, dynamic>> items;
   final int total;
 }
@@ -3223,13 +3224,12 @@ class FirestoreDataService {
         _isTemporaryCleanerSession) {
       return userNotificationsStream().map((items) {
         final sorted = [...items]..sort((a, b) {
-            if ((a['read'] == true) != (b['read'] == true))
-              return a['read'] == true ? 1 : -1;
             return _timestampMillis(b['createdAt'])
                 .compareTo(_timestampMillis(a['createdAt']));
           });
         return NotificationHistoryPage(
-            items: sorted.take(limit).toList(), total: items.length);
+            items: sorted.take(limit).toList(), total: items.length,
+            hasUnread: items.any((item) => item['read'] != true));
       });
     }
     final recipientId = _uidOrNull;
@@ -3249,11 +3249,13 @@ class FirestoreDataService {
           .toList();
       return <String, dynamic>{
         'items': items,
+        'hasUnread': page['hasUnread'] == true,
         'total': (page['total'] as num?)?.toInt() ?? items.length
       };
     }, interval: const Duration(seconds: 2))
         .map((page) => NotificationHistoryPage(
             items: page['items'] as List<Map<String, dynamic>>,
+            hasUnread: page['hasUnread'] == true,
             total: page['total'] as int));
   }
 

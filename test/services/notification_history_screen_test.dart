@@ -7,6 +7,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  for (final surface in NotificationSurface.values) {
+    testWidgets('newest stays first after read on $surface', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final history = StreamController<NotificationHistoryPage>();
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: NotificationsScreen(surface: surface, historySource: (_) => history.stream),
+      ));
+      final date = DateTime(2026, 12, 28, 9, 15);
+      for (final read in [false, true]) {
+        history.add(NotificationHistoryPage(items: [
+          {'id': 'old', 'title': 'Старое', 'body': 'Текст', 'read': false,
+           'createdAt': date.subtract(const Duration(minutes: 1))},
+          {'id': 'new', 'title': 'Свежая запись', 'body': 'Текст', 'read': read,
+           'createdAt': date.toUtc().toIso8601String()},
+        ], total: 2));
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(find.text('Свежая запись')).dy,
+            lessThan(tester.getTopLeft(find.text('Старое')).dy));
+        expect(find.text('28.12.2026 · 09:15'), findsOneWidget);
+        expect(find.text('Недавно'), findsNothing);
+        expect(find.text('Новое'), findsNWidgets(read ? 1 : 2));
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      unawaited(history.close());
+      await tester.pump();
+    });
+  }
   testWidgets('history keeps total, loads older messages and retains cards while loading', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final first = StreamController<NotificationHistoryPage>();

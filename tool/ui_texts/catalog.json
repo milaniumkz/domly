@@ -7527,13 +7527,6 @@
     ]
   },
   {
-    "key": "t_cf3ac2d46f974446",
-    "source": "Непрочитанные",
-    "locations": [
-      "lib/screens/common/notifications_screen.dart"
-    ]
-  },
-  {
     "key": "t_b560771483d823ed",
     "source": "Непунктуальная",
     "locations": [
@@ -11174,13 +11167,6 @@
     "source": "Профиль уборщицы",
     "locations": [
       "lib/screens/cleaner/cleaner_profile_screen.dart"
-    ]
-  },
-  {
-    "key": "t_58de2acce05c1556",
-    "source": "Прочитанные",
-    "locations": [
-      "lib/screens/common/notifications_screen.dart"
     ]
   },
   {
