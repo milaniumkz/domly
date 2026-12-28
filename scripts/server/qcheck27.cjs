@@ -12,14 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-for(const sql of [
-"select numeric_id,start_time,end_time,status,payable_amount,cleaner_id is not null assigned,updated_at,to_jsonb(o)->>'started_at' started,to_jsonb(o)->>'start_requested_at' requested from o",
-"select o.numeric_id,t.status,t.started_at,t.accepted_at from order_team_members t join o on t.order_id=o.id",
-"select kind,created_at from quality_events where order_id in(select id from o) order by created_at desc limit 15",
-"select to_char(started_at at time zone 'Asia/Almaty','HH24:MI:SS') t,action,result,http_status,error_code,app_version,fields->>'label' label,entity_id in(select id::text from o) target from tech_events where user_id in(select id from u) and started_at>'2026-12-28 05:20Z' and (action like '%quality%' or action like '%orders/%' or result='failure' or action='ui.action.started') and action not like 'GET%' order by started_at desc limit 55",
-"select numeric_id,status,start_time from service_orders where scheduled_date='2026-12-28' and cleaner_id in(select id from u)",
-"select kind,created_at from quality_events where actor_id in(select id from u) and created_at>'2026-12-28 05:00Z'",
-"select status,amount from payments where order_id in(select id from o)"
-]){let rows=await db.query("with o as (select s.* from service_orders s join customer_addresses a on a.id=s.address_id where s.scheduled_date='2026-12-28' and lower(replace(a.house,' ','')) in ('75а','75a','75/а','75/а.') and a.street ilike '%банбай%'),u as(select cleaner_id id from o union select cleaner_id from order_team_members where order_id in(select id from o)) "+sql);result.push(rows.rows)}
+for(const sql of ["select action,http_status,result,error_code,count(*),max(duration_ms),max(started_at) from tech_events where started_at>now()-interval '1 hour' and (action like '%/me' or action like '%/addresses' or action like '%refresh%' or http_status>=500) group by 1,2,3,4 order by count(*) desc limit 25","select started_at,action,result,http_status,error_code,left(failure_reason,110),platform,app_version,left(md5(client_session_id),7) sid from tech_events where started_at>now()-interval '35 min' and (action like '%/me' or action like '%/addresses' or action like '%refresh%' or http_status>=500 or source!='server' and (action like '%error%' or action like '%fail%')) and result!='success' order by started_at desc limit 50","select date_trunc('minute',started_at),count(*),count(*) filter(where action like '%/me'),count(*) filter(where action like '%/addresses'),count(*) filter(where http_status>=500) errors from tech_events where started_at>now()-interval '20 min' group by 1 order by 1 desc"])result.push((await db.query(sql)).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
