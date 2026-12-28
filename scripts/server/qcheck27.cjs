@@ -12,6 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-for(const sql of ["select p.numeric_id,p.provider,p.status,p.amount,p.payload->>'kind' kind,p.customer_id=c.pilot_id pilot,p.invoice_requested_at is null fresh,p.paid_at is null unpaid,p.external_id is null no_ref,p.applied_at is null unused,not(p.payload?'moonAi') clean,not exists(select from moon_ai_outbox where payment_id=p.id and kind='invoice') free from payments p cross join kaspi_web_config c where p.numeric_id in (311,312) or p.customer_id=c.pilot_id and p.created_at>now()-interval '20 min' order by numeric_id desc limit 8"])result.push((await db.query(sql)).rows);
+for(const sql of ["select p.numeric_id,p.amount,p.bonus_amount,p.payload-'mInfo'-'address'-'phone'-'customerName' breakdown,cp.total_cleanings,cp.purchase_config-'address'-'customer' config from payments p join customer_packages cp on cp.id=p.customer_package_id where p.numeric_id in(311,312)","select p.numeric_id,bt.type,bt.amount,left(bt.description,75) description from payments p join bonus_transactions bt on bt.payment_id=p.id where p.numeric_id in(311,312)"])result.push((await db.query(sql)).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
