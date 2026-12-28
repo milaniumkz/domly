@@ -12,6 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-for(const sql of ["select p.numeric_id,p.status,p.amount,p.bonus_amount,bt.type,bt.amount change,bt.gift_amount gift,u.gift_balance now_gift from payments p join bonus_transactions bt on bt.payment_id=p.id join app_users u on u.id=p.customer_id where p.numeric_id in(311,312) order by bt.created_at"])result.push((await db.query(sql)).rows);
+for(const sql of ["select numeric_id,status,to_jsonb(o)->>'started_at' started,to_jsonb(o)->>'start_requested_at' requested from service_orders o where numeric_id=144","select kind,created_at from quality_events where order_id in(select id from service_orders where numeric_id=144)","select to_char(started_at at time zone 'Asia/Almaty','HH24:MI:SS') t,action,http_status,error_code,left(failure_reason,120) reason,left(fields->>'label',70) label from tech_events where user_id in(select cleaner_id from service_orders where numeric_id=144) and started_at>'2026-12-28 08:20Z' and (action not like 'GET%' or http_status>=400) order by started_at desc limit 45"])result.push((await db.query(sql)).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
