@@ -12,6 +12,11 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-for(const sql of ["select left(action,75),user_role,http_status,error_code,max(duration_ms),count(*),max(started_at) from tech_events where started_at>now()-interval '8 minutes' and (action ilike '%payment%' or http_status>=400 or result='failure' or user_role='superadmin') group by 1,2,3,4 order by 7 desc limit 20","select user_role,count(*),max(started_at) from tech_events where started_at>now()-interval '10 minutes' group by 1"])result.push((await db.query(sql)).rows);
+const {adminPaymentHistory}=require('./dist/modules/adminPaymentHistory');
+for(const tab of ['all','waiting','cancelled']){
+ const start=Date.now();const page=await adminPaymentHistory(db,{limit:50,tab});
+ result.push({tab,total:page.total,items:page.items.length,ms:Date.now()-start});
+}
+result.push((await db.query("select user_role,action,http_status,count(*),max(duration_ms) ms,max(started_at) at from tech_events where started_at>now()-interval '6 minutes' and (action like '%payment-history%' or http_status>=500 or user_role='superadmin') group by 1,2,3 order by 6 desc limit 12")).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
