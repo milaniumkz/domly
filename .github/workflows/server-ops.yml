@@ -26,4 +26,4 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
             "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/qcheck27.cjs
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" 'uptime; free -m|head -2; df -h /|tail -1; docker stats --no-stream --format "{{.Name}} {{.CPUPerc}} {{.MemUsage}}"; journalctl -u caddy --since "8 min ago" --no-pager -o cat|python3 -c "import sys,json,collections;print(collections.Counter((json.loads(l).get(\"status\"),str(json.loads(l).get(\"msg\",\"\")).split(\":\")[0][:20]) for l in sys.stdin if l.startswith(\"{\")))"'
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" 'curl -sf localhost:2019/config/ |grep -oE "127[.]0[.]0[.]1:(8080|18081)"|sort|uniq -c; journalctl -u caddy --since "15 min ago" --no-pager -o short-iso |grep -Eo "^[0-9T:-]+|127[.]0[.]0[.]1:(8080|18081)" |awk "/^2026/{t=substr(\$0,12,5)} /^127/{print t,\$0}"|sort|uniq -c|tail -30'
