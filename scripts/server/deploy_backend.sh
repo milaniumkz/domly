@@ -105,7 +105,18 @@ standby=""
 if systemctl is-active --quiet caddy && curl -fsS "$READY_URL" >/dev/null; then
   standby="domly-handover-${COMMIT_SHA:0:12}-$$"
   "${compose[@]}" run -d --rm --no-deps --name "$standby" -e DOMLY_STANDBY=1 -p 127.0.0.1:18081:8080 api
-  if ! curl -fsS --retry 45 --retry-delay 3 --retry-all-errors --max-time 5 http://127.0.0.1:18081/ready >/dev/null; then
+  standby_ready() {
+    curl --max-time 5 -fsS http://127.0.0.1:18081/ready | python3 -c 'import json,sys; s=sys.stdin.read(); sys.exit(0 if s and json.loads(s).get("ok") is True else 1)'
+  }
+  for attempt in {1..60}; do
+    if standby_ready; then break; fi
+    if [ "$(docker inspect -f '{{.State.Running}}' "$standby" 2>/dev/null || true)" != true ]; then
+      echo 'Standby stopped before handover' >&2
+      exit 1
+    fi
+    sleep 3
+  done
+  if ! standby_ready; then
     docker stop "$standby" || true
     exit 1
   fi
@@ -117,7 +128,13 @@ if systemctl is-active --quiet caddy && curl -fsS "$READY_URL" >/dev/null; then
 fi
 ln -sfn "$RELEASE_DIR" "$CURRENT_DIR"
 echo "$COMMIT_SHA" > "$APP_DIR/REVISION"
-"${compose[@]}" up -d --no-build api worker backup
+if [ -n "$standby" ]; then
+  # Bind mounts point at a different release on every deploy. Keep the DB,
+  # Redis and object store running while the new app takes port 8080.
+  "${compose[@]}" up -d --no-build --no-deps api worker backup
+else
+  "${compose[@]}" up -d --no-build api worker backup
+fi
 
 for i in {1..30}; do
   if curl -fsS "$HEALTH_URL" >/dev/null && curl -fsS "$READY_URL" >/dev/null; then
