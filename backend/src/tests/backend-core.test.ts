@@ -1,3 +1,4 @@
+import './storage-diagnostics-unit';
 import {dispatchInput} from '../modules/adminDispatch';
 import {durationAfterAddonChange} from '../modules/cleaningDuration';
 import {workingScheduleWeeks,normalizeWorkSchedule,workWeekDates} from '../modules/workingSchedule';

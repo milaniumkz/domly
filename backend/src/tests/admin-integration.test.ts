@@ -1,3 +1,4 @@
+import './storage-diagnostics-integration';
 import {earliestSpecialCleaningDate,fullSpecialCleaningDates} from '../modules/bookingValidation';
 import {dispatchWeek} from '../modules/adminDispatch';
 import {freezePackage} from '../modules/packageFreeze';
