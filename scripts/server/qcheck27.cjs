@@ -12,6 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-for(const sql of ["select state,wait_event_type,count(*) from pg_stat_activity where datname=current_database() group by 1,2","select count(*) blocked from pg_stat_activity where cardinality(pg_blocking_pids(pid))>0","select count(*) filter(where updated_at>now()- interval '3 minutes') recent from service_orders"])result.push((await db.query(sql)).rows);
+for(const sql of ["select left(action,75),user_role,http_status,error_code,max(duration_ms),count(*),max(started_at) from tech_events where started_at>now()-interval '8 minutes' and (action ilike '%payment%' or http_status>=400 or result='failure' or user_role='superadmin') group by 1,2,3,4 order by 7 desc limit 20","select user_role,count(*),max(started_at) from tech_events where started_at>now()-interval '10 minutes' group by 1"])result.push((await db.query(sql)).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
