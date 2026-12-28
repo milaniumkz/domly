@@ -1,3 +1,4 @@
+import 'package:url_launcher/url_launcher.dart';
 import '../localization/translation_controller.dart';
 import 'client_telemetry.dart';
 import 'purchase_measurement.dart';
@@ -216,6 +217,15 @@ class BackendApiService {
     bool authenticated = true,
     bool retryOnUnauthorized = true,
   }) async {
+    if(kIsWeb && method=='POST' && body!=null){
+      for(final field in ['invoicePhone','kaspiPhone']){
+        final value=body?[field];
+        if(value is String && value.startsWith('kaspi-web:')){
+          final target=value.substring('kaspi-web:'.length);
+          body={...?body,field:target=='link'?null:target,'kaspiWebMode':target=='link'?'link':'remote'};
+        }
+      }
+    }
     final token = authenticated ? await _accessToken() : null;
     final response = await _send(
       method,
@@ -241,6 +251,22 @@ class BackendApiService {
     }
 
     final decoded = _decodeResponse(response);
+    if(kIsWeb && body?['kaspiWebMode']!=null && decoded is Map && decoded['alreadyPaid']!=true){
+      final payment=decoded['payment'];
+      final id=decoded['kaspiWebId']??(payment is Map?payment['kaspiWebId']:null);
+      if(id!=null){
+        final issued=await postMap('/kaspi-web/$id/issue',body:{});
+        if(body?['kaspiWebMode']=='link'){
+          final url=Uri.tryParse(issued['paymentUrl']?.toString()??'');
+          if(url==null||url.scheme!='https'||url.host!='pay.kaspi.kz'||url.userInfo.isNotEmpty||url.hasPort||!await launchUrl(url,webOnlyWindowName:'_self')){
+            throw StateError('Не удалось открыть Kaspi. Не создавайте второй счёт.');
+          }
+        }
+      }else if(decoded['payableAmount']!=0){
+        throw StateError('Не удалось проверить счёт Kaspi. Проверьте платежи перед повтором.');
+      }
+    }
+
     if (method != 'GET') dataRevision.value++;
     if (method == 'POST' && decoded is Map && token != null &&
         PurchaseMeasurement.mobile && !path.contains('cancel') &&

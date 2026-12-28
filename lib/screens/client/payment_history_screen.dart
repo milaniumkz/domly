@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import '../common/kaspi_invoice_request_dialog.dart';
 import '../../theme/domly_palette.dart';
 import '../../utils/backend_compat.dart';
 import 'package:flutter/material.dart';
@@ -334,9 +336,12 @@ class _PaymentHistoryCardState extends State<_PaymentHistoryCard> {
     final payment = widget.order;
     setState(() => _sending = true);
     try {
+      final phone=kIsWeb && const bool.fromEnvironment('DOMLY_KASPI_WEB')
+          ? await showKaspiInvoiceRequestDialog(context) : payment['kaspiPhone'];
+      if(phone==null)return;
       await BackendApiService.instance.postMap(
         '/payments/${payment['paymentId']}/kaspi-invoice',
-        body: {'invoicePhone': payment['kaspiPhone']},
+        body: {'invoicePhone': phone},
       );
       if (!mounted) return;
       setState(() => _requested = true);

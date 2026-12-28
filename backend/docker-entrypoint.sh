@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 
+if [ "${MTAXI_KASPI_POS_ENABLED:-false}" = true ] && [ -d /run/domly-kaspi ] && [ ! -e /run/domly-kaspi/key ] && [ ! -e /var/lib/domly-kaspi/session.enc ]; then
+  node -e "require('fs').writeFileSync('/run/domly-kaspi/key',require('crypto').randomBytes(32).toString('hex'),{flag:'wx',mode:0o600})"
+fi
+
 if [ -n "${DATABASE_URL:-}" ]; then
   echo "Waiting for PostgreSQL..."
   until psql "$DATABASE_URL" -c "SELECT 1" >/dev/null 2>&1; do

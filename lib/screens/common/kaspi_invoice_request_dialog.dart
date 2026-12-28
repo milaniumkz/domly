@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import '../../ui/company_gift_policy.dart';
 import '../../theme/domly_palette.dart';
 import '../../services/backend_api_service.dart';
@@ -392,6 +393,26 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
   int paymentAmount = 0,
   bool initialUseBonus = false,
 }) async {
+  var direct=kIsWeb && const bool.fromEnvironment('DOMLY_KASPI_WEB');
+  if(direct){
+    final status=await BackendApiService.instance.getMap('/kaspi-web/ready');
+    if(!context.mounted)return null;
+    direct=status['active']==true;
+    if(direct&&status['ready']!=true){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Касса Kaspi временно недоступна. Выберите онлайн-платёж.')));
+      return null;
+    }
+  }
+  if(direct){
+    final mode=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(
+      title:const Text('Kaspi.kz'),
+      children:[
+        ListTile(leading:const Icon(Icons.open_in_new),title:const Text('Перейти к оплате'),subtitle:const Text('Открыть Kaspi с суммой счёта'),onTap:()=>Navigator.pop(ctx,'link')),
+        ListTile(leading:const Icon(Icons.phone_android),title:const Text('Выставить удалённый счёт'),subtitle:const Text('Указать номер телефона'),onTap:()=>Navigator.pop(ctx,'remote')),
+      ]));
+    if(mode==null||!context.mounted)return null;
+    if(mode=='link')return KaspiInvoiceRequestResult(phone:'kaspi-web:link',useBonus:initialUseBonus);
+  }
   final controller = TextEditingController(text: '+7 ');
   String? errorText;
   final availableBonus =
@@ -556,7 +577,7 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
                               }
                               Navigator.of(dialogContext).pop(
                                 KaspiInvoiceRequestResult(
-                                  phone: normalized,
+                                  phone: direct ? 'kaspi-web:$normalized' : normalized,
                                   useBonus: useBonus,
                                 ),
                               );

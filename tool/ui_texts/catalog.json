@@ -2618,6 +2618,13 @@
     ]
   },
   {
+    "key": "t_468d081043e0f4ae",
+    "source": "Выставить удалённый счёт",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_07a4af60eb1b331b",
     "source": "Выходим...",
     "locations": [
@@ -5420,6 +5427,13 @@
     ]
   },
   {
+    "key": "t_72589474e14aad65",
+    "source": "Касса Kaspi временно недоступна. Выберите онлайн-платёж.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_897ac79bef629d46",
     "source": "Каталог доп. услуг пока пуст.",
     "locations": [
@@ -7147,6 +7161,13 @@
     ]
   },
   {
+    "key": "t_6ba01a7acdbd85ce",
+    "source": "Не удалось открыть Kaspi. Не создавайте второй счёт.",
+    "locations": [
+      "lib/services/backend_api_service.dart"
+    ]
+  },
+  {
     "key": "t_88d0386466de454c",
     "source": "Не удалось открыть главный экран",
     "locations": [
@@ -7361,6 +7382,13 @@
     "source": "Не удалось принять заказ",
     "locations": [
       "lib/screens/cleaner/cleaner_orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_8b495724eabe20e5",
+    "source": "Не удалось проверить счёт Kaspi. Проверьте платежи перед повтором.",
+    "locations": [
+      "lib/services/backend_api_service.dart"
     ]
   },
   {
@@ -8723,6 +8751,13 @@
     ]
   },
   {
+    "key": "t_374c61efb84a4204",
+    "source": "Открыть Kaspi с суммой счёта",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_6be78e8fd50093ba",
     "source": "Открыть видео",
     "locations": [
@@ -9495,6 +9530,13 @@
     "source": "Передать на проверку",
     "locations": [
       "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_48631828ba6d1934",
+    "source": "Перейти к оплате",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
@@ -13302,6 +13344,13 @@
     "source": "Указать адрес и площадь",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c81f1aacf5a18b09",
+    "source": "Указать номер телефона",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
