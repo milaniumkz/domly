@@ -76,7 +76,11 @@ export function kaspiWeb(db: Database, options:any={}) {
       await db.query("SELECT id FROM payments WHERE id=$1 AND customer_id=$2 FOR UPDATE",[id,user]);
       const p=(await db.query(`UPDATE payments SET provider='kaspi_direct',status='invoice_requested',
         invoice_phone=$3, invoice_requested_at=now(), updated_at=now()
-        WHERE id=$1 AND customer_id=$2 AND provider='kaspi' AND status IN ('pending','invoice_requested')
+        WHERE id=$1 AND customer_id=$2
+        AND ((provider='kaspi' AND status IN ('pending','invoice_requested'))
+          OR (provider='manual' AND status='pending' AND payload->>'kind'='package_purchase'
+              AND external_id IS NULL AND invoice_requested_at IS NULL AND paid_at IS NULL))
+        AND NOT EXISTS (SELECT 1 FROM kaspi_web_operations WHERE payment_id=$1)
         AND amount BETWEEN 1 AND 1000000 AND applied_at IS NULL AND NOT EXISTS (SELECT 1 FROM moon_ai_outbox WHERE payment_id=$1 AND kind='invoice')
         AND NOT (payload ? 'moonAi') AND NOT EXISTS (SELECT 1 FROM app_users WHERE id=$2 AND store_review_only)
         RETURNING id,amount`,[id,user,link?null:phone])).rows[0];
