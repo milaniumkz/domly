@@ -3,6 +3,7 @@ import admin from 'firebase-admin';
 import { Agent as HttpsAgent } from 'node:https';
 import crypto from 'crypto';
 import { Client as MinioClient } from 'minio';
+import {observeMinioClient} from '../infrastructure/logging/StorageDiagnostics';
 import { Queue } from 'bullmq';
 import IORedis from 'ioredis';
 import { env, otpDeliveryReady } from '../common/env';
@@ -161,13 +162,13 @@ export class FcmService {
 }
 
 export class StorageService {
-  readonly client = new MinioClient({
+  readonly client = observeMinioClient(new MinioClient({
     endPoint: env.minioEndpoint,
     port: env.minioPort,
     useSSL: env.minioUseSsl,
     accessKey: env.minioAccessKey,
     secretKey: env.minioSecretKey,
-  });
+  }));
 
   async uploadBuffer(objectKey: string, buffer: Buffer, mimeType?: string): Promise<string> {
     const exists = await this.client.bucketExists(env.minioBucket).catch(() => false);

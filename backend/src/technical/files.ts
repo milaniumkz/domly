@@ -3,12 +3,13 @@ import {randomUUID,createHash} from 'node:crypto';
 import {Request} from 'express';
 import {Database} from '../infrastructure/db/Database';
 import {StorageService} from '../modules/integrations';
+import {storageDiagnostics} from '../infrastructure/logging/StorageDiagnostics';
 import {env} from '../common/env';
 import {ApiError} from '../common/api';
 import {readRules,problem,collectorFailure,sanitize} from './core';
 
 export const privateBucket=()=>process.env.TECH_PRIVATE_BUCKET??'domly-technical-private';
-export async function ensurePrivateBucket(storage:StorageService){const name=privateBucket();if(!await storage.client.bucketExists(name))await storage.client.makeBucket(name).catch(async(error)=>{if(!await storage.client.bucketExists(name))throw error;});await storage.client.setBucketPolicy(name,'');}
+export async function ensurePrivateBucket(storage:StorageService){const name=privateBucket();if(!await storage.client.bucketExists(name))await storage.client.makeBucket(name).catch(async(error)=>{if(!await storageDiagnostics.recheckBucket(()=>storage.client.bucketExists(name)))throw error;});await storage.client.setBucketPolicy(name,'');}
 export function rasterFormat(bytes:Buffer):string|null{
  if(bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff)return 'jpeg';
  if(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return 'png';
