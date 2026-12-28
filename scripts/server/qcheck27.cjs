@@ -12,6 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-for(const sql of ["select p.numeric_id,p.created_at,p.status,p.amount,p.bonus_amount,p.payload->'quote'->>'monthlyPrice' price,p.payload->'quote'->>'area' area,p.payload->'quote'->>'discountAmount' discount,p.payload->'quote'->>'cleaningCount' visits, (select sum(bt.gift_amount) from bonus_transactions bt where bt.payment_id=p.id and type='spend') gift, p.payload->>'kind' kind,o.state->>'provider' channel,o.state->>'kaspiPosCreateState' step from payments p cross join kaspi_web_config c left join kaspi_web_operations o on p.id=o.payment_id where p.customer_id=c.pilot_id order by p.created_at desc limit 6"])result.push((await db.query(sql)).rows);
+for(const sql of ["select h.created_at,h.old_status,h.new_status,o.status,o.cleaning_start_rejected from service_orders o join order_status_history h on h.order_id=o.id where o.numeric_id=161 order by h.created_at desc limit 10"])result.push((await db.query(sql)).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
