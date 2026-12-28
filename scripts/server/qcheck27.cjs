@@ -12,6 +12,19 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-for(const sql of ["select p.id='37e16b58-d9e0-436d-96a4-e3e477b0ebc9'::uuid matches,p.numeric_id,p.status,p.created_at,p.amount,o.updated_at,(o.state->>'kaspiPosOperationId' is not null) linked,o.state->>'kaspiPosCreateState' step,o.state->>'kaspiPosBankState' bank,o.state->>'kaspiPosCheckedAt' checked,o.state->'previousLink'->>'kaspiPosBankState' link from payments p join kaspi_web_operations o on p.id=o.payment_id join kaspi_web_config c on c.pilot_id=p.customer_id order by o.updated_at desc limit 3"])result.push((await db.query(sql)).rows);
+const {KaspiVault}=require('./kaspi/kaspi_pos/vault'),{KaspiProtocol,phone10,bankAmount}=require('./kaspi/kaspi_pos/protocol');
+const state=new KaspiVault(process.env.MTAXI_KASPI_POS_STATE_DIR,process.env.MTAXI_KASPI_POS_KEY_FILE).load();
+const bank=new KaspiProtocol(state.identity),session=state.session,host='https://qrpay.kaspi.kz',path='/v01/remote/history',body=JSON.stringify({MaxResult:20});
+const p=(await db.query("select o.state from kaspi_web_operations o join payments p on p.id=o.payment_id join kaspi_web_config c on p.customer_id=c.pilot_id where p.numeric_id=315")).rows[0].state;
+if(p.kaspiPosOrganizationId!==session.organizationId)throw Error('merchant');
+const data=(await bank.request(host,path,bank.headers(host,path,session,body),body)).body.Data;
+const ops=data?.Operations??[];
+const match=x=>JSON.stringify(x).includes('DomLY '+p.paymentId);
+result.push([Object.keys(data||{}),ops.length,Object.keys(ops[0]||{})]);
+for(const op of ops.slice(0,6)){
+ if(!match(op)&&bankAmount(op.Amount)!==p.amount)continue;
+ const d=await bank.invoiceDetails(session,op.Id);
+ result.push({ref:op.Id,keys:Object.keys(d),status:d.Status,matched:match(d)||match(op),phone:phone10(d.ClientMobile)===phone10(p.kaspiPhone),amount:bankAmount(d.Amount)===p.amount,labels:d.DynamicDetails?.map(i=>i.Title)});
+}
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
