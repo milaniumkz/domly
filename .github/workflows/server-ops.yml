@@ -26,4 +26,4 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
             "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/qcheck27.cjs
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" 'sudo -n grep -hE "28/Dec/2026:(09|14):0[89]:|28/Dec/2026:(09|14):1[01]:" /var/log/nginx/*access*.log | grep -F "POST /api/v1/quality HTTP" | cut -d" " -f4,9 | sort | uniq -c' || true
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" 'grep -hoE "(localhost|127[.]0[.]0[.]1):8080" /etc/caddy/Caddyfile /etc/caddy/domly-apps.caddy|sort|uniq -c; docker compose version'
