@@ -148,9 +148,14 @@ test('Cashier, owned payments, link, invoice, retries and bank checks',async t=>
  await web.operate(renew,owner);
  const beforeRenew=links;
  qrStatus='Expired';
+ assert.equal((await web.operate(renew,owner,true)).bankState,'expired');
+ const originalStatus=bank.testLinkStatus;
+ bank.testLinkStatus=async()=>{throw new Error('obsolete QR');};
+ assert.equal((await web.operate(renew,owner,true)).bankState,'expired');
  await web.prepare(renew,owner,'link');
  await web.operate(renew,owner);
  assert.equal(links,beforeRenew+1);
+ bank.testLinkStatus=originalStatus;
  qrStatus='Wait';
  await web.prepare(renew,owner,'link');
  await web.operate(renew,owner);
