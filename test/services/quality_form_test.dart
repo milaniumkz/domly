@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:domly/quality/quality.dart';
 
@@ -194,6 +195,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Клинер опоздала'), findsOneWidget);
       expect(find.text('Вежливая и доброжелательная'), findsOneWidget);
+      final trait = find.text('Вежливая и доброжелательная');
+      for (final selected in [false, true]) {
+        if (selected) {
+          await tester.ensureVisible(trait);
+          await tester.tap(trait);
+          await tester.pumpAndSettle();
+        }
+        expect(tester.widget<FilterChip>(find.byType(FilterChip)).selected,
+            selected);
+        final paragraph = tester.renderObject<RenderParagraph>(trait);
+        expect(paragraph.maxLines, isNull);
+        expect(paragraph.didExceedMaxLines, isFalse);
+      }
+      await tester.ensureVisible(find.byTooltip('2 из 5'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('2 из 5'));
       await tester.pumpAndSettle();
       expect(find.text('Вежливая и доброжелательная'), findsNothing);
@@ -208,13 +224,18 @@ void main() {
   testWidgets(
       'private review requires a comment for two stars and supports multiple traits',
       (tester) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const MaterialApp(
         home: Scaffold(
             body: QualityForm(order: {
       'kind': 'client_rating',
       'numeric_id': 1
     }, config: {
-      'client2': 'Первый\nВторой',
+      'client2':
+          'Требование выполнить небезопасную работу\nНарушение согласованных условий заказа',
       'comfort': 'Комфорт',
       'returnVisit': 'Вернуться'
     }))));
@@ -223,10 +244,16 @@ void main() {
     expect(find.text('Комфорт'), findsOneWidget);
     expect(find.text('Вернуться'), findsOneWidget);
     expect(find.text('Прикрепить фото'), findsNothing);
-    for (final text in ['Первый', 'Второй']) {
+    for (final text in [
+      'Требование выполнить небезопасную работу',
+      'Нарушение согласованных условий заказа'
+    ]) {
       await tester.ensureVisible(find.text(text));
       await tester.tap(find.text(text));
       await tester.pumpAndSettle();
+      final label = tester.renderObject<RenderParagraph>(find.text(text));
+      expect(label.maxLines, isNull);
+      expect(label.didExceedMaxLines, isFalse);
     }
     expect(
         tester

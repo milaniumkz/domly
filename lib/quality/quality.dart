@@ -374,6 +374,18 @@ class _GateState extends State<QualityGate> {
   Widget build(BuildContext context) => widget.child;
 }
 
+// Material chips impose a single line even when Text.softWrap is true.
+class _ReviewLabel extends StatelessWidget {
+  const _ReviewLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => DefaultTextStyle(
+        style: DefaultTextStyle.of(context).style,
+        child: Text(text),
+      );
+}
+
 class QualityForm extends StatefulWidget {
   const QualityForm(
       {super.key, required this.order, required this.config, this.api});
@@ -502,7 +514,7 @@ class _FormState extends State<QualityForm> {
                                 .where((e) => e.isNotEmpty)
                                 .toSet())
                               FilterChip(
-                                  label: Text(t, softWrap: true),
+                                  label: _ReviewLabel(t),
                                   selected: tags.contains(t),
                                   onSelected: (v) => setState(() {
                                         if (v) {
@@ -529,7 +541,7 @@ class _FormState extends State<QualityForm> {
                                     'conditional': 'При определённых условиях'
                                 }.entries)
                                   ChoiceChip(
-                                      label: Text(opt.value.tr()),
+                                      label: _ReviewLabel(opt.value.tr()),
                                       selected: feedback[key] == opt.key,
                                       onSelected: (v) => setState(() {
                                             if (v) {
@@ -584,7 +596,7 @@ class _FormState extends State<QualityForm> {
                                           })
                                     .entries)
                                   ChoiceChip(
-                                      label: Text(opt.value.tr()),
+                                      label: _ReviewLabel(opt.value.tr()),
                                       selected: feedback[key] == opt.key,
                                       onSelected: (v) => setState(() {
                                             if (v) {
