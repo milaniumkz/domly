@@ -375,16 +375,58 @@ class _GateState extends State<QualityGate> {
   Widget build(BuildContext context) => widget.child;
 }
 
-// Material chips impose a single line even when Text.softWrap is true.
-class _ReviewLabel extends StatelessWidget {
-  const _ReviewLabel(this.text);
-  final String text;
+class _ReviewOption extends StatelessWidget {
+  const _ReviewOption(
+      {required this.label, required this.selected, required this.onSelected});
+  final String label;
+  final bool selected;
+  final ValueChanged<bool> onSelected;
 
   @override
-  Widget build(BuildContext context) => DefaultTextStyle(
-        style: DefaultTextStyle.of(context).style,
-        child: Text(text),
-      );
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final ink = selected ? colors.onSecondaryContainer : colors.onSurface;
+    final radius = BorderRadius.circular(10);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected ? colors.secondaryContainer : colors.surface,
+          shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side: BorderSide(
+                  color:
+                      selected ? colors.secondaryContainer : colors.outline)),
+          child: InkWell(
+            borderRadius: radius,
+            onTap: () => onSelected(!selected),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (selected) ...[
+                    Icon(Icons.check, size: 18, color: ink),
+                    const SizedBox(width: 8)
+                  ],
+                  Flexible(
+                      child: Text(label,
+                          softWrap: true,
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelLarge
+                              ?.copyWith(color: ink))),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class QualityForm extends StatefulWidget {
@@ -514,8 +556,8 @@ class _FormState extends State<QualityForm> {
                                 .map((e) => e.trim())
                                 .where((e) => e.isNotEmpty)
                                 .toSet())
-                              FilterChip(
-                                  label: _ReviewLabel(t),
+                              _ReviewOption(
+                                  label: t,
                                   selected: tags.contains(t),
                                   onSelected: (v) => setState(() {
                                         if (v) {
@@ -541,8 +583,8 @@ class _FormState extends State<QualityForm> {
                                   else
                                     'conditional': 'При определённых условиях'
                                 }.entries)
-                                  ChoiceChip(
-                                      label: _ReviewLabel(opt.value.tr()),
+                                  _ReviewOption(
+                                      label: opt.value.tr(),
                                       selected: feedback[key] == opt.key,
                                       onSelected: (v) => setState(() {
                                             if (v) {
@@ -596,8 +638,8 @@ class _FormState extends State<QualityForm> {
                                             false: 'Нет'
                                           })
                                     .entries)
-                                  ChoiceChip(
-                                      label: _ReviewLabel(opt.value.tr()),
+                                  _ReviewOption(
+                                      label: opt.value.tr(),
                                       selected: feedback[key] == opt.key,
                                       onSelected: (v) => setState(() {
                                             if (v) {

@@ -12,6 +12,54 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:domly/quality/quality.dart';
 
 void main() {
+  for (final pro in [true, false]) {
+    testWidgets(
+        'review option grows to fit its full label before and after selection pro=$pro',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final text = pro
+          ? 'Незначительные изменения в заказе'
+          : 'Небрежное отношение к имуществу';
+      final score = pro ? 4 : 1;
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: QualityForm(
+        order: {'kind': pro ? 'client_rating' : 'accepted'},
+        config: {
+          'repeat': 'Пригласить повторно?',
+          'recommend': 'Порекомендовать?',
+          pro ? 'client4' : '1': 'Кратко\n$text'
+        },
+      ))));
+      await tester.tap(find.byTooltip('$score из 5'));
+      await tester.pumpAndSettle();
+      final label = find.text(text);
+      Finder button(Finder child) =>
+          find.ancestor(of: child, matching: find.byType(InkWell)).first;
+      for (final selected in [false, true]) {
+        await tester.ensureVisible(label);
+        if (selected) {
+          await tester.tap(label);
+          await tester.pumpAndSettle();
+        }
+        final bounds = tester.getRect(button(label));
+        final paragraph = tester.renderObject<RenderParagraph>(label);
+        final painter =
+            TextPainter(text: paragraph.text, textDirection: TextDirection.ltr)
+              ..layout(maxWidth: paragraph.size.width);
+        expect(painter.computeLineMetrics().length, greaterThan(1));
+        expect(paragraph.size.height, greaterThanOrEqualTo(painter.height - 1));
+        painter.dispose();
+        expect(bounds.height,
+            greaterThan(tester.getSize(button(find.text('Кратко'))).height));
+        expect(bounds.contains(tester.getBottomRight(label)), isTrue);
+      }
+    });
+  }
+
   for (final fixing in [false, true]) {
     testWidgets(
         fixing
@@ -219,8 +267,8 @@ void main() {
           await tester.tap(trait);
           await tester.pumpAndSettle();
         }
-        expect(tester.widget<FilterChip>(find.byType(FilterChip)).selected,
-            selected);
+        expect(
+            find.byIcon(Icons.check), selected ? findsOneWidget : findsNothing);
         final paragraph = tester.renderObject<RenderParagraph>(trait);
         expect(paragraph.maxLines, isNull);
         expect(paragraph.didExceedMaxLines, isFalse);
@@ -272,12 +320,7 @@ void main() {
       expect(label.maxLines, isNull);
       expect(label.didExceedMaxLines, isFalse);
     }
-    expect(
-        tester
-            .widgetList<FilterChip>(find.byType(FilterChip))
-            .where((x) => x.selected)
-            .length,
-        2);
+    expect(find.byIcon(Icons.check), findsNWidgets(2));
     final submit = find.widgetWithText(FilledButton, 'Отправить оценку');
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
     await tester.enterText(find.byType(TextField), 'Описание ситуации');
