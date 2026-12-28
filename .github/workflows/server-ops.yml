@@ -26,22 +26,3 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
             "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/qcheck27.cjs
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
-            "python3 -" <<'PY'
-          import subprocess,json,datetime,collections
-          out=subprocess.run(["journalctl","-u","caddy","--since","80 minutes ago","-o","cat","--no-pager"],capture_output=True,text=True)
-          stats=collections.Counter()
-          print("JCOUNT",out.returncode,len(out.stdout.splitlines()))
-          for line in out.stdout.splitlines():
-            try:d=json.loads(line)
-            except:continue
-            if not isinstance(d,dict) or not d.get("status"):continue
-            path=d.get("request",{}).get("uri","").split("?")[0]
-            if not path.startswith("/api/"):continue
-            p=path if path in ["/api/v1/me","/api/v1/addresses","/api/v1/auth/refresh"] else "other"
-            reason=next((x for x in ["connection refused","connection reset","timeout","EOF","context canceled"] if x in d.get("msg","")),"other")
-            t=datetime.datetime.fromtimestamp(d["ts"],datetime.timezone.utc).strftime("%H:%M:%S")
-            if d["status"]==502:print("JTIME",t,p)
-            stats[(t[:5],p,d["status"],reason)]+=1
-          for k,n in sorted(stats.items()):print("JSTAT",*k,n)
-          PY
