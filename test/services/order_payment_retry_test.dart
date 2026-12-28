@@ -12,6 +12,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  BackendApiService directApi() => BackendApiService.forTesting(
+    sessionStore: SessionStore(),
+    client: MockClient((request) async => http.Response(jsonEncode({
+      'ok': true, 'data': {'active': true, 'ready': true},
+    }), 200)),
+  );
   testWidgets('pending gift opens the selected apartment without invoicing',
       (tester) async {
     DomlyPaymentSelection? result;
@@ -100,7 +106,8 @@ void main() {
   testWidgets('Kaspi preview shows zero after full bonus spend and restores balance on uncheck', (tester) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) => TextButton(
       onPressed: () => showKaspiInvoiceRequestOptionsDialog(context,
-        bonusBalance: 65500, maxBonusToSpend: 65500, paymentAmount: 65500, initialUseBonus: true),
+        bonusBalance: 65500, maxBonusToSpend: 65500, paymentAmount: 65500, initialUseBonus: true,
+        remoteOnly: true, api: directApi()),
       child: const Text('Open'),
     )))));
     await tester.tap(find.text('Open'));
@@ -133,6 +140,7 @@ void main() {
             body: OrderPaymentRetry(
       data: FirestoreDataService.instance,
       loadBonusOptions: () async => {'balance': 0, 'limit': 0},
+      api: directApi(),
       order: {
         'id': 'order',
         'orderStatus': 'pending_payment',
@@ -147,6 +155,10 @@ void main() {
     expect(find.text('Онлайн-платёж'), findsOneWidget);
     expect(find.text('Kaspi.kz'), findsOneWidget);
     await tester.tap(find.text('Kaspi.kz'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Перейти к оплате'), findsOneWidget);
+    await tester.tap(find.text('Выставить удалённый счёт'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(TextField), findsOneWidget);

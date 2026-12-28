@@ -95,9 +95,12 @@ void main() {
               };
             } else if (path.endsWith('/payments/methods')) {
               data = {'online': true};
+            } else if (path.endsWith('/kaspi-web/ready')) {
+              data = {'active': true, 'ready': true};
             } else if (path.endsWith('/payments/payment/kaspi-invoice')) {
               invoice = jsonDecode(request.body) as Map<String, dynamic>;
-              data = {};
+              expect(invoice?['kaspiWebMode'], 'remote');
+              data = {'alreadyPaid': true};
             } else if (path.endsWith('/payments/payment/bcc-session')) {
               openedBcc = true;
               data = {'alreadyPaid': true};
@@ -143,6 +146,9 @@ void main() {
         expect(invoice, isNull);
       } else {
         await tester.tap(find.text('Kaspi.kz'));
+        await tester.pumpAndSettle();
+        expect(find.text('Перейти к оплате'), findsOneWidget);
+        await tester.tap(find.text('Выставить удалённый счёт'));
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField).last, '+7 701 222 33 44');
         await tester.tap(find.text('Выставить счёт'));

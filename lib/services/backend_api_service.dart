@@ -217,7 +217,7 @@ class BackendApiService {
     bool authenticated = true,
     bool retryOnUnauthorized = true,
   }) async {
-    if(kIsWeb && method=='POST' && body!=null){
+    if(method=='POST' && body!=null){
       for(final field in ['invoicePhone','kaspiPhone']){
         final value=body?[field];
         if(value is String && value.startsWith('kaspi-web:')){
@@ -251,7 +251,7 @@ class BackendApiService {
     }
 
     final decoded = _decodeResponse(response);
-    if(kIsWeb && body?['kaspiWebMode']!=null && decoded is Map && decoded['alreadyPaid']!=true){
+    if(body?['kaspiWebMode']!=null && decoded is Map && decoded['alreadyPaid']!=true){
       final payment=decoded['payment'];
       final id=decoded['kaspiWebId']??(payment is Map?payment['kaspiWebId']:null);
       if(id!=null){
