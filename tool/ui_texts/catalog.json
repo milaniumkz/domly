@@ -1306,8 +1306,8 @@
     ]
   },
   {
-    "key": "t_92ce739a759b551b",
-    "source": "Важно! {p0}",
+    "key": "t_f9e35cbe0b5617a8",
+    "source": "Важно!",
     "locations": [
       "lib/quality/quality.dart"
     ]
@@ -3218,13 +3218,6 @@
     ]
   },
   {
-    "key": "t_6585e64097d0a448",
-    "source": "Добавить фото с разрешения клиента",
-    "locations": [
-      "lib/quality/quality.dart"
-    ]
-  },
-  {
     "key": "t_09675638e5370098",
     "source": "Добавлено {p0} фото к жалобе.",
     "locations": [
@@ -4875,6 +4868,13 @@
     "source": "Идёт обработка данных. Пожалуйста, не закрывайте экран.",
     "locations": [
       "lib/services/payment_link_service.dart"
+    ]
+  },
+  {
+    "key": "t_c174ca0e22206e30",
+    "source": "Изменение заказа",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -6593,6 +6593,13 @@
       "lib/ui/customer_home_reference.dart",
       "lib/ui/domly_ui.dart",
       "lib/ui/first_run_tutorial.dart"
+    ]
+  },
+  {
+    "key": "t_812507d68692d577",
+    "source": "Начало уборки",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -9198,6 +9205,13 @@
     ]
   },
   {
+    "key": "t_0fbb3452a2032a91",
+    "source": "Оформление заказа",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_26e438fc413d8ef5",
     "source": "Оформляем...",
     "locations": [
@@ -10049,6 +10063,20 @@
     "source": "Подтвердить выбранные даты",
     "locations": [
       "lib/screens/client/package_calendar_screen.dart"
+    ]
+  },
+  {
+    "key": "t_0039bf22786a7b39",
+    "source": "Подтвердить заказ",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_580318e87051f957",
+    "source": "Подтвердить начало",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -11039,6 +11067,13 @@
     ]
   },
   {
+    "key": "t_5263dab00faf5df0",
+    "source": "Проверьте заказ",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_d642584b9a028b7e",
     "source": "Проверьте заполненные данные и попробуйте ещё раз.",
     "locations": [
@@ -11071,6 +11106,13 @@
     "source": "Проверьте разрешения и подключение к сети",
     "locations": [
       "lib/screens/client/settings_screen.dart"
+    ]
+  },
+  {
+    "key": "t_3df0dee8632c1479",
+    "source": "Проверьте состав уборки",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -11138,13 +11180,6 @@
       "lib/screens/client/package_selection_screen.dart",
       "lib/screens/common/purchase_terms_dialog.dart",
       "lib/screens/role_selection_screen.dart"
-    ]
-  },
-  {
-    "key": "t_029139619288f06d",
-    "source": "Продолжить без фото",
-    "locations": [
-      "lib/quality/quality.dart"
     ]
   },
   {
@@ -12207,13 +12242,6 @@
     ]
   },
   {
-    "key": "t_61f727b36ac74c0c",
-    "source": "Состояние квартиры до уборки • необязательно",
-    "locations": [
-      "lib/quality/quality.dart"
-    ]
-  },
-  {
     "key": "t_632fd0d93dfb9ff0",
     "source": "Сохранение…",
     "locations": [
@@ -12243,6 +12271,7 @@
     "key": "t_ec0f5da95da8102f",
     "source": "Сохранить изменения",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/client/orders_screen.dart"
     ]
   },
@@ -13176,13 +13205,6 @@
     ]
   },
   {
-    "key": "t_a9bce25e60e97071",
-    "source": "Убрать фото",
-    "locations": [
-      "lib/quality/quality.dart"
-    ]
-  },
-  {
     "key": "t_3a42cfebfe4c476e",
     "source": "Уведомление",
     "locations": [
@@ -13626,13 +13648,6 @@
     "source": "Фото не добавлены",
     "locations": [
       "lib/screens/common/complaint_screen.dart"
-    ]
-  },
-  {
-    "key": "t_6b852501fa5d6c2b",
-    "source": "Фото не загружено. Можно продолжить без фото.",
-    "locations": [
-      "lib/quality/quality.dart"
     ]
   },
   {
@@ -14182,13 +14197,6 @@
   {
     "key": "t_7202e42427cd678d",
     "source": "Что вы хотите отметить? Можно выбрать несколько пунктов или пропустить.",
-    "locations": [
-      "lib/quality/quality.dart"
-    ]
-  },
-  {
-    "key": "t_fd27a30ea8acd11d",
-    "source": "Что заметили?",
     "locations": [
       "lib/quality/quality.dart"
     ]

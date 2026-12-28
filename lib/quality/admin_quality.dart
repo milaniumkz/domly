@@ -57,6 +57,7 @@ class _AdminQualityState extends State<AdminQuality> {
     'task': 'Чек-лист',
     'photos': 'Фотоотчёт',
     'status': 'Статус заказа',
+    'standardScope': 'Стандартная влажная уборка • заголовки заканчиваются двоеточием',
     'scope': 'Базовые работы при отсутствии шаблона',
     'warning': 'Важно при приёмке',
     'repeat': 'Повторный визит',

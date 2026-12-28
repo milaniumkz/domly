@@ -1,8 +1,25 @@
 import {ApiError} from '../common/api';
+import {isManuallyDispatchedCleaning} from './packageTerms';
 import {defaultRequiredTasks} from './checklists';
 import {Queryable} from '../domain/repositories/UnitOfWork';
 export const qualityDefaults:Record<string,string>={
- warning:'Перед уходом клинера внимательно осмотрите результат. Сообщите о недочётах сразу, чтобы клинер мог исправить их на месте. После ухода клинера проверить обстоятельства сложнее. Если вы обнаружили проблему позже, обратитесь в поддержку.',
+ warning:'Перед уходом клинера проверьте качество уборки. Если заметили недочёты, сообщите о них сразу, чтобы клинер мог всё исправить на месте.\n\nЕсли замечания появились позже, обратитесь в службу поддержки DOMLY.',
+ standardScope:`Комнаты и гостиная:
+Удаление пыли с доступных поверхностей.
+Пылесос ковров, включая ковры на балконах.
+Протирание зеркал.
+Влажная уборка полов, включая балконы.
+Кухня:
+Протирание столешниц и обеденного стола.
+Мытьё раковины, если она свободна от посуды и предметов.
+Влажная очистка варочной поверхности.
+Ванная и санузел:
+Мытьё раковины, унитаза, биде, ванны и душевой зоны.
+Протирание зеркал и доступных поверхностей.
+Влажная уборка пола.
+Мытьё стеклянных стенок душевой кабины относится к дополнительным услугам.
+Дополнительно:
+Сбор мусора из корзин и его вынос.`,
  scope:defaultRequiredTasks.join('\n'),
  exclusions:'Дополнительные услуги входят только при их выборе в заказе.',
  repeat:'Хотели бы вы пригласить этого клинера повторно?',
@@ -31,6 +48,8 @@ export async function scopeFor(db:Queryable,user:string,b:any,order?:any){
  const rules=await qualityConfig(db);
  const subscription=order?.customer_package_id??b.subscriptionId;
  const pkg=order?.package_id??(subscription?(await db.query('SELECT package_id FROM customer_packages WHERE id=$1 AND customer_id=$2',[subscription,order?.customer_id??user])).rows[0]?.package_id:b.packageId);
+ const product=pkg?(await db.query('SELECT name_ru,features FROM catalog_packages WHERE id=$1',[pkg])).rows[0]:null;
+ const special=isManuallyDispatchedCleaning(product)||/генеральная уборка|после ремонта/i.test(product?.name_ru??'');
  const tasks=(await db.query('SELECT i.title_ru FROM checklist_templates t JOIN checklist_template_items i ON i.template_id=t.id WHERE t.active AND (t.package_id=$1 OR t.package_id IS NULL) ORDER BY i.sort_order,i.id',[pkg??null])).rows.map(i=>i.title_ru);
  const fromOrder=order&&b.kind!=='change';
  const extras=fromOrder?(await db.query("SELECT a.title_ru,coalesce(a.full_description_ru,a.description_ru) description_ru,oa.quantity FROM order_addons oa JOIN catalog_addons a ON a.id=oa.addon_id WHERE oa.order_id=$1 AND oa.payment_status='paid' ORDER BY oa.id",[order.id])).rows:[];
@@ -42,7 +61,9 @@ export async function scopeFor(db:Queryable,user:string,b:any,order?:any){
  if(!Number.isFinite(quantity)||quantity<=0)throw new ApiError(400,'invalid_quantity','Проверьте количество услуг.');
  extras.push({title_ru:a?.title_ru??String(x.label??x.title??x.name??'Дополнительная услуга').slice(0,250),description_ru:a?.description_ru??null,quantity});
  }}
- return {packageId:pkg??null,tasks:tasks.length?tasks:rules.scope.split('\n').map((t:string)=>t.trim()).filter(Boolean),extras,warning:rules.warning,exclusions:rules.exclusions};
+ const standard=!special&&!tasks.length&&rules.scope===qualityDefaults.scope;
+ const description=standard?rules.standardScope:rules.scope;
+ return {packageId:pkg??null,title:standard?'Стандартная влажная уборка':product?.name_ru??'',tasks:tasks.length?tasks:description.split('\n').map((t:string)=>t.trim()).filter(Boolean),extras,warning:rules.warning,exclusions:rules.exclusions};
 }
 export function checkTransition(role:string,kind:string,last:string,note:string){
  const allowed:Record<string,string[]>={

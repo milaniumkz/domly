@@ -32,8 +32,9 @@ Future<bool> acknowledgeScope(BuildContext context, String kind,
     final scope = data['scope'] as Map;
     final cleaner = kind == 'cleaner_start';
     bool checked = false, busy = false;
-    String? photo, error;
-    String note = '';
+    String? error;
+    int open = 0;
+    final extras = scope['extras'] as List;
     return await showDialog<bool>(
             context: context,
             barrierDismissible: false,
@@ -45,8 +46,6 @@ Future<bool> acknowledgeScope(BuildContext context, String kind,
                       await (api ?? _api).postMap('/quality', body: {
                         ...body,
                         'scope': scope,
-                        'photo': photo,
-                        'note': note
                       });
                       if (context.mounted) Navigator.pop(context, true);
                     } catch (e) {
@@ -59,108 +58,246 @@ Future<bool> acknowledgeScope(BuildContext context, String kind,
                     }
                   }
 
+                  Widget section(int index, String label,
+                      List<Widget> Function() contents) {
+                    final expanded = open == index;
+                    return Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        decoration: BoxDecoration(
+                            border: Border.all(color: const Color(0xffcbded4)),
+                            borderRadius: BorderRadius.circular(15)),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Semantics(
+                                  expanded: expanded,
+                                  button: true,
+                                  child: InkWell(
+                                      borderRadius: BorderRadius.circular(15),
+                                      onTap: () => update(
+                                          () => open = expanded ? 0 : index),
+                                      child: Padding(
+                                          padding: const EdgeInsets.all(14),
+                                          child: Row(children: [
+                                            Expanded(
+                                                child: Text(label,
+                                                    style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w600))),
+                                            Icon(
+                                                expanded
+                                                    ? Icons.keyboard_arrow_up
+                                                    : Icons.keyboard_arrow_down,
+                                                color: const Color(0xff397658))
+                                          ])))),
+                              if (expanded)
+                                Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        14, 0, 14, 12),
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: contents()))
+                            ]));
+                  }
+
+                  final title = (scope['title'] ?? '').toString();
+                  final action = kind == 'booking'
+                      ? 'Подтвердить заказ'
+                      : kind == 'change'
+                          ? 'Сохранить изменения'
+                          : cleaner
+                              ? 'Продолжить'
+                              : 'Подтвердить начало';
                   return PopScope(
                       canPop: false,
-                      child: AlertDialog(
-                          scrollable: true,
-                          title: Text('Что входит в уборку'.tr()),
-                          content: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (date != null) Text('$date · $time'),
-                              for (final task in scope['tasks'])
-                                Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: Text('• $task')),
-                              if ((scope['extras'] as List).isNotEmpty)
-                                Text('Дополнительные услуги'.tr(),
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.bold)),
-                              for (final item in scope['extras'])
-                                ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    title: Text(
-                                        "${item['title_ru']} × ${item['quantity']}"),
-                                    subtitle:
-                                        Text(item['description_ru'] ?? '')),
-                              Text(scope['exclusions']),
-                              Card(
-                                  color: const Color(0xffFFF0D6),
-                                  child: Padding(
-                                      padding: const EdgeInsets.all(14),
-                                      child: Text("Важно! ${scope['warning']}",
-                                          style: const TextStyle(
-                                              color: Color(0xff633400),
-                                              fontWeight: FontWeight.bold)))),
-                              if (cleaner) ...[
-                                Text(
-                                    'Состояние квартиры до уборки • необязательно'
-                                        .tr()),
-                                TextField(
-                                    maxLength: 2000,
-                                    onChanged: (v) => note = v,
-                                    decoration: InputDecoration(
-                                        hintText: 'Что заметили?'.tr())),
-                                TextButton(
-                                    onPressed: busy
-                                        ? null
-                                        : () async {
-                                            if (photo != null) {
-                                              update(() => photo = null);
-                                              return;
-                                            }
-                                            update(() => busy = true);
-                                            try {
-                                              final url = await PhotoUploadService()
-                                                  .pickAndUpload(
-                                                      folder:
-                                                          'photo_reports/$orderId',
-                                                      filePrefix: 'before');
-                                              if (context.mounted) {
-                                                update(() => photo = url);
-                                              }
-                                            } catch (_) {
-                                              if (context.mounted) {
-                                                update(() => error =
-                                                    'Фото не загружено. Можно продолжить без фото.');
-                                              }
-                                            } finally {
-                                              if (context.mounted) {
-                                                update(() => busy = false);
-                                              }
-                                            }
-                                          },
-                                    child: Text((photo == null
-                                            ? 'Добавить фото с разрешения клиента'
-                                            : 'Убрать фото')
-                                        .tr()))
-                              ],
-                              CheckboxListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  value: checked,
-                                  title: Text(
-                                      'С перечнем работ и порядком приёмки ознакомлен(а)'
-                                          .tr()),
-                                  onChanged: busy
-                                      ? null
-                                      : (v) =>
-                                          update(() => checked = v == true)),
-                              if (error != null) Text(error!)
-                            ],
-                          ),
-                          actions: [
-                            TextButton(
-                                onPressed: busy
-                                    ? null
-                                    : () => Navigator.pop(context, false),
-                                child: Text('Вернуться'.tr())),
-                            FilledButton(
-                                onPressed: checked && !busy ? submit : null,
-                                child: Text((cleaner && photo == null
-                                        ? 'Продолжить без фото'
-                                        : 'Продолжить')
-                                    .tr()))
-                          ]));
+                      child: Dialog(
+                          insetPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 20),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(26)),
+                          child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 450),
+                              child: SingleChildScrollView(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(20, 12, 20, 10),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Row(children: [
+                                          Image.asset('assets/logo.png',
+                                              width: 66,
+                                              height: 66,
+                                              semanticLabel: 'DomLY'),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                              child: Text(
+                                                  (kind == 'booking'
+                                                          ? 'Оформление заказа'
+                                                          : kind == 'change'
+                                                              ? 'Изменение заказа'
+                                                              : 'Начало уборки')
+                                                      .tr(),
+                                                  textAlign: TextAlign.end))
+                                        ]),
+                                        Text(
+                                            (kind == 'booking' ||
+                                                        kind == 'change'
+                                                    ? 'Проверьте заказ'
+                                                    : 'Проверьте состав уборки')
+                                                .tr(),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .headlineSmall
+                                                ?.copyWith(
+                                                    fontWeight:
+                                                        FontWeight.bold)),
+                                        if (title.isNotEmpty) Text(title.tr()),
+                                        if (date != null)
+                                          Text([date, if (time != null) time]
+                                              .join(' · ')),
+                                        section(
+                                            1,
+                                            'Что входит в уборку'.tr(),
+                                            () => [
+                                                  for (final task
+                                                      in (scope['tasks'] as List)
+                                                          .cast<String>())
+                                                    if (task.endsWith(':'))
+                                                      Padding(
+                                                          padding:
+                                                              const EdgeInsets.symmetric(
+                                                                  vertical: 6),
+                                                          child: Text(
+                                                              task
+                                                                  .substring(
+                                                                      0,
+                                                                      task.length -
+                                                                          1)
+                                                                  .tr(),
+                                                              style: const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold)))
+                                                    else
+                                                      Padding(
+                                                          padding: const EdgeInsets.only(bottom: 5),
+                                                          child: Text('• ' + task.tr())),
+                                                  if (extras.isEmpty)
+                                                    Text(scope['exclusions']
+                                                        .toString()
+                                                        .tr())
+                                                ]),
+                                        if (extras.isNotEmpty)
+                                          section(
+                                              2,
+                                              '${'Дополнительные услуги'.tr()} · ${extras.length}',
+                                              () => [
+                                                    for (final item
+                                                        in extras) ...[
+                                                      Text(
+                                                          "${item['title_ru']} × ${item['quantity'].toString().replaceFirst(RegExp(r'\.0+$'), '')}",
+                                                          style: const TextStyle(
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .bold)),
+                                                      Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .only(
+                                                                  bottom: 10),
+                                                          child: Text(
+                                                              (item['description_ru'] ??
+                                                                      '')
+                                                                  .toString()
+                                                                  .tr()))
+                                                    ],
+                                                    Text(scope['exclusions']
+                                                        .toString()
+                                                        .tr())
+                                                  ]),
+                                        Container(
+                                            margin: const EdgeInsets.symmetric(
+                                                vertical: 14),
+                                            padding: const EdgeInsets.all(15),
+                                            decoration: BoxDecoration(
+                                                color: const Color(0xfffff3df),
+                                                borderRadius:
+                                                    BorderRadius.circular(16)),
+                                            child: DefaultTextStyle(
+                                                style: const TextStyle(
+                                                    color: Color(0xff694618),
+                                                    fontSize: 14,
+                                                    height: 1.4),
+                                                child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text('Важно!'.tr(),
+                                                          style:
+                                                              const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold,
+                                                                  fontSize:
+                                                                      16)),
+                                                      const SizedBox(height: 5),
+                                                      Text(scope['warning']
+                                                          .toString()
+                                                          .tr())
+                                                    ]))),
+                                        CheckboxListTile(
+                                            contentPadding: EdgeInsets.zero,
+                                            controlAffinity:
+                                                ListTileControlAffinity.leading,
+                                            activeColor:
+                                                const Color(0xff24664e),
+                                            value: checked,
+                                            title: Text(
+                                                'С перечнем работ и порядком приёмки ознакомлен(а)'
+                                                    .tr(),
+                                                style: const TextStyle(
+                                                    fontSize: 14)),
+                                            onChanged: busy
+                                                ? null
+                                                : (v) => update(
+                                                    () => checked = v == true)),
+                                        if (error != null)
+                                          Text(error!,
+                                              style: TextStyle(
+                                                  color: Theme.of(context)
+                                                      .colorScheme
+                                                      .error)),
+                                        const SizedBox(height: 8),
+                                        FilledButton(
+                                            style: FilledButton.styleFrom(
+                                                backgroundColor:
+                                                    const Color(0xffcb5331),
+                                                foregroundColor: Colors.white,
+                                                minimumSize: const Size(0, 50),
+                                                shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            14))),
+                                            onPressed: checked && !busy
+                                                ? submit
+                                                : null,
+                                            child: busy
+                                                ? const SizedBox.square(
+                                                    dimension: 20,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                            strokeWidth: 2))
+                                                : Text(action.tr())),
+                                        TextButton(
+                                            onPressed: busy
+                                                ? null
+                                                : () => Navigator.pop(
+                                                    context, false),
+                                            child: Text('Вернуться'.tr()))
+                                      ])))));
                 })) ??
         false;
   } catch (e) {
