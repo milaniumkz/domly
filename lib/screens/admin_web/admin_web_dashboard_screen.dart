@@ -4333,13 +4333,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             runSpacing: 12,
             children: [
               FilledButton(
-                onPressed: () async {
-                  await _data.reviewManualPayment(
-                    orderId: orderId,
-                    paymentId: paymentId,
-                    approved: true,
-                  );
-                },
+                onPressed: _cancellingPaymentIds.contains(paymentId)
+                    ? null
+                    : () => _approvePaymentRequest(orderId, paymentId, priceLabel),
                 child: Text('Одобрить'.tr()),
               ),
               OutlinedButton(
@@ -4353,6 +4349,37 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _approvePaymentRequest(String orderId, String paymentId, String amount) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Подтвердить получение оплаты?'.tr()),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(amount),
+          Text('Подтверждайте только после получения денег. Счёт или ссылка Kaspi могут оставаться активными. Исключите повторную оплату.'.tr()),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text('Назад'.tr())),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text('Одобрить'.tr())),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || _cancellingPaymentIds.contains(paymentId)) return;
+    setState(() => _cancellingPaymentIds.add(paymentId));
+    try {
+      await _data.reviewManualPayment(orderId: orderId, paymentId: paymentId, approved: true);
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(UserErrorMessage.message(error))),
+      );
+    } finally {
+      if (mounted) setState(() {
+        _cancellingPaymentIds.remove(paymentId);
+        _paymentHistoryStreamKey = null;
+      });
+    }
   }
 
   Future<void> _cancelPaymentRequest(String orderId, String paymentId) async {
@@ -4522,7 +4549,6 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   }
 
   bool _isAdminPaymentActionRequired(Map<String, dynamic> data) =>
-      !const {'reject', 'rejected'}.contains(data['status']) &&
       paymentNeedsManualReview(data);
 
   Widget _adminInfoChip(String label, String value) {

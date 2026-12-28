@@ -2,6 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:domly/utils/payment_approval_data.dart';
 
 void main() {
+  test('review only outstanding payments on non-cancelled orders', () {
+    for (final status in ['invoice_requested', 'rejected', 'pending']) {
+      expect(paymentNeedsManualReview({'status': status, 'orderStatus': 'in_progress'}), isTrue);
+      expect(paymentNeedsManualReview({'status': status, 'orderStatus': 'cancelled'}), isFalse);
+    }
+  });
   test('payment confirmation labels distinguish manual and integration', () {
     expect(paymentApprovalLabel({'approvalSource': 'manual', 'status': 'paid'}),
         'Платёж одобрен вручную');

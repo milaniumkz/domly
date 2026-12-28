@@ -1188,8 +1188,15 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const own=await request('/orders/'+order+'/addons','POST',{addonsDetailed:[{id:addon,quantity:2},{id:special,quantity:1}]},true);
         assert.equal(own.status,200);
         payment=own.json.data.payment.id;
-        await db.query("UPDATE payments SET provider='kaspi',status='invoice_requested' WHERE id=$1",[payment]);
-        const confirmed=await request('/payments/'+payment+'/confirm','POST',{});
+        await db.query("UPDATE payments SET provider='kaspi_direct',status='invoice_requested' WHERE id=$1",[payment]);
+        const before=(await db.query("SELECT status FROM service_orders WHERE id=$1",[order])).rows[0];
+        await db.query("UPDATE service_orders SET status='cancelled' WHERE id=$1",[order]);
+        for(const action of ['confirm','reject']){
+          assert.equal((await request('/payments/'+payment+'/'+action,'POST',{manualApproval:true})).status,409);
+        }
+        await db.query('UPDATE service_orders SET status=$2 WHERE id=$1',[order,before.status]);
+        const confirmed=await request('/payments/'+payment+'/confirm','POST',{manualApproval:true});
+        assert.equal((await db.query('SELECT approval_source FROM payments WHERE id=$1',[payment])).rows[0].approval_source,'manual');
         assert.equal(confirmed.status,200,JSON.stringify(confirmed.json));
         assert.equal((await db.query('SELECT payment_status FROM order_addons WHERE order_id=$1 AND addon_id=$2',[order,addon])).rows[0].payment_status,'paid');
         const checklist=await request('/orders/'+order+'/checklist','GET',undefined,true);
