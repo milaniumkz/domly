@@ -336,7 +336,7 @@ class _PaymentHistoryCardState extends State<_PaymentHistoryCard> {
     final payment = widget.order;
     setState(() => _sending = true);
     try {
-      final phone=kIsWeb && const bool.fromEnvironment('DOMLY_KASPI_WEB')
+      final phone=(!kIsWeb || const bool.fromEnvironment('DOMLY_KASPI_WEB'))
           ? await showKaspiInvoiceRequestDialog(context) : payment['kaspiPhone'];
       if(phone==null)return;
       final invoice=await BackendApiService.instance.postMap(

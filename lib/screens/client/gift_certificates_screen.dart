@@ -530,7 +530,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
 
   Future<void> _choosePayment(Map<String, dynamic> gift) async {
     try {
-      if(kIsWeb && gift['provider']=='kaspi_direct' && gift['direct_mode']=='kaspi_manual'){
+      if(gift['provider']=='kaspi_direct' && gift['direct_mode']=='kaspi_manual'){
         await showKaspiWaiting(context,{'kaspiWebId':gift['payment_id'],'webMode':'remote','bankState':'pending'},destination:'/client/gifts');
         return;
       }
@@ -858,7 +858,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                 : 'Ожидает оплаты')
             .tr()),
         Wrap(spacing: 8, children: [
-          if (gift['status'] == 'pending'||(kIsWeb && gift['status']=='invoice_requested' && gift['provider']=='kaspi_direct'))
+          if (gift['status'] == 'pending'||(gift['status']=='invoice_requested' && gift['provider']=='kaspi_direct'))
             TextButton(
                 onPressed:
                     _busy ? null : () => _run(() => _choosePayment(gift)),

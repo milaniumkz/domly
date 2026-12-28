@@ -400,7 +400,7 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
   bool initialUseBonus = false,
   int webTotal=0, int webGift=0, bool switching=false, bool remoteOnly=false,
 }) async {
-  var direct=kIsWeb && const bool.fromEnvironment('DOMLY_KASPI_WEB');
+  var direct=!kIsWeb || const bool.fromEnvironment('DOMLY_KASPI_WEB');
   if(direct){
     late final Map<String,dynamic> status;
     try {
@@ -411,7 +411,7 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
     }
     if(!context.mounted)return null;
     direct=status['active']==true;
-    if(direct&&status['ready']!=true){
+    if((!kIsWeb || direct)&&status['ready']!=true){
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Оплата временно недоступна.'.tr())));
       return null;
     }
@@ -663,7 +663,7 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
 
 Future<bool> showKaspiBatch(BuildContext context,Iterable<Map> results)async{
   final invoices=results.where((r)=>r['kaspiWebId']!=null).toList();
-  if(!kIsWeb||invoices.isEmpty)return false;
+  if(invoices.isEmpty)return false;
   final nav=Navigator.of(context,rootNavigator:true);
   for(final r in invoices){
     if(!context.mounted)return true;
@@ -678,7 +678,7 @@ Future<bool> showKaspiBatch(BuildContext context,Iterable<Map> results)async{
 }
 
 Future<bool> showKaspiWaiting(BuildContext context,Map result,{String destination='/client/home'}) async {
-  if(!kIsWeb || result['kaspiWebId']==null)return false;
+  if(result['kaspiWebId']==null)return false;
   final nav=Navigator.of(context,rootNavigator:true);
   final paid=await showDialog<bool>(context:context,barrierDismissible:false,
     builder:(_)=>_KaspiWaiting(result));
@@ -721,7 +721,7 @@ class _KaspiWaitingState extends State<_KaspiWaiting> with WidgetsBindingObserve
   Future<void> openLink() async {
     final url=Uri.tryParse(widget.result['webUrl']?.toString()??'');
     try{
-      if(url!=null&&url.scheme=='https'&&url.host=='pay.kaspi.kz'&&url.userInfo.isEmpty&&!url.hasPort&&await launchUrl(url,webOnlyWindowName:'_blank'))return;
+      if(url!=null&&url.scheme=='https'&&url.host=='pay.kaspi.kz'&&url.userInfo.isEmpty&&!url.hasPort&&await launchUrl(url,mode:LaunchMode.externalApplication,webOnlyWindowName:'_blank'))return;
     }catch(_){}
     if(mounted)setState(()=>issue='Откройте Kaspi кнопкой ниже.'.tr());
   }
