@@ -1192,6 +1192,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
           ),
           message: 'Отправляем заявку на счёт...',
         );
+        if (!mounted || await showKaspiWaiting(context,invoiceResult)) return;
         final invoiceSentLocally = invoiceResult['localFallback'] == true;
 
         if (!mounted) return;

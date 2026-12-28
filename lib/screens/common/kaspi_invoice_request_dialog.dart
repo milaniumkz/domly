@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/foundation.dart';
 import '../../ui/company_gift_policy.dart';
 import '../../theme/domly_palette.dart';
@@ -396,7 +398,7 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
   int maxBonusToSpend = 0,
   int paymentAmount = 0,
   bool initialUseBonus = false,
-  int webTotal=0, int webGift=0, bool switching=false,
+  int webTotal=0, int webGift=0, bool switching=false, bool remoteOnly=false,
 }) async {
   var direct=kIsWeb && const bool.fromEnvironment('DOMLY_KASPI_WEB');
   if(direct){
@@ -408,7 +410,8 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
       return null;
     }
   }
-  if(direct){
+  if(remoteOnly && !direct)return null;
+  if(direct && !remoteOnly){
     final giftApplied=webGift;
     if(webTotal>0)paymentAmount=webTotal;
     final availableBonus=bonusBalance.clamp(0,maxBonusToSpend).clamp(0,paymentAmount).toInt();
@@ -650,4 +653,108 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
       );
     },
   );
+}
+
+Future<bool> showKaspiWaiting(BuildContext context,Map result) async {
+  if(!kIsWeb || result['kaspiWebId']==null)return false;
+  final nav=Navigator.of(context,rootNavigator:true);
+  final paid=await showDialog<bool>(context:context,barrierDismissible:false,
+    builder:(_)=>_KaspiWaiting(result));
+  if(paid==true && nav.mounted){
+    BackendApiService.instance.dataRevision.value++;
+    nav.pushNamedAndRemoveUntil('/client/home',(_)=>false);
+  }
+  return true;
+}
+
+class _KaspiWaiting extends StatefulWidget{
+  const _KaspiWaiting(this.result);
+  final Map result;
+  @override
+  State<_KaspiWaiting> createState()=>_KaspiWaitingState();
+}
+
+class _KaspiWaitingState extends State<_KaspiWaiting>{
+  final api=BackendApiService.instance;
+  Timer? timer;
+  late bool remote;
+  late String status;
+  bool checking=false,changing=false;
+  String? issue;
+  String get id=>widget.result['kaspiWebId'].toString();
+  bool get ended=>['cancelled','expired','failed','refunded','insufficient_funds'].contains(status);
+  @override
+  void initState(){
+    super.initState();
+    remote=widget.result['webMode']=='remote';
+    status=widget.result['bankState']?.toString()??'unknown';
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(!mounted)return;
+      if(!remote)openLink();
+      timer=Timer.periodic(const Duration(seconds:5),(_)=>poll());
+      poll();
+    });
+  }
+  Future<void> openLink() async {
+    final url=Uri.tryParse(widget.result['webUrl']?.toString()??'');
+    try{
+      if(url!=null&&url.scheme=='https'&&url.host=='pay.kaspi.kz'&&url.userInfo.isEmpty&&!url.hasPort&&await launchUrl(url,webOnlyWindowName:'_blank'))return;
+    }catch(_){}
+    if(mounted)setState(()=>issue='Откройте Kaspi кнопкой ниже.'.tr());
+  }
+  Future<void> poll()async{
+    if(!mounted||checking||changing||ended)return;
+    checking=true;
+    try{
+      final r=await api.postMap('/kaspi-web/$id/status',body:{});
+      if(!mounted||changing)return;
+      setState(()=>status=r['status']?.toString()??'unknown');
+      if(status=='paid'||ended){
+        timer?.cancel();
+        if(status=='paid' && ModalRoute.of(context)?.isCurrent==true)Navigator.pop(context,true);
+        if(ended)api.dataRevision.value++;
+      }
+    }catch(_){
+      if(mounted && !changing)setState(()=>status='unknown');
+    }finally{checking=false;}
+  }
+  Future<void> change()async{
+    if(changing)return;
+    setState(()=>changing=true);
+    try{
+      final choice=await showKaspiInvoiceRequestOptionsDialog(context,switching:true,remoteOnly:true);
+      if(choice==null||!mounted)return;
+      final r=await api.postMap('/payments/$id/kaspi-invoice',body:{'invoicePhone':choice.phone});
+      if(!mounted)return;
+      if(r['alreadyPaid']==true){Navigator.pop(context,true);return;}
+      setState((){
+        remote=true;
+        status=r['bankState']?.toString()??'unknown';
+        issue=null;
+      });
+      timer?.cancel();
+      timer=Timer.periodic(const Duration(seconds:5),(_)=>poll());
+    }catch(e){
+      if(mounted)setState(()=>issue=e.toString());
+    }finally{
+      if(mounted){setState(()=>changing=false);poll();}
+    }
+  }
+  @override
+  void dispose(){timer?.cancel();super.dispose();}
+  @override
+  Widget build(BuildContext context)=>AlertDialog(
+    scrollable:true,
+    title:Text(ended?(remote?'Счёт отклонён или закрыт'.tr():'Ссылка закрыта'.tr()):'Ожидаем оплаты'.tr()),
+    content:Column(mainAxisSize:MainAxisSize.min,children:[
+      if(!ended)const Padding(padding:EdgeInsets.all(16),child:CircularProgressIndicator()),
+      if(status=='unknown'||status=='verifying')
+        Text('Уточняем статус в Kaspi. Проверьте счета в приложении. Не оплачивайте повторно.'.tr())
+      else if(!ended)
+        Text(remote?'Оплатите выставленный счёт в приложении Kaspi.'.tr():'Оплатите в приложении Kaspi или выставьте удалённый счёт на другой номер Kaspi.'.tr()),
+      if(issue!=null)Text(issue!),
+      if(!remote && !ended && widget.result['webUrl']!=null)TextButton(onPressed:changing?null:openLink,child:Text('Перейти к оплате'.tr())),
+      if(!remote && status!='refunded') FilledButton(onPressed:changing?null:change,child:Text('Выставить удалённый счёт'.tr())),
+    ]),
+    actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:Text('Закрыть'.tr()))]);
 }

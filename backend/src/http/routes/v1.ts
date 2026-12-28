@@ -1,3 +1,4 @@
+import {checkDeadlines} from '../../modules/directDeadline';
 import {kaspiWeb} from '../../modules/kaspiWeb';
 import {qualityConfig,validateQuality,scopeFor,checkTransition} from '../../modules/quality';
 import {debtSql,addonDebtSql} from '../../modules/orderDebt';
@@ -10,7 +11,7 @@ import {adminNotificationTarget} from '../../modules/adminNotificationTarget';
 import {adminScheduleOverrideApplies} from '../../modules/adminScheduleOverride';
 import {adminCertificatesRouter} from './adminCertificates';
 import {adminFinanceRouter} from './adminFinance';
-import {applyAdminPaymentCancellation} from '../../modules/kaspiCancellation';
+import {applyAdminPaymentCancellation,cancelDirectInvoice} from '../../modules/kaspiCancellation';
 import {adminPushCampaignRouter} from '../../modules/adminPushCampaigns';
 import {cleanerWorkloadRouter} from './cleanerWorkload';
 import {adminCalendarRouter} from './adminCalendar';
@@ -120,7 +121,13 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   }));
   router.post('/kaspi-web/:id/issue',auth(['customer']),asyncHandler(async(req,res)=>{
     res.set('Cache-Control','no-store');
-    ok(res,await cashier.operate(String(req.params.id),req.user!.id));
+    try { ok(res,await cashier.operate(String(req.params.id),req.user!.id)); }
+    catch(e){
+      if(e instanceof ApiError && e.code==='KASPI_INVOICE_UNCERTAIN'){
+        ok(res,{paymentId:req.params.id,bankState:'unknown'});return;
+      }
+      throw e;
+    }
   }));
   const initConfiguredPayment = async (gateway: PaymentGatewayService, result: {payment: unknown; payableAmount: number}, req: any, description: string) => {
     const payment=result.payment as any;
@@ -3040,6 +3047,62 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     ok(res, row);
   }));
 
+  const checkingDirect=new Map<string,Promise<string>>();
+  async function syncDirect(id:string,user:string){
+    const key=user+':'+id;
+    const prior=checkingDirect.get(key);
+    if(prior)return prior;
+    const check=async()=>{
+      const p=(await deps.db.query(`SELECT p.status,o.state FROM payments p JOIN kaspi_web_operations o ON p.id=o.payment_id
+        WHERE p.id=$1 AND p.customer_id=$2 AND p.provider='kaspi_direct'`,[id,user])).rows[0];
+      if(!p)throw new ApiError(404,'not_found','Платёж не найден.');
+      if(p.status!=='invoice_requested')return p.status;
+      const ref=p.state.kaspiPosOperationId;
+      if(!ref&&!p.state.kaspiPosAttemptId)return 'unknown';
+      const {bankState}=await cashier.operate(id,user,true);
+      if(bankState!=='paid' && !['cancelled','failed','expired','insufficient_funds'].includes(bankState))return bankState;
+      return deps.db.atomic(async()=>{
+        await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[user]);
+        const row=(await deps.db.query(`SELECT p.*,o.state FROM payments p JOIN kaspi_web_operations o ON p.id=o.payment_id
+          WHERE p.id=$1 AND p.customer_id=$2 AND p.provider='kaspi_direct' AND p.amount=(o.state->>'amount')::numeric
+          FOR UPDATE OF p,o`,[id,user])).rows[0];
+        if(!row||row.status!=='invoice_requested'||row.paid_at||row.applied_at)return row?.status||'unknown';
+        const st=row.state;
+        if((ref && st.kaspiPosOperationId!==ref)||st.provider!==p.state.provider)return 'unknown';
+        if(bankState==='paid' && (st.kaspiPosBankState==='paid'||st.previousLink?.kaspiPosBankState==='paid')){
+          const paid=(await deps.db.query(`UPDATE payments SET status='paid',paid_at=now(),approval_source='kaspi_direct',
+            approved_at=now(),updated_at=now() WHERE id=$1 RETURNING *`,[id])).rows[0];
+          await applyPaidPayment(paid);
+          return 'paid';
+        }
+        // A closed QR can still be replaced with a remote invoice.
+        if(st.provider!=='kaspi_manual'||!st.kaspiPosOperationId||st.kaspiPosBankState!==bankState||
+          !['cancelled','failed','expired'].includes(bankState))return bankState;
+        if(st.previousLink&&!['expired','cancelled','insufficient_funds'].includes(st.previousLink.kaspiPosBankState))return 'verifying';
+        const cancelled=(await deps.db.query("UPDATE payments SET status='cancelled',updated_at=now() WHERE id=$1 RETURNING *",[id])).rows[0];
+        await cancelDirectInvoice(deps.db,cancelled);
+        return 'cancelled';
+      });
+    };
+    const running=check().finally(()=>checkingDirect.delete(key));
+    checkingDirect.set(key,running);
+    return running;
+  }
+  router.post('/kaspi-web/:id/status',auth(['customer']),asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,{status:await syncDirect(String(req.params.id),req.user!.id)});
+  }));
+  async function recoverDirect(){
+    const rows=(await deps.db.query(`SELECT p.id,p.customer_id FROM payments p JOIN kaspi_web_operations o ON p.id=o.payment_id
+      WHERE p.provider='kaspi_direct' AND p.status='invoice_requested' AND p.paid_at IS NULL
+      AND (o.state ? 'kaspiPosOperationId' OR (o.state->>'provider'='kaspi_manual' AND o.state ? 'kaspiPosAttemptId' AND o.updated_at<now()-interval '15 seconds'))
+      AND NOT (o.state->>'provider'='kaspi_qr' AND coalesce(o.state->>'kaspiPosBankState','') IN ('cancelled','expired','insufficient_funds'))
+      ORDER BY o.updated_at LIMIT 10`)).rows;
+    for(const p of rows){
+      try{await syncDirect(p.id,p.customer_id);}
+      catch{console.warn('kaspi_direct_status_unavailable');}
+    }
+  }
   const directCheck=async(payment:any)=>{
     if(payment?.provider!=='kaspi_direct'||payment.status==='paid')return;
     const result=await cashier.operate(payment.id,payment.customer_id,true);
@@ -5588,12 +5651,15 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       });
     });
   };
-  const reconcileKaspiSwitches=()=>cashier.reconcileSwitched(async(id,number)=>{
+  const reconcileKaspiSwitches=async()=>{
+    await checkDeadlines(deps.db,deps.notifications,syncDirect,cashier.cancelOverdue);
+    await cashier.reconcileSwitched(async(id,number)=>{
     await deps.notifications.createAdminEvent({event:'new_payment',titleRu:'Две оплаты Kaspi',
       bodyRu:'Платёж №'+number+' оплачен по ссылке и удалённому счёту. Проверьте возврат.',
       targetType:'payment',targetId:id,dedupeKey:'kaspi-double-'+id});
   });
-  return {router, recoverOnlinePayments,reconcileKaspiSwitches};
+  };
+  return {router, recoverOnlinePayments,reconcileKaspiSwitches,recoverDirect};
 }
 
 function buildAdminListQuery(section: string, query: any, limit: number, offset: number) {

@@ -52,9 +52,10 @@ Future<void> showHomePayment(
     } else {
       final phone = await showKaspiInvoiceRequestDialog(context,total:num.tryParse(payment['amount'].toString())?.round()??amount,switching:payment['provider']=='kaspi_direct');
       if (phone == null || !context.mounted) return;
-      await PaymentLinkService.runBlocking(context,
+      final invoice=await PaymentLinkService.runBlocking(context,
           task: () => FirestoreDataService.instance.submitKaspiInvoiceRequest(
               orderId: payment['id'].toString(), kaspiPhone: phone));
+      if(!context.mounted||await showKaspiWaiting(context,invoice))return;
       if (context.mounted)
         showDomlySnackBar(context,
             title: 'Запрос счёта отправлен',

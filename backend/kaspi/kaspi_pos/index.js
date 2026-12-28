@@ -240,11 +240,21 @@ function createKaspiService(options = {}) {
       });
       if (reserved.existing) return { success: true, alreadySent: true };
       let result;
-      try { result = await bank.createInvoice(session, reserved); }
+      try {
+        result = await bank.createInvoice(session, reserved, async operationId => {
+          await store.withStoreAsync(s => {
+            const p = s.payments.find(x => x.paymentId === reserved.paymentId);
+            if (!p || p.kaspiPosAttemptId !== reserved.attemptId) throw new KaspiError('KASPI_INVOICE_UNCERTAIN');
+            p.kaspiPosOperationId = operationId;
+            p.kaspiPosCreateState = 'verifying';
+            audit(s, auth, 'kaspiPosInvoiceReference', p, {operationId});
+          });
+        });
+      }
       catch (error) {
         await store.withStoreAsync(s => {
           const p = s.payments.find(x => x.paymentId === reserved.paymentId);
-          if (p?.kaspiPosAttemptId === reserved.attemptId) { p.kaspiPosCreateState = 'unknown'; p.updatedAt = new Date(now()).toISOString(); }
+          if (p?.kaspiPosAttemptId === reserved.attemptId) { p.kaspiPosCreateState = 'unknown'; p.kaspiPosIssueError = error instanceof KaspiError ? error.code : 'unverified'; p.updatedAt = new Date(now()).toISOString(); }
         });
         return fail('KASPI_INVOICE_UNCERTAIN', error.bankCode || '');
       }
@@ -262,6 +272,42 @@ function createKaspiService(options = {}) {
       if (duplicateOperation) return fail('KASPI_PAYMENT_BINDING_MISMATCH');
       return { success: true, operationId: result.operationId };
     })),
+    recoverInvoice: guarded((data,auth)=>exclusive(async()=>{
+      const state=load(), session=sessionOf(state), bank=protocol(state.identity);
+      const p=(await store.readStoreAsync()).payments.find(x=>x.paymentId===data.paymentId);
+      if (!p || p.provider!=='kaspi_manual' || !p.kaspiPosAttemptId || p.kaspiPosOperationId ||
+          p.kaspiPosOrganizationId!==session.organizationId || p.kaspiPosOrganizationIin!==session.organizationIin)
+        throw new KaspiError('KASPI_INVOICE_UNLINKED');
+      const rows=(await bank.invoiceHistory(session)).filter(x=>String(x.Comment||'').trim()==='DomLY '+p.paymentId);
+      if(rows.length!==1)throw new KaspiError('KASPI_INVOICE_UNCERTAIN');
+      const id=require('./protocol').remoteId(rows[0]);
+      if(!id)throw new KaspiError('KASPI_INVOICE_UNCERTAIN');
+      const d=await bank.invoiceDetails(session,id);
+      if(require('./protocol').remoteId(d)!==id || bankAmount(d.Amount)!==Number(p.amount) || phone10(d.ClientMobile)!==phone10(p.kaspiPhone))
+        throw new KaspiError('KASPI_PAYMENT_BINDING_MISMATCH');
+      await store.withStoreAsync(s=>{
+        const current=s.payments.find(x=>x.paymentId===p.paymentId);
+        if(!current || current.kaspiPosAttemptId!==p.kaspiPosAttemptId || current.kaspiPosOperationId)throw new KaspiError('KASPI_INVOICE_UNCERTAIN');
+        current.kaspiPosOperationId=id;
+        current.kaspiPosCreateState='sent';
+        current.invoiceStatus='sent';
+        audit(s,auth,'kaspiInvoiceRecovered',current,{operationId:id});
+      });
+      return {success:true};
+    })),
+    cancelOverdue: guarded((data,auth)=>exclusive(async()=>{
+      const state=load(),session=sessionOf(state),bank=protocol(state.identity);
+      const p=(await store.readStoreAsync()).payments.find(x=>x.paymentId===data.paymentId);
+      if(!p || p.provider!=='kaspi_manual'||!p.kaspiPosOperationId||p.kaspiPosBankState!=='pending'||
+        p.kaspiPosOrganizationId!==session.organizationId||p.kaspiPosOrganizationIin!==session.organizationIin)
+        throw new KaspiError('KASPI_INVOICE_UNLINKED');
+      const d=await bank.invoiceDetails(session,p.kaspiPosOperationId);
+      if(d.Status==='RemotePaymentCreated' && String(d.Id??d.QrOperationId)===p.kaspiPosOperationId &&
+         bankAmount(d.Amount)===Number(p.amount) && phone10(d.ClientMobile)===phone10(p.kaspiPhone)){
+        await bank.cancelRemote(session,p.kaspiPosOperationId);
+      }
+      return {success:true};
+    })),
     checkInvoice: guarded((data, auth) => exclusive(async () => {
       const state = load(), session = sessionOf(state);
       const snapshot = await store.readStoreAsync();
@@ -271,8 +317,12 @@ function createKaspiService(options = {}) {
       let details;
       try {
         details = await protocol(state.identity).invoiceDetails(session, p.kaspiPosOperationId);
-        const id = details.QrOperationId ?? details.Id;
-        if (String(id) !== p.kaspiPosOperationId || bankAmount(details.Amount) !== Number(p.amount) || phone10(details.ClientMobile) !== phone10(p.kaspiPhone))
+        const id = require('./protocol').remoteId(details);
+        const mobile = details.ClientMobile ?? details.PhoneNumber;
+        const commentMatches = details.Comment === 'DomLY ' + p.paymentId;
+        if (id !== p.kaspiPosOperationId || bankAmount(details.Amount) !== Number(p.amount) ||
+            (mobile != null ? phone10(mobile) !== phone10(p.kaspiPhone) : !commentMatches) ||
+            (typeof details.Comment === 'string' && details.Comment.startsWith('DomLY ') && !commentMatches))
           throw new KaspiError('KASPI_PAYMENT_BINDING_MISMATCH');
       } catch (error) {
         await store.withStoreAsync(s => {
@@ -283,11 +333,12 @@ function createKaspiService(options = {}) {
         });
         throw error;
       }
-      let bankState = ({ Processed: 'paid', RemotePaymentCreated: 'pending', RemotePaymentCanceled: 'cancelled', RemotePaymentRejected: 'failed', Expired: 'expired' })[details.Status] || 'unknown';
+      let bankState = ({ Processed: 'paid', RemotePaymentCreated: 'pending', RemotePaymentCanceled: 'cancelled', RemotePaymentCancelled: 'cancelled', CancelledByUser: 'cancelled', Rejected: 'failed', RemotePaymentRejected: 'failed', Expired: 'expired' })[details.Status] || 'unknown';
       await store.withStoreAsync(s => {
         const current = s.payments.find(x => x.paymentId === p.paymentId);
         if (!current || current.kaspiPosOperationId !== p.kaspiPosOperationId) throw new KaspiError('KASPI_PAYMENT_BINDING_MISMATCH');
         if (current.kaspiPosBankState === 'paid') bankState='paid';
+        if (bankState !== 'unknown') current.kaspiPosCreateState = 'sent';
         current.kaspiPosBankState = bankState; current.kaspiPosCheckedAt = new Date(now()).toISOString();
         audit(s, auth, 'kaspiPosInvoiceChecked', current, { bankState });
       });

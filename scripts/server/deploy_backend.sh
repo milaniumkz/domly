@@ -99,10 +99,25 @@ fi
 
 printf 'DOMLY_RELEASE_SHA=%s\nTECH_STATUS_DIR=%s\nDOMLY_BACKUP_DIR=%s\n' "$COMMIT_SHA" "$TECH_STATUS_DIR" "$DOMLY_BACKUP_DIR" > "$RELEASE_DIR/.env"
 chmod 600 "$RELEASE_DIR/.env"
+compose=(docker compose -p "$COMPOSE_PROJECT" -f "$RELEASE_DIR/docker-compose.yml" --project-directory "$RELEASE_DIR")
+"${compose[@]}" build api worker backup
+standby=""
+if systemctl is-active --quiet caddy && curl -fsS "$READY_URL" >/dev/null; then
+  standby="domly-handover-${COMMIT_SHA:0:12}-$$"
+  "${compose[@]}" run -d --rm --no-deps --name "$standby" -e DOMLY_STANDBY=1 -p 127.0.0.1:18081:8080 api
+  if ! curl -fsS --retry 45 --retry-delay 3 --retry-all-errors --max-time 5 http://127.0.0.1:18081/ready >/dev/null; then
+    docker stop "$standby" || true
+    exit 1
+  fi
+  if ! python3 "$RELEASE_DIR/scripts/server/standby.py"; then
+    systemctl reload caddy && docker stop "$standby"
+    exit 1
+  fi
+  echo "Standby ready and routing"
+fi
 ln -sfn "$RELEASE_DIR" "$CURRENT_DIR"
 echo "$COMMIT_SHA" > "$APP_DIR/REVISION"
-
-docker compose -p "$COMPOSE_PROJECT" -f "$CURRENT_DIR/docker-compose.yml" --project-directory "$CURRENT_DIR" up -d --build api worker backup
+"${compose[@]}" up -d --no-build api worker backup
 
 for i in {1..30}; do
   if curl -fsS "$HEALTH_URL" >/dev/null && curl -fsS "$READY_URL" >/dev/null; then
@@ -115,6 +130,12 @@ SQL
     if [ "$schema_ready" != "1" ]; then
       echo "Deploy failed: quality_check_requests.admin_comment is missing" >&2
       exit 1
+    fi
+    if [ -n "$standby" ]; then
+      systemctl reload caddy
+      sleep 5
+      docker stop -t 15 "$standby" || true
+      echo "Primary ready and routing"
     fi
     python3 "$CURRENT_DIR/scripts/server/sync_customer_launcher.py" "$CURRENT_DIR/frontend/releases/current/customer"
     # Financial reconciliation is a separate, explicitly authorized operation.
