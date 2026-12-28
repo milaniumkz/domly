@@ -12,6 +12,9 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select count(*) pending,count(distinct customer_id) customers from service_orders o where o.status='completed' and o.cleaner_id is not null and exists(select 1 from quality_events q where q.order_id=o.id and q.kind='completed') and not exists(select 1 from reviews r where r.order_id=o.id and r.author_role='customer')")).rows);result.push((await db.query("select value->>'recommend' recommend from app_settings where key='qualityRules'")).rows);
+const k=require('./dist/modules/kaspiWeb').kaspiWeb(db);
+const cfg=(await db.query('select audience from kaspi_web_config')).rows[0];
+result.push({audience:cfg.audience,active:await k.active(c.randomUUID()),ready:await k.ready(),moon:require('./dist/common/env').env.moonAiEnabled});
+const rules=await require('./dist/modules/quality').qualityConfig(db);result.push({counts:['1','2','3','4','5','client1','client2','client3','client4','client5'].map(key=>rules[key].split(String.fromCharCode(10)).length),recommend:rules.recommend});
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
