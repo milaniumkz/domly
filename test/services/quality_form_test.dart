@@ -59,7 +59,7 @@ void main() {
         await tester.pumpAndSettle();
       } else {
         expect(find.text('Кухня'), findsOneWidget);
-        expect(find.byType(Image), findsOneWidget);
+        expect(find.byType(Image), findsNothing);
       }
       final action = find.widgetWithText(FilledButton,
           fixing ? 'Передать на проверку' : 'Сообщить о недочётах');
@@ -204,4 +204,40 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+      'private review requires a comment for two stars and supports multiple traits',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+            body: QualityForm(order: {
+      'kind': 'client_rating',
+      'numeric_id': 1
+    }, config: {
+      'client2': 'Первый\nВторой',
+      'comfort': 'Комфорт',
+      'returnVisit': 'Вернуться'
+    }))));
+    await tester.tap(find.byTooltip('2 из 5'));
+    await tester.pumpAndSettle();
+    expect(find.text('Комфорт'), findsOneWidget);
+    expect(find.text('Вернуться'), findsOneWidget);
+    expect(find.text('Прикрепить фото'), findsNothing);
+    for (final text in ['Первый', 'Второй']) {
+      await tester.ensureVisible(find.text(text));
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+    expect(
+        tester
+            .widgetList<FilterChip>(find.byType(FilterChip))
+            .where((x) => x.selected)
+            .length,
+        2);
+    final submit = find.widgetWithText(FilledButton, 'Отправить оценку');
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'Описание ситуации');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+  });
 }

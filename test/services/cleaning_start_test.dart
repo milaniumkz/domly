@@ -25,6 +25,6 @@ void main() {
         'Ждём подтверждения клиента');
     expect(cleaningHasStarted({'status': 'start_pending'}), isFalse);
     expect(cleaningHasStarted({'orderStatus': 'IN_PROGRESS'}), isTrue);
-    expect(cleanerStartActionLabel({'status': 'in_progress'}), 'Фотоотчет');
+    expect(cleanerStartActionLabel({'status': 'in_progress'}), 'Передать на проверку');
   });
 }

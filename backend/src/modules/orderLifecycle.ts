@@ -13,7 +13,8 @@ export async function transitionOrder(db: Database, notifications: NotificationS
     if (!order) throw new ApiError(404, 'not_found', 'Заказ не найден.');
     const member=actor.role==='cleaner'?(await tx.query<any>("SELECT * FROM order_team_members WHERE order_id=$1 AND cleaner_id=$2 AND status IN ('accepted','in_progress','completed') FOR UPDATE",[id,actor.id])).rows[0]:null;
     const confirming = action === 'confirm_start' || action === 'reject_start';
-    if (confirming ? actor.role !== 'customer' || order.customer_id !== actor.id
+    const accepting=action==='accept_result';
+    if (confirming || accepting ? actor.role !== 'customer' || order.customer_id !== actor.id
       : actor.role === 'cleaner' ? !member && order.cleaner_id !== actor.id : !['admin','superadmin'].includes(actor.role)) {
       throw new ApiError(403, 'forbidden', 'Нет доступа к этому заказу.');
     }
@@ -35,7 +36,7 @@ export async function transitionOrder(db: Database, notifications: NotificationS
       if (order.status === status) return {order, deliveries: []};
       if (order.status !== 'assigned') throw new ApiError(409, 'invalid_transition', 'Начать можно только назначенный заказ.');
       title = status === 'start_pending' ? 'Подтвердите начало уборки' : 'Уборка началась';
-    } else if (action === 'completed') {
+    } else if (action === 'completed' || accepting) {
       status = 'completed';
       if (order.status === status) return {order, deliveries: []};
       if (order.status !== 'in_progress') throw new ApiError(409, 'invalid_transition', 'Сначала подтвердите начало уборки.');
@@ -44,17 +45,26 @@ export async function transitionOrder(db: Database, notifications: NotificationS
           AND EXISTS(SELECT 1 FROM checklist_report_items i WHERE i.report_id=r.id AND i.required)
           AND NOT EXISTS(SELECT 1 FROM checklist_report_items i WHERE i.report_id=r.id AND i.required AND NOT i.checked)`,[id,member?actor.id:null])).rows;
         if(!checklist.length)throw new ApiError(409,'checklist_required','Заполните все обязательные пункты чек-листа перед завершением уборки.');
-        const report = first<any>((await tx.query(`SELECT photo_urls FROM ${Number(order.required_cleaners)>1?'team_photo_reports':'photo_reports'} WHERE order_id=$1 AND ($2::uuid IS NULL OR cleaner_id=$2)`, [id,member?actor.id:null])).rows);
-        if (!Array.isArray(report?.photo_urls) || report.photo_urls.length < 3) throw new ApiError(409, 'photo_report_required', 'Добавьте минимум три фотографии уборки.');
+        if(member && !member.started_at)throw new ApiError(409,'part_not_started','Сначала начните свою часть уборки.');
+        const last=(await tx.query("SELECT kind FROM quality_events WHERE order_id=$1 AND kind IN ('inspection','issue','fixed') ORDER BY id DESC LIMIT 1",[id])).rows[0];
+        if(last)return {order:{...order,inspection:last.kind},deliveries:[]};
+        if(member){
+          await tx.query(`INSERT INTO quality_events(order_id,actor_id,kind)
+            SELECT $1::uuid,$2::uuid,'part_ready' WHERE NOT EXISTS(SELECT 1 FROM quality_events WHERE order_id=$1 AND actor_id=$2 AND kind='part_ready')`,[id,actor.id]);
+          const remaining=await tx.query(`SELECT 1 FROM order_team_members m WHERE order_id=$1 AND status<>'completed'
+            AND NOT EXISTS(SELECT 1 FROM quality_events q WHERE q.order_id=m.order_id AND q.actor_id=m.cleaner_id AND q.kind='part_ready') LIMIT 1`,[id]);
+          if(remaining.rows.length)return {order:{...order,inspection:'team'},deliveries:[]};
+        }
+        const event=(await tx.query("INSERT INTO quality_events(order_id,actor_id,kind) VALUES($1,$2,'inspection') RETURNING id",[id,actor.id])).rows[0];
+        const input:NotificationInput={userId:order.customer_id,titleRu:'Проверьте уборку',bodyRu:'Заказ №'+order.numeric_id+'. Примите уборку или сообщите клинеру о замечаниях.',targetType:'order',targetId:id,dedupeKey:'inspection-'+event.id};
+        const saved=await notifications.persist(input,tx);
+        return {order:{...order,inspection:'inspection'},deliveries:[{input,saved}]};
       }
-      if(member){
-        if(member.status==='completed')return {order:{...order,status:'completed',team_order_status:order.status},deliveries:[]};
-        if(!member.started_at)throw new ApiError(409,'part_not_started','Сначала начните свою часть уборки.');
-        await tx.query("UPDATE order_team_members SET status='completed',completed_at=NOW(),updated_at=NOW() WHERE id=$1",[member.id]);
-        await tx.query("INSERT INTO order_status_history(order_id,old_status,new_status,actor_id,comment) VALUES($1,$2,$2,$3,'Участник команды завершил свою часть уборки')",[id,order.status,actor.id]);
-        const remaining=(await tx.query("SELECT id FROM order_team_members WHERE order_id=$1 AND status<>'completed'",[id])).rows.length;
-        if(remaining)return {order:{...order,status:'completed',team_order_status:order.status},deliveries:[]};
+      if(accepting){
+        const last=(await tx.query("SELECT kind FROM quality_events WHERE order_id=$1 AND kind IN ('inspection','issue','fixed','accepted') ORDER BY id DESC LIMIT 1",[id])).rows[0];
+        if(!['inspection','fixed'].includes(last?.kind))throw new ApiError(409,'inspection_required','Дождитесь проверки результата.');
       }
+      if(!accepting)throw new ApiError(409,'accept_first','Завершение доступно после приёмки клиентом.');
       title = 'Уборка завершена';
     } else throw new ApiError(400, 'invalid_status', 'Недопустимый статус заказа.');
     if(action==='confirm_start')await tx.query("UPDATE order_team_members SET status='in_progress',updated_at=NOW() WHERE order_id=$1 AND status='accepted' AND started_at IS NOT NULL",[id]);
@@ -70,13 +80,13 @@ export async function transitionOrder(db: Database, notifications: NotificationS
     await tx.query(`INSERT INTO order_status_history(order_id,old_status,new_status,actor_id) VALUES($1,$2,$3,$4)`, [id,order.status,status,actor.id]);
     const deliveries = [];
     for (const recipient of new Set([order.customer_id, order.cleaner_id,...(await tx.query<{cleaner_id:string}>('SELECT cleaner_id FROM order_team_members WHERE order_id=$1',[id])).rows.map(r=>r.cleaner_id)].filter(Boolean))) {
-      const input: NotificationInput = {userId:recipient, titleRu:title, bodyRu:status==='completed'&&recipient===order.customer_id?`Заказ №${order.numeric_id}. Проверьте результат вместе с клинером и сообщите о недочётах на месте.`:`Заказ №${order.numeric_id}. ${title}.`, targetType:'order', targetId:id};
+      const input: NotificationInput = {userId:recipient, titleRu:title, bodyRu:accepting?'Заказ №'+order.numeric_id+'. Клиент принял уборку. Оставьте оценку.':status==='completed'&&recipient===order.customer_id?`Заказ №${order.numeric_id}. Проверьте результат вместе с клинером и сообщите о недочётах на месте.`:`Заказ №${order.numeric_id}. ${title}.`, targetType:'order', targetId:id};
       const saved = await notifications.persist(input,tx);
       deliveries.push({input,saved});
     }
     return {order:updated,deliveries};
   });
-  for (const {input,saved} of result.deliveries) if (saved.created && saved.notification) await notifications.deliver(saved.notification,input);
+  for (const {input,saved} of result.deliveries) if (saved.created && saved.notification) await db.afterCommit(async()=>{await notifications.deliver(saved.notification,input);});
   return result.order;
 }
 

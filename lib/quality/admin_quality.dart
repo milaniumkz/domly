@@ -43,7 +43,7 @@ class _AdminQualityState extends State<AdminQuality> {
     }
   }
 
-  static const labels = {
+  static final labels = {
     'booking': 'Условия при записи',
     'change': 'Ознакомление с изменениями',
     'cleaner_start': 'Клинер ознакомился',
@@ -53,7 +53,15 @@ class _AdminQualityState extends State<AdminQuality> {
     'absent': 'Личная проверка невозможна',
     'issue': 'Замечания',
     'fixed': 'Исправлено, ожидает проверки',
-    'rating': 'Оценка',
+    'rating': 'Оценка уборки',
+    'inspection':'Передано клиенту на проверку',
+    'part_ready':'Участник команды готов к приёмке',
+    'client_rating':'Оценка клиента • внутренняя',
+    'comfort':'Комфорт работы',
+    'returnVisit':'Возвращение к клиенту',
+    'partial':'Частично',
+    'conditional':'При определённых условиях',
+    for(int i=1;i<=5;i++) 'client$i':'Оценка клиента • $i ★',
     'task': 'Чек-лист',
     'photos': 'Фотоотчёт',
     'status': 'Статус заказа',
@@ -95,8 +103,7 @@ class _AdminQualityState extends State<AdminQuality> {
               s['exclusions'],
               s['warning']
             ],
-            if (row['kind'] == 'cleaner_start' && photo.isEmpty)
-              'Без фотографии до уборки',
+
             if (d['note'] != null) d['note'],
             ...?d['positive'],
             ...?d['negative'],

@@ -1037,7 +1037,7 @@ class _CleanerDashboardScreenState extends State<CleanerDashboardScreen> {
     if (orderId.isEmpty) {
       showDomlySnackBar(
         context,
-        title: 'Не удалось открыть фотоотчет',
+        title: 'Не удалось открыть заказ',
         subtitle: 'Не найден ID уборки.',
         type: DomlySnackBarType.error,
       );
@@ -1075,7 +1075,7 @@ class _CleanerDashboardScreenState extends State<CleanerDashboardScreen> {
           context,
           title: 'Запрос отправлен клиенту',
           subtitle:
-              'Фотоотчёт и завершение будут доступны после подтверждения старта.',
+              'После подтверждения старта заполните чек-лист и передайте уборку на проверку.',
           type: DomlySnackBarType.info,
         );
       }

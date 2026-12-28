@@ -514,8 +514,7 @@
     "key": "t_1f38ce4d9e661a5c",
     "source": "{p0} из 5",
     "locations": [
-      "lib/quality/quality.dart",
-      "lib/screens/common/review_screen.dart"
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -754,8 +753,7 @@
     "key": "t_0ac83e018ad25a13",
     "source": "{p0}.{p1}.{p2} в {p3}:{p4}",
     "locations": [
-      "lib/screens/common/complaint_screen.dart",
-      "lib/screens/common/review_screen.dart"
+      "lib/screens/common/complaint_screen.dart"
     ]
   },
   {
@@ -893,13 +891,6 @@
     "source": "Аккаунт исполнителя будет удалён с этого устройства. Это действие нельзя отменить.",
     "locations": [
       "lib/screens/cleaner/cleaner_profile_screen.dart"
-    ]
-  },
-  {
-    "key": "t_67c04d64dd93d053",
-    "source": "Аккуратная",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -1377,13 +1368,6 @@
     ]
   },
   {
-    "key": "t_45d083242b154226",
-    "source": "Ваш отзыв сохранен",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_45df1a1be96d70ad",
     "source": "Ваш отзыв сохранен и уже учтен в системе.",
     "locations": [
@@ -1626,7 +1610,6 @@
     "key": "t_27946abae4588242",
     "source": "Вежливая",
     "locations": [
-      "lib/screens/common/review_screen.dart",
       "lib/services/firestore_data_service.dart"
     ]
   },
@@ -1656,8 +1639,7 @@
     "source": "Вернуться к заказам",
     "locations": [
       "lib/screens/client/online_payment_screen.dart",
-      "lib/screens/common/complaint_screen.dart",
-      "lib/screens/common/review_screen.dart"
+      "lib/screens/common/complaint_screen.dart"
     ]
   },
   {
@@ -1939,7 +1921,6 @@
     "key": "t_2904d388d6215587",
     "source": "Все прошло хорошо, уборка была аккуратной.",
     "locations": [
-      "lib/screens/common/review_screen.dart",
       "lib/services/firestore_data_service.dart"
     ]
   },
@@ -2791,13 +2772,6 @@
     ]
   },
   {
-    "key": "t_377c4a8c13a859ea",
-    "source": "Грубая",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_ae8ad7b53c3a02aa",
     "source": "Группа",
     "locations": [
@@ -3190,13 +3164,6 @@
     ]
   },
   {
-    "key": "t_4980211c46c32659",
-    "source": "Добавить до 5 фото",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
     "key": "t_cdf179c502e8035d",
     "source": "Добавить допы",
     "locations": [
@@ -3229,27 +3196,6 @@
     "source": "Добавляем допы...",
     "locations": [
       "lib/screens/client/orders_screen.dart"
-    ]
-  },
-  {
-    "key": "t_a2bc51c051542e9d",
-    "source": "Добавьте 3–5 фотографий результата уборки, чтобы отправить отчет.",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_9a409956dae5f65c",
-    "source": "Добавьте минимум 3 фото для отчёта.",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_06d5956e960ee2a3",
-    "source": "Добавьте отзыв",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -3863,13 +3809,6 @@
     ]
   },
   {
-    "key": "t_6b46c307f3867614",
-    "source": "Если оценка ниже 3 звезд, отметьте причины.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_4d5edee1e7745350",
     "source": "Если передумали или ошиблись со временем, отмените уборку. Она вернется в доступные, и можно будет выбрать новую дату.",
     "locations": [
@@ -4048,6 +3987,13 @@
     ]
   },
   {
+    "key": "t_0682aa10a7b594ec",
+    "source": "Ждём остальных участников команды.",
+    "locations": [
+      "lib/screens/common/photo_report_screen.dart"
+    ]
+  },
+  {
     "key": "t_2dcef93efa37a83e",
     "source": "Ждём подтверждение клиента",
     "locations": [
@@ -4164,34 +4110,6 @@
     ]
   },
   {
-    "key": "t_2b4a703e82bb2db6",
-    "source": "Загружаем фото...",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_8352718124644a6e",
-    "source": "Загружено {p0} из 5.",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_d2f2c3e23988b89e",
-    "source": "Загружено: {count}/5",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_02325f0f54ac30b8",
-    "source": "Загрузите 3–5 фото после уборки",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
     "key": "t_f022fa8d9b287499",
     "source": "Загрузите все обязательные документы для допуска к заказам",
     "locations": [
@@ -4241,20 +4159,6 @@
     "source": "Заказ DomLY",
     "locations": [
       "lib/screens/client/orders_screen.dart"
-    ]
-  },
-  {
-    "key": "t_4299de1927085df2",
-    "source": "Заказ завершён, оценка клиента сохранена.",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_a153d6c8eea3b0c8",
-    "source": "Заказ завершён. Оценку можно оставить в завершённых заказах.",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
     ]
   },
   {
@@ -4338,8 +4242,8 @@
     ]
   },
   {
-    "key": "t_7439efefc9cea455",
-    "source": "Заказ №{p0} • {p1}",
+    "key": "t_2d368d5e5004f301",
+    "source": "Заказ №{p0} •",
     "locations": [
       "lib/quality/quality.dart"
     ]
@@ -4453,13 +4357,6 @@
     "source": "Заменить",
     "locations": [
       "lib/screens/cleaner/cleaner_verification_screen.dart"
-    ]
-  },
-  {
-    "key": "t_f023a246231d98d9",
-    "source": "Заменить фото",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -4925,20 +4822,6 @@
     "source": "Изменить уборку",
     "locations": [
       "lib/screens/client/orders_screen.dart"
-    ]
-  },
-  {
-    "key": "t_eee47bdad5b39289",
-    "source": "Изображение будет отправлено вместе с отзывом.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
-    "key": "t_09893e2c9766aeac",
-    "source": "Изображение добавлено к отзыву.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -5508,8 +5391,8 @@
     ]
   },
   {
-    "key": "t_c9a5adf5228dbfb0",
-    "source": "Клиент ещё не подтвердил старт",
+    "key": "t_f3dd80edfa432cb2",
+    "source": "Клиент оставил замечания. Исправьте их и отправьте результат повторно.",
     "locations": [
       "lib/screens/common/photo_report_screen.dart"
     ]
@@ -5712,6 +5595,13 @@
     "locations": [
       "lib/screens/cleaner/cleaner_checklist_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_02f27dff0a6b4407",
+    "source": "Комментарий обязателен при 1–2 звёздах",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -6006,13 +5896,6 @@
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/services/app_config_service.dart"
-    ]
-  },
-  {
-    "key": "t_a0d291c169254b19",
-    "source": "Медлительная",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -6681,13 +6564,6 @@
     ]
   },
   {
-    "key": "t_97a7f7c1e837aa8f",
-    "source": "Не выбран заказ",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
     "key": "t_e45cc43b74dca8ee",
     "source": "Не выбрана",
     "locations": [
@@ -6720,13 +6596,6 @@
     "source": "Не заполнен",
     "locations": [
       "lib/screens/client/profile_screen.dart"
-    ]
-  },
-  {
-    "key": "t_ea2e8dfa9cd3b823",
-    "source": "Не могу проверить лично",
-    "locations": [
-      "lib/quality/quality.dart"
     ]
   },
   {
@@ -7102,13 +6971,17 @@
     ]
   },
   {
+    "key": "t_386d44370b8985bf",
+    "source": "Не удалось загрузить форму оценки.",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_1b382f7e31544371",
     "source": "Не удалось загрузить фото",
     "locations": [
-      "lib/quality/quality.dart",
       "lib/screens/common/complaint_screen.dart",
-      "lib/screens/common/photo_report_screen.dart",
-      "lib/screens/common/review_screen.dart",
       "lib/ui/home_order_actions.dart"
     ]
   },
@@ -7181,6 +7054,7 @@
     "key": "t_8a46c4a2f434445e",
     "source": "Не удалось открыть заказ",
     "locations": [
+      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart"
     ]
   },
@@ -7212,13 +7086,6 @@
     "source": "Не удалось открыть ссылку. Попробуйте позже.",
     "locations": [
       "lib/screens/client/client_home_screen.dart"
-    ]
-  },
-  {
-    "key": "t_e9664d044bbc782d",
-    "source": "Не удалось открыть фотоотчет",
-    "locations": [
-      "lib/screens/cleaner/cleaner_dashboard_screen.dart"
     ]
   },
   {
@@ -7310,24 +7177,10 @@
     ]
   },
   {
-    "key": "t_252595ecadbfc1c6",
-    "source": "Не удалось отправить отзыв",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_3ed6e7a07c4c997a",
     "source": "Не удалось отправить фото",
     "locations": [
       "lib/ui/cleaner_profile_photo.dart"
-    ]
-  },
-  {
-    "key": "t_512314d158c169a2",
-    "source": "Не удалось отправить фотоотчёт",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
     ]
   },
   {
@@ -7361,13 +7214,6 @@
   {
     "key": "t_119811b2279b5531",
     "source": "Не удалось получить состав уборки. {p0}",
-    "locations": [
-      "lib/quality/quality.dart"
-    ]
-  },
-  {
-    "key": "t_71e08c68a8e6e283",
-    "source": "Не удалось прикрепить фото",
     "locations": [
       "lib/quality/quality.dart"
     ]
@@ -7493,13 +7339,6 @@
     ]
   },
   {
-    "key": "t_e68b5bdfc09a220d",
-    "source": "Неаккуратная",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_88eb024dda2bbd1d",
     "source": "Неверный код или истек срок действия.",
     "locations": [
@@ -7521,13 +7360,6 @@
     ]
   },
   {
-    "key": "t_39961056eb184166",
-    "source": "Невнимательная",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_12362455ccb7185c",
     "source": "Недавно",
     "locations": [
@@ -7543,17 +7375,17 @@
     ]
   },
   {
-    "key": "t_e3ed4445a421344d",
-    "source": "Недостаточно фото",
+    "key": "t_b525523a9a6048a7",
+    "source": "Нейтральный клиент",
     "locations": [
-      "lib/screens/common/photo_report_screen.dart"
+      "lib/quality/quality.dart"
     ]
   },
   {
-    "key": "t_b560771483d823ed",
-    "source": "Непунктуальная",
+    "key": "t_b5bf28ed0847999f",
+    "source": "Неприемлемое поведение",
     "locations": [
-      "lib/screens/common/review_screen.dart"
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -7565,13 +7397,6 @@
       "lib/screens/client/orders_screen.dart",
       "lib/screens/common/notifications_screen.dart",
       "lib/ui/home_order_actions.dart"
-    ]
-  },
-  {
-    "key": "t_ad7ead5820aaeb75",
-    "source": "Нет активной уборки",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
     ]
   },
   {
@@ -8067,6 +7892,13 @@
     ]
   },
   {
+    "key": "t_74fd86ce8c497673",
+    "source": "Ожидаем подтверждения клиента.",
+    "locations": [
+      "lib/screens/common/photo_report_screen.dart"
+    ]
+  },
+  {
     "key": "t_03c5ea3ccdce142b",
     "source": "Ожидаем проверку оплаты менеджером",
     "locations": [
@@ -8491,7 +8323,6 @@
     "key": "t_75cb0d347866cf30",
     "source": "Опрятная",
     "locations": [
-      "lib/screens/common/review_screen.dart",
       "lib/services/firestore_data_service.dart"
     ]
   },
@@ -8633,10 +8464,10 @@
     ]
   },
   {
-    "key": "t_15d56beee67c38cc",
-    "source": "Отзыв отправлен",
+    "key": "t_c156781ff3c4cac7",
+    "source": "Отзыв увидят только сотрудники DOMLY.",
     "locations": [
-      "lib/screens/common/review_screen.dart"
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -8747,13 +8578,6 @@
     ]
   },
   {
-    "key": "t_77b6b01bacf140cd",
-    "source": "Откройте фотоотчет из активной уборки.",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
     "key": "t_184780e3971e93cb",
     "source": "Открываем онлайн-оплату...",
     "locations": [
@@ -8806,8 +8630,7 @@
     "key": "t_88e7c2d82ac6ceb2",
     "source": "Открыть заказы",
     "locations": [
-      "lib/app/domly_app.dart",
-      "lib/screens/common/photo_report_screen.dart"
+      "lib/app/domly_app.dart"
     ]
   },
   {
@@ -8844,6 +8667,13 @@
     "source": "Открыть чек-лист",
     "locations": [
       "lib/screens/cleaner/cleaner_checklist_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c283add0020847cc",
+    "source": "Отличный клиент",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -8967,20 +8797,6 @@
     ]
   },
   {
-    "key": "t_09e2ad51d2b40fe1",
-    "source": "Отметьте качества или оставьте комментарий.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
-    "key": "t_85eed4310730ccdd",
-    "source": "Отметьте сильные стороны уборщицы.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_6705c5062de71c45",
     "source": "Отметьте, если предложено или выполнено",
     "locations": [
@@ -9046,13 +8862,6 @@
     ]
   },
   {
-    "key": "t_773f5f3737f3abe6",
-    "source": "Отправить отчет",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
     "key": "t_a041095b566199a9",
     "source": "Отправить оценку",
     "locations": [
@@ -9084,8 +8893,7 @@
     "key": "t_23346aeb2f289b52",
     "source": "Отправлено {p0}",
     "locations": [
-      "lib/screens/common/complaint_screen.dart",
-      "lib/screens/common/review_screen.dart"
+      "lib/screens/common/complaint_screen.dart"
     ]
   },
   {
@@ -9133,8 +8941,6 @@
       "lib/screens/cleaner/cleaner_profile_screen.dart",
       "lib/screens/client/area_confirmation_screen.dart",
       "lib/screens/common/chat_screen.dart",
-      "lib/screens/common/photo_report_screen.dart",
-      "lib/screens/common/review_screen.dart",
       "lib/screens/phone_auth_screen.dart",
       "lib/ui/cleaner_profile_photo.dart",
       "lib/ui/cleaner_work_schedule.dart"
@@ -9219,16 +9025,10 @@
     ]
   },
   {
-    "key": "t_7f8bd10bd093b79b",
-    "source": "Оцените качество уборки",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_aad12c602aafe84e",
     "source": "Оцените клиента",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/common/customer_rating_dialog.dart"
     ]
   },
@@ -9237,13 +9037,6 @@
     "source": "Оцените уборку",
     "locations": [
       "lib/quality/quality.dart"
-    ]
-  },
-  {
-    "key": "t_4a32938e99773047",
-    "source": "Оцените уборщицу и оставьте отзыв о визите",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -9272,13 +9065,6 @@
     "source": "Оценка открывается после завершенной уборки.",
     "locations": [
       "lib/app/domly_app.dart"
-    ]
-  },
-  {
-    "key": "t_12d1ccf7ccb0f060",
-    "source": "Оценка передана в контроль качества.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -9559,7 +9345,9 @@
     "key": "t_8fdb47cb5b5567e4",
     "source": "Передать на проверку",
     "locations": [
-      "lib/quality/quality.dart"
+      "lib/quality/quality.dart",
+      "lib/screens/common/photo_report_screen.dart",
+      "lib/utils/cleaning_start.dart"
     ]
   },
   {
@@ -10206,6 +9994,7 @@
     "key": "t_fd042c9a3a77f5e2",
     "source": "Позже",
     "locations": [
+      "lib/quality/quality.dart",
       "lib/screens/client/area_confirmation_screen.dart",
       "lib/screens/client/gift_certificates_screen.dart",
       "lib/screens/common/customer_rating_dialog.dart"
@@ -10605,6 +10394,14 @@
     ]
   },
   {
+    "key": "t_ba79f6b5f647fc72",
+    "source": "После подтверждения старта заполните чек-лист и передайте уборку на проверку.",
+    "locations": [
+      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
+      "lib/screens/cleaner/cleaner_orders_screen.dart"
+    ]
+  },
+  {
     "key": "t_93e452b278763dd2",
     "source": "После подтверждения уборщица сможет продолжить и завершить заказ.",
     "locations": [
@@ -10819,6 +10616,20 @@
     ]
   },
   {
+    "key": "t_5d74d7e085424c0c",
+    "source": "Претензий не имею",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_79919ddeac8da454",
+    "source": "При определённых условиях",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_6e7bab560b9592d0",
     "source": "Приватный маршрут должен открываться через auth-gate",
     "locations": [
@@ -10933,14 +10744,6 @@
     ]
   },
   {
-    "key": "t_d9f970393f361b12",
-    "source": "Прикрепить фото",
-    "locations": [
-      "lib/quality/quality.dart",
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_0d512b5ad07fceb5",
     "source": "Применить код",
     "locations": [
@@ -10966,13 +10769,6 @@
     "source": "Принимаем...",
     "locations": [
       "lib/screens/cleaner/cleaner_orders_screen.dart"
-    ]
-  },
-  {
-    "key": "t_c2027813b942b766",
-    "source": "Принимаю без замечаний",
-    "locations": [
-      "lib/quality/quality.dart"
     ]
   },
   {
@@ -11014,7 +10810,8 @@
     "key": "t_daafc2f76965679c",
     "source": "Приёмка уборки",
     "locations": [
-      "lib/quality/quality.dart"
+      "lib/quality/quality.dart",
+      "lib/screens/common/photo_report_screen.dart"
     ]
   },
   {
@@ -11113,6 +10910,13 @@
     "source": "Проверьте состав уборки",
     "locations": [
       "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_a9653c5c03025273",
+    "source": "Проверьте чек-лист и покажите результат клиенту. Уборка завершится после его подтверждения.",
+    "locations": [
+      "lib/screens/common/photo_report_screen.dart"
     ]
   },
   {
@@ -11301,7 +11105,7 @@
     "key": "t_760f42d26a628d7e",
     "source": "Пунктуальная",
     "locations": [
-      "lib/screens/common/review_screen.dart"
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -12058,6 +11862,13 @@
     ]
   },
   {
+    "key": "t_1704f8b0d8581f18",
+    "source": "Сложный клиент",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_ee6f157398f38424",
     "source": "Смените временный пароль",
     "locations": [
@@ -12118,13 +11929,6 @@
     "source": "Сначала добавьте районы или дома в админке.",
     "locations": [
       "lib/screens/cleaner/cleaner_profile_screen.dart"
-    ]
-  },
-  {
-    "key": "t_94e85f2630df1f2e",
-    "source": "Сначала нажмите \"Начать\" у нужного заказа, затем добавьте фотоотчет.",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
     ]
   },
   {
@@ -12296,27 +12100,6 @@
       "lib/screens/cleaner/cleaner_checklist_screen.dart",
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/profile_screen.dart"
-    ]
-  },
-  {
-    "key": "t_5768bfe28a6bf84d",
-    "source": "Спасибо за отзыв. Мы учтем ваши замечания.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
-    "key": "t_41e64e7eee5fc5cd",
-    "source": "Спасибо, ваша высокая оценка сохранена.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
-    "key": "t_76af0a0ffbc0a6bc",
-    "source": "Спасибо, ваша оценка сохранена.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -13018,6 +12801,7 @@
     "key": "t_b509d96a5ffee9ac",
     "source": "Уборка завершена",
     "locations": [
+      "lib/screens/common/photo_report_screen.dart",
       "lib/ui/customer_home_reference.dart"
     ]
   },
@@ -13276,13 +13060,6 @@
     "locations": [
       "lib/screens/cleaner/cleaner_profile_screen.dart",
       "lib/screens/client/settings_screen.dart"
-    ]
-  },
-  {
-    "key": "t_ade894857489cdaf",
-    "source": "Удалить фото",
-    "locations": [
-      "lib/quality/quality.dart"
     ]
   },
   {
@@ -13595,20 +13372,6 @@
     ]
   },
   {
-    "key": "t_06f7755f2f5f1fe6",
-    "source": "Фото добавлено",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_8f7db199b9887b8b",
-    "source": "Фото добавлены",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
     "key": "t_dfdc35eaf2d1d5c9",
     "source": "Фото и жалобы",
     "locations": [
@@ -13616,31 +13379,10 @@
     ]
   },
   {
-    "key": "t_c317b374396ceaeb",
-    "source": "Фото к отзыву",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
-    "key": "t_b19c3a481fa72d02",
-    "source": "Фото к отзыву не обязательно, но поможет точнее описать впечатление.",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_749e2c51a0f08d44",
     "source": "Фото на проверке",
     "locations": [
       "lib/ui/cleaner_profile_photo.dart"
-    ]
-  },
-  {
-    "key": "t_c7c575c4e4239845",
-    "source": "Фото не добавлено",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -13662,20 +13404,6 @@
     "source": "Фото отправлено на проверку",
     "locations": [
       "lib/ui/cleaner_profile_photo.dart"
-    ]
-  },
-  {
-    "key": "t_2d17283f0d20806b",
-    "source": "Фото пока не добавлены",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_a79a66306f90df77",
-    "source": "Фото прикреплено",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {
@@ -13703,8 +13431,7 @@
     "key": "t_0191f834f74bce47",
     "source": "Фотоотчет",
     "locations": [
-      "lib/services/firestore_data_service.dart",
-      "lib/utils/cleaning_start.dart"
+      "lib/services/firestore_data_service.dart"
     ]
   },
   {
@@ -13712,13 +13439,6 @@
     "source": "Фотоотчет без ошибок",
     "locations": [
       "lib/services/firestore_data_service.dart"
-    ]
-  },
-  {
-    "key": "t_a81da6c618d671c2",
-    "source": "Фотоотчет до/после",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
     ]
   },
   {
@@ -13733,28 +13453,6 @@
     "source": "Фотоотчеты и жалобы прикрепляются к заказу, чтобы админ видел историю.",
     "locations": [
       "lib/ui/first_run_tutorial.dart"
-    ]
-  },
-  {
-    "key": "t_6cc79aa5c9c4e7c8",
-    "source": "Фотоотчёт и завершение будут доступны после подтверждения старта.",
-    "locations": [
-      "lib/screens/cleaner/cleaner_dashboard_screen.dart",
-      "lib/screens/cleaner/cleaner_orders_screen.dart"
-    ]
-  },
-  {
-    "key": "t_0b34a2b98d86fbc4",
-    "source": "Фотоотчёт можно отправить после ответа клиента \"Да\".",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
-    ]
-  },
-  {
-    "key": "t_500e4fe17871863b",
-    "source": "Фотоотчёт отправлен",
-    "locations": [
-      "lib/screens/common/photo_report_screen.dart"
     ]
   },
   {
@@ -13792,6 +13490,13 @@
     "source": "Химчистка мебели",
     "locations": [
       "lib/services/app_config_service.dart"
+    ]
+  },
+  {
+    "key": "t_ae55fbd5678ce247",
+    "source": "Хороший клиент",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -13856,6 +13561,13 @@
     "source": "Центральный кластер",
     "locations": [
       "lib/services/firestore_data_service.dart"
+    ]
+  },
+  {
+    "key": "t_804e2540c310575c",
+    "source": "Частично",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {
@@ -13944,6 +13656,7 @@
       "lib/screens/cleaner/cleaner_dashboard_screen.dart",
       "lib/screens/cleaner/cleaner_orders_screen.dart",
       "lib/screens/client/orders_screen.dart",
+      "lib/screens/common/photo_report_screen.dart",
       "lib/ui/first_run_tutorial.dart"
     ]
   },
@@ -14117,13 +13830,6 @@
     ]
   },
   {
-    "key": "t_4af11fd9d57c4215",
-    "source": "Чистоплотная",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_3115a2b69e545609",
     "source": "Чистота и комфорт по подписке",
     "locations": [
@@ -14223,13 +13929,6 @@
     ]
   },
   {
-    "key": "t_693370f8baaea8f9",
-    "source": "Что не понравилось",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
     "key": "t_46db9b83fde6aa66",
     "source": "Что оплачивается",
     "locations": [
@@ -14241,20 +13940,6 @@
     "source": "Что пишут клиенты",
     "locations": [
       "lib/screens/cleaner/cleaner_rating_screen.dart"
-    ]
-  },
-  {
-    "key": "t_9dc649e41f904a4c",
-    "source": "Что понравилось",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
-    ]
-  },
-  {
-    "key": "t_7331f8abc2034c41",
-    "source": "Что понравилось, что нужно улучшить",
-    "locations": [
-      "lib/screens/common/review_screen.dart"
     ]
   },
   {

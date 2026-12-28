@@ -202,12 +202,13 @@ test('team accepts individually, replaces only the refusal, completes after last
   for(const id of [first,next.cleaner_id]){
    const report=await ensureChecklistReport(db,{...assigned,cleaner_id:id,report_cleaner_id:id,status:'in_progress'});reports.push(report.id);
    await db.query('UPDATE checklist_report_items SET checked=TRUE WHERE report_id=$1',[report.id]);
-   await db.query("INSERT INTO team_photo_reports(order_id,cleaner_id,photo_urls) VALUES($1,$2,'[\"fixture/1\",\"fixture/2\",\"fixture/3\"]')",[orderId,id]);
   }
   assert.notEqual(reports[0],reports[1]);
   await transitionOrder(db,notifications,orderId,{id:first,role:'cleaner'},'completed');
   assert.equal((await db.query('SELECT status FROM service_orders WHERE id=$1',[orderId])).rows[0].status,'in_progress');
   await transitionOrder(db,notifications,orderId,{id:next.cleaner_id,role:'cleaner'},'completed');
+  assert.equal((await db.query('SELECT status FROM service_orders WHERE id=$1',[orderId])).rows[0].status,'in_progress');
+  await transitionOrder(db,notifications,orderId,{id:customer,role:'customer'},'accept_result');
   assert.equal((await db.query('SELECT status FROM service_orders WHERE id=$1',[orderId])).rows[0].status,'completed');
   const review=await saveOrderReview(db,{id:customer,role:'customer'},{orderId,rating:5,comment:'Fixture team review'});
   assert.equal(review.results.length,2);
