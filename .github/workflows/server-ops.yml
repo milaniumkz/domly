@@ -26,3 +26,17 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
             "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/qcheck27.cjs
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+            "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend ps -q api nginx | xargs docker inspect -f '{{.Name}} {{.State.StartedAt}} {{.RestartCount}}' && docker compose -p domly-backend logs --no-color --no-log-prefix --since=55m nginx 2>&1" | python3 -c '
+          import sys,re,collections
+          stats=collections.Counter()
+          for line in sys.stdin:
+            if re.fullmatch(r"/[\w_-]+ [0-9TZ.:+-]+ \d+\s*",line):print("UPTIME",line.strip())
+            m=re.search(r"\[([^\]]+)\] \"[A-Z]+ ([^ ?]+).*?HTTP\/[\d.]+\" (\d{3})",line)
+            if not m:continue
+            t,p,s=m.groups()
+            path=p if p in ["/api/v1/me","/api/v1/addresses","/api/v1/auth/refresh"] else "other"
+            stats[(s,path)]+=1
+            if s.startswith("5") or (path!="other" and s.startswith("4")):print("GATEWAY",t,path,s)
+          print("GSTAT",stats.most_common(20))
+          '
