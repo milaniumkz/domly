@@ -75,7 +75,8 @@ export function kaspiWeb(db: Database, options:any={}) {
   const alerted=new Map<string,number>();
   async function alert(stage:string,code:string,id?:string){
     if(!options.onFailure)return;
-    const key=stage+'-'+code;
+    const key=stage+'-'+code+'-'+(id??'');
+    if(alerted.size>=1000)alerted.delete(alerted.keys().next().value!);
     if((alerted.get(key)||0)>Date.now())return;
     alerted.set(key,Date.now()+300000);
     try{await options.onFailure(stage,code,id);}
@@ -186,6 +187,9 @@ export function kaspiWeb(db: Database, options:any={}) {
     if(!p||(!check&&!await active(user)))throw conflict();
     if(!check&&!await ready())throw new ApiError(503,'payment_unavailable',unavailable);
     const qr=p.provider==='kaspi_qr';
+    // A rejected recheck must not erase a bank-confirmed terminal QR result.
+    if(check && qr && ['expired','cancelled'].includes(p.kaspiPosBankState))
+      return {paymentId:id,bankState:p.kaspiPosBankState};
     let linkState=p.previousLink?.kaspiPosBankState;
     if(p.previousLink){
       if(!['paid','expired','cancelled'].includes(linkState)){

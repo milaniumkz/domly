@@ -106,16 +106,25 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.use(botRouter(deps.db,deps.notifications));
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
   const cashier=kaspiWeb(deps.db,{
-    onFailure:(stage:string,code:string,id?:string)=>deps.db.outsideTransaction(async()=>{
+    onFailure:(stage:string,code:string,id?:string)=>deps.db.outsideTransaction(()=>deps.db.atomic(async()=>{
+      if(id)await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended('kaspi-failure:'||$1::text,0))",[id]);
       const number=id?(await deps.db.query('SELECT numeric_id FROM payments WHERE id=$1',[id])).rows[0]?.numeric_id:null;
+      const statusCheck=stage==='Проверка статуса' && !!number;
+      const prefix=stage+(number?' · платёж №'+number:'')+' ('+code+'). ';
+      // Include alerts emitted before stable keys were introduced.
+      if(id && (await deps.db.query(`SELECT 1 FROM notifications
+        WHERE target_type='payment' AND target_id=$1 AND role IN ('admin','superadmin')
+          AND title_ru='Сбой оплаты Kaspi' LIMIT 1`,[id])).rows.length)return;
       const hint=code==='ORGANIZATION_MISMATCH'?'Сверьте выбранную организацию.':
         /UNCERTAIN|UNLINKED|MISMATCH/.test(code)?'Сверьте операцию с Kaspi Pay до повторного выставления.':
+        statusCheck && !['KASPI_NOT_CONNECTED','KASPI_AUTH_NOT_FINISHED'].includes(code)?
+          'Не удалось подтвердить статус операции. Сверьте платёж в Kaspi Pay. До сверки не выставляйте повторный счёт.':
         'В разделе «Kaspi кассир» проверьте соединение, права и авторизацию кассира.';
       await deps.notifications.createAdminEvent({event:'new_payment',titleRu:'Сбой оплаты Kaspi',
-        bodyRu:stage+(number?' · платёж №'+number:'')+' ('+code+'). '+hint,
-        ...(number?{targetType:'payment',targetId:id}:{}),
-        dedupeKey:'kaspi-error-'+stage+'-'+code+'-'+Math.floor(Date.now()/300000)});
-    })
+        bodyRu:prefix+hint,
+        ...(id?{targetType:'payment',targetId:id}:{}),
+        dedupeKey:id?'kaspi-failure-'+id:'kaspi-error-'+stage+'-'+code+'-'+Math.floor(Date.now()/300000)});
+    }))
   });
   router.use((req,_res,next)=>{
     if(req.body?.provider==='kaspi_direct')return next(new ApiError(400,'invalid_provider','Недопустимый способ оплаты.'));
