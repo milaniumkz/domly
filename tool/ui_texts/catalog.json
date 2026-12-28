@@ -5429,13 +5429,6 @@
     ]
   },
   {
-    "key": "t_72589474e14aad65",
-    "source": "Касса Kaspi временно недоступна. Выберите онлайн-платёж.",
-    "locations": [
-      "lib/screens/common/kaspi_invoice_request_dialog.dart"
-    ]
-  },
-  {
     "key": "t_897ac79bef629d46",
     "source": "Каталог доп. услуг пока пуст.",
     "locations": [
@@ -8274,6 +8267,13 @@
     "source": "Оплата",
     "locations": [
       "lib/services/firestore_data_service.dart"
+    ]
+  },
+  {
+    "key": "t_1e50b5e61d180214",
+    "source": "Оплата временно недоступна.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
