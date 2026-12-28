@@ -10,8 +10,8 @@ test('Cashier, owned payments, link, invoice, retries and bank checks',async t=>
  t.after(()=>pg.close());
  const tx=new AsyncLocalStorage();
  const db={query:(...args)=>(tx.getStore()||pg).query(...args),atomic:fn=>pg.transaction(c=>tx.run(c,fn))};
- await pg.exec(`CREATE TYPE payment_provider AS ENUM('kaspi','bcc');
- CREATE TABLE payments(id uuid primary key,customer_id uuid,status text,amount numeric,provider payment_provider,invoice_phone text,invoice_requested_at timestamptz,updated_at timestamptz,applied_at timestamptz,payload jsonb default '{}');
+ await pg.exec(`CREATE TYPE payment_provider AS ENUM('kaspi','bcc','manual');
+ CREATE TABLE payments(id uuid primary key,external_id text,paid_at timestamptz,customer_id uuid,status text,amount numeric,provider payment_provider,invoice_phone text,invoice_requested_at timestamptz,updated_at timestamptz,applied_at timestamptz,payload jsonb default '{}');
  CREATE TABLE moon_ai_outbox(payment_id uuid,kind text);
  CREATE TABLE app_users(id uuid,store_review_only boolean,role text,phone text,is_phone_verified boolean,deleted_at timestamptz);`+readFileSync('sql/schema.sql','utf8').split('-- Separate channel.').pop().split('\n').slice(1).join('\n'));
  const owner=randomUUID(),admin=randomUUID();
@@ -42,15 +42,26 @@ test('Cashier, owned payments, link, invoice, retries and bank checks',async t=>
  assert.equal(await web.active(owner),false);
  await web.admin('configure',{audience:'web'},admin);
  assert.equal(await web.ready(),true);
- const id=await add();
+ const manual=async()=>{
+   const id=await add();
+   await pg.query("UPDATE payments SET provider='manual',payload=jsonb_build_object('kind','package_purchase') WHERE id=$1",[id]);
+   return id;
+ };
+ for(const changed of ["status='cancelled'","status='paid'","external_id='linked'","invoice_requested_at=now()","payload='{}'"]){
+   const blocked=await manual();
+   await pg.query('UPDATE payments SET '+changed+' WHERE id=$1',[blocked]);
+   await assert.rejects(web.prepare(blocked,owner,'link'),{code:'kaspi_conflict'});
+ }
+ const id=await manual();
  await assert.rejects(web.prepare(id,randomUUID(),'link'));
  await web.prepare(id,owner,'link');
  await assert.rejects(web.operate(id,randomUUID()));
+ await assert.rejects(web.prepare(id,owner,'remote',phone),{code:'kaspi_conflict'});
  const results=await Promise.all([web.operate(id,owner),web.operate(id,owner)]);
  assert.equal(links,1);assert.equal(results[0].paymentUrl,results[1].paymentUrl);
  amount=501;await assert.rejects(web.operate(id,owner,true));amount=500;
  assert.equal((await web.operate(id,owner,true)).bankState,'paid');
- const remote=await add();
+ const remote=await manual();
  await assert.rejects(web.prepare(remote,owner,'remote','abc'));
  await web.prepare(remote,owner,'remote',phone);
  await web.operate(remote,owner);await web.operate(remote,owner);
