@@ -1,125 +1,148 @@
-"""Print only allowlisted, hourly server observations. Runs on the VPS via stdin."""
+"""One-time bounded read-only aggregates. Never emit log text or identifiers."""
 from collections import Counter
-from datetime import datetime, timedelta, timezone
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
+from datetime import datetime,timedelta,timezone
+import http.client, ipaddress, json, os, re, subprocess, sys
+UTC=timezone.utc
+WINS=tuple((s,datetime.fromisoformat(a+'+00:00'),datetime.fromisoformat(b+'+00:00')) for s,a,b in (
+ ('postgres','2026-12-27T09:00:00','2026-12-27T10:00:00'),
+ ('minio','2026-12-27T10:00:00','2026-12-27T11:00:00'),
+ ('minio','2026-12-28T01:00:00','2026-12-28T02:00:00')))
+SERVICE=('postgres','minio','api','worker')
+ERROR=re.compile(r'\b(error|exception|traceback|failed|fatal|panic)\b',re.I)
+TIMEOUT=re.compile(r'\b(timeout|timed out|etimedout)\b',re.I)
+HTTP_STATUS=re.compile(r'\b(?:status(?:Code|_code)?)[\s"\':=]+(4\d\d|5\d\d)\b',re.I)
+GOOD_STATUS=re.compile(r'\b(?:status(?:Code|_code)?)[\s"\':=]+(2\d\d)\b',re.I)
+PG_SEVERITY=re.compile(r'^(?:\d{4}-\d\d-\d\d\s+\d\d:\d\d:\d\d(?:\.\d+)?\s+(?:UTC|GMT|[+-]\d{2}(?::?\d{2})?)\s+(?:\[\d+\]\s+)?)?(ERROR|FATAL|PANIC):\s*(.*)$',re.I)
+STATES={'23':'CONSTRAINT','40':'TRANSACTION_CONFLICT','08':'CONNECTION','53':'RESOURCE','54':'RESOURCE','55':'LOCK','28':'AUTH','42':'QUERY_OR_ACCESS','57':'OPERATOR_OR_TIMEOUT','XX':'INTERNAL','22':'DATA_FORMAT'}
+PG_RULES=(('UNIQUE_CONSTRAINT',r'^duplicate key value violates unique constraint'),('FK_CONSTRAINT',r'^(?:insert or update|update or delete) on table .*violates foreign key constraint'),('NOT_NULL',r'^null value in column .* violates not-null constraint'),('CHECK_CONSTRAINT',r'^new row for relation .* violates check constraint'),('DEADLOCK',r'^deadlock detected'),('SERIALIZATION',r'^could not serialize access'),('LOCK',r'^(?:canceling statement due to lock timeout|could not obtain lock)'),('AUTH',r'^(?:password authentication failed|no pg_hba.conf entry|role .* does not exist)'),('QUERY_OR_ACCESS',r'^(?:permission denied|relation .* does not exist|column .* does not exist|syntax error)'),('DATA_FORMAT',r'^(?:invalid input syntax|value too long|numeric field overflow)'),('RESOURCE',r'^(?:could not extend file|no space left|out of memory|remaining connection slots|too many clients)'),('CONNECTION',r'^(?:could not receive data from client|connection .* lost|terminating connection due to administrator command)'),('OPERATOR_OR_TIMEOUT',r'^canceling statement due to statement timeout'))
+MINIO_RULES=(('NO_SUCH_OBJECT',r'^(?:NoSuchKey\b|NoSuchObject\b|The specified key does not exist\b|Object not found\b)'),('NO_SUCH_BUCKET',r'^(?:NoSuchBucket\b|The specified bucket does not exist\b|Bucket not found\b)'),('ACCESS_DENIED',r'^(?:AccessDenied\b|Access Denied\b|SignatureDoesNotMatch\b|InvalidAccessKeyId\b)'),('NETWORK',r'^(?:connection refused\b|connection reset\b|dial tcp\b|read tcp\b|write tcp\b|i/o timeout\b|context deadline exceeded\b|net/http:.*timeout)'),('RESOURCE',r'^(?:disk full\b|no space left\b|StorageFull\b|insufficient storage\b)'),('QUORUM',r'^(?:InsufficientReadQuorum\b|InsufficientWriteQuorum\b|Read quorum\b|Write quorum\b)'),('BACKEND_UNAVAILABLE',r'^(?:ServiceUnavailable\b|SlowDown\b|InternalError\b|server not initialized\b|drive not found\b)'),('REQUEST_ABORTED',r'^(?:context canceled\b|unexpected EOF\b|request canceled\b)'))
+STATUS_CODES={'RUNNING','STOPPED','STATE_UNAVAILABLE','READY','NOT_READY','READINESS_UNAVAILABLE','LOG_READ_OK','LOG_UNAVAILABLE','LOG_TRUNCATED','SKIP_SCOPE','CHECK_FAILED','ROWS_SCANNED','KEYWORD_ERROR_LINE','SEVERITY_ERROR_LINE','STRUCTURED_ERROR_LINE','KEYWORD_UNCLASSIFIED','UNKNOWN','HTTP_2XX','HTTP_4XX','HTTP_5XX','TIMEOUT','APP_GENERIC_ERROR','HISTORICAL_READY','TARGET_LINE_COUNT'} | set(STATES.values()) | {k for k,_ in PG_RULES+MINIO_RULES}
 
-PRODUCTION = ('api', 'worker', 'postgres', 'redis', 'minio', 'nginx', 'backup')
-LAB = {'lab': ['domly-ai-lab'], 'catalog': ['domly-ai-lab-catalog-20261215-guides']}
-TOPICS = {
-    'catalog': re.compile(r'catalog|pricing|package.?price', re.I),
-    'promotions': re.compile(r'promotion|campaign', re.I),
-    'bot': re.compile(r'whatsapp|moon.?ai|(?:^|\W)bot(?:\W|$)|llama|inference', re.I),
-    'voice': re.compile(r'whisper|transcri|speech|audio|voice|(?:^|\W)asr(?:\W|$)', re.I),
-}
-HTTP_STATUS = re.compile(r'\b(?:status(?:Code|_code)?)[\s"\':=]+(4\d\d|5\d\d)\b', re.I)
-ERROR = re.compile(r'\b(error|exception|traceback|failed|fatal|panic)\b', re.I)
-TIMEOUT = re.compile(r'\b(timeout|timed out|etimedout)\b', re.I)
-TIMESTAMP = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d')
+def iso(x):return x.isoformat()
+def split(line):
+ t,sep,body=line.partition(' ')
+ if not sep:return None,''
+ try:
+  dt=datetime.fromisoformat(t.replace('Z','+00:00'))
+  return (dt.astimezone(UTC),body) if dt.tzinfo else (None,'')
+ except (ValueError,OverflowError):return None,''
 
+def known(s,rules):
+ for key,p in rules:
+  if re.search(p,s,re.I):return key
+ return 'UNKNOWN'
 
-def classify(line, start, end, scope, service, counts):
-    timestamp, sep, body = line.partition(' ')
-    if not sep or not TIMESTAMP.match(timestamp):
-        return
+def pg(body):
+ m=PG_SEVERITY.match(body)
+ if not m:return None
+ payload=m.group(2)
+ # SQLSTATE when explicit verbose format or labeled code appears; never emit the code itself.
+ state=re.match(r'^([0-9A-Z]{5}):\s',payload)
+ if state:
+  return STATES.get(state[1][:2],'UNKNOWN')
+ return known(payload,PG_RULES)
+
+def minio(body):
+ m=re.match(r'^\s*(?:ERROR|Error):\s*(.*)$',body,re.I)
+ if m:return known(m[1],MINIO_RULES)
+ # MinIO logger may use a JSON event. Never emit fields other than enum label.
+ if body.lstrip().startswith('{'):
+  try:
+   event=json.loads(body)
+   if type(event) is dict and str(event.get('level','')).lower() in {'error','fatal','panic'}:
+    value=event.get('error',event.get('message',event.get('msg','')))
+    if type(value) is str:return known(value,MINIO_RULES)
+    if type(value) is dict and type(value.get('code')) is str:return known(value['code'],MINIO_RULES)
+    return 'UNKNOWN'
+  except (ValueError,TypeError):pass
+ return None
+
+def classify(service,line,start,end,counts,storage):
+ stamp,body=split(line)
+ if stamp is None or not start<=stamp<end:return
+ m=stamp.replace(second=0,microsecond=0)
+ counts[iso(start),'ROWS_SCANNED',service]+=1
+ if storage:
+  # Reproduce original generic classification, then discriminate actual severity/event lines.
+  keyword=bool(ERROR.search(body) and not TIMEOUT.search(body) and not HTTP_STATUS.search(body))
+  if keyword:counts[iso(m),'KEYWORD_ERROR_LINE',service]+=1
+  classification=pg(body) if service=='postgres' else minio(body)
+  if classification is not None:
+   marker='SEVERITY_ERROR_LINE' if service=='postgres' else 'STRUCTURED_ERROR_LINE'
+   counts[iso(m),marker,service]+=1
+   counts[iso(m),classification,service]+=1
+  elif keyword:counts[iso(m),'KEYWORD_UNCLASSIFIED',service]+=1
+  if service=='postgres' and re.search(r'\bLOG:\s+database system is ready to accept connections\s*$',body,re.I):
+   counts[iso(m),'HISTORICAL_READY',service]+=1
+ else:
+  if TIMEOUT.search(body):c='TIMEOUT'
+  elif HTTP_STATUS.search(body):c='HTTP_'+HTTP_STATUS.search(body)[1][0]+'XX'
+  elif ERROR.search(body):c='APP_GENERIC_ERROR'
+  elif GOOD_STATUS.search(body):c='HTTP_2XX'
+  else:return
+  counts[iso(m),c,service]+=1
+
+def cmd(args,seconds=8):return subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,errors='replace',timeout=seconds)
+
+def logs(ids,service,start,end,counts,storage):
+ counts.setdefault((iso(start),'ROWS_SCANNED',service),0)
+ for cid in ids:
+  # Only a fixed window, time cap, line cap. stderr separate, raw payload never leaves process.
+  proc=subprocess.Popen(['timeout','20s','docker','logs','--timestamps','--since',iso(start),'--until',iso(end),cid],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')
+  seen=0;truncated=False
+  with proc:
+   for line in proc.stdout:
+    seen+=len(line)
+    if seen>8*1024*1024:
+     truncated=True;proc.kill();break
+    classify(service,line,start,end,counts,storage)
+   proc.stdout.close();rc=proc.wait()
+  counts[iso(start),'LOG_TRUNCATED' if truncated else 'LOG_READ_OK' if rc==0 else 'LOG_UNAVAILABLE',service]+=1
+
+def current(ids,service,counts,now):
+ for cid in ids:
+  r=cmd(['docker','inspect','--type','container','--format','{{.State.Running}}',cid]);s={'true':'RUNNING','false':'STOPPED'}.get(r.stdout.strip(),'STATE_UNAVAILABLE')
+  counts[now,s,service]+=1
+  if service=='postgres':
+   r=cmd(['docker','inspect','--type','container','--format','{{if .State.Health}}{{.State.Health.Status}}{{end}}',cid]);s={'healthy':'READY','unhealthy':'NOT_READY','starting':'NOT_READY'}.get(r.stdout.strip(),'READINESS_UNAVAILABLE')
+   counts[now,s,service]+=1
+  elif service=='minio':
+   r=cmd(['docker','inspect','--type','container','--format','{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}',cid]);ready=False;answered=False
+   for ip in r.stdout.split():
     try:
-        stamp = datetime.fromisoformat(timestamp.strip().replace('Z', '+00:00'))
-        if stamp.tzinfo is None or not start <= stamp < end:
-            return
-    except ValueError:
-        return
-    status = HTTP_STATUS.search(body)
-    if TIMEOUT.search(body):
-        code = 'TIMEOUT'
-    elif status:
-        code = 'HTTP_' + status[1][0] + 'XX'
-    elif ERROR.search(body):
-        code = 'ERROR'
-    else:
-        return
-    topic = next((key for key in ('voice', 'catalog', 'promotions', 'bot') if TOPICS[key].search(body)), None)
-    component = f'{scope}.{topic or service}'
-    hour = stamp.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    counts[hour.isoformat(), code, component] += 1
+     addr=ipaddress.ip_address(ip)
+     if not isinstance(addr,ipaddress.IPv4Address) or not addr.is_private or addr.is_loopback or addr.is_link_local:continue
+     conn=http.client.HTTPConnection(str(addr),9000,timeout=3)
+     try:
+      conn.request('GET','/minio/health/ready');resp=conn.getresponse();answered=True;ready|=resp.status==200
+     finally:conn.close()
+    except (ValueError,OSError,http.client.HTTPException):pass
+   counts[now,'READY' if ready else 'NOT_READY' if answered else 'READINESS_UNAVAILABLE',service]+=1
 
-
-def command(args):
-    return subprocess.run(args, capture_output=True, text=True, errors='replace', timeout=15)
-
-
-def observations(scope, app_dir, start, end):
-    if scope == 'production':
-        services = PRODUCTION
-        docker_prefix = ['docker', 'compose', '--project-directory', app_dir, '-p', 'domly-backend']
-        identifiers = {}
-        for service in services:
-            result = command(docker_prefix + ['ps', '-q', '-a', service])
-            ids = result.stdout.split()
-            identifiers[service] = ids if result.returncode == 0 and all(re.fullmatch(r'[a-f0-9]{12,64}', v) for v in ids) else None
-        disk = app_dir
-    else:
-        identifiers = LAB
-        disk = '/opt/domly-ai-lab'
-    now = end.isoformat()
-    try:
-        yield now, 'DISK_FREE_MIB', f'{scope}.disk', shutil.disk_usage(disk).free // 1048576
-    except OSError:
-        yield now, 'DISK_UNAVAILABLE', f'{scope}.disk', 1
-    caddy_active = False
-    if scope == 'production':
-        try:
-            state = command(['systemctl', 'is-active', 'caddy'])
-            caddy_active = state.returncode == 0 and state.stdout.strip() == 'active'
-            caddy_code = 'RUNNING' if caddy_active else (
-                'STOPPED' if state.stdout.strip() in {'inactive', 'failed'} else 'STATE_UNAVAILABLE'
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            caddy_code = 'STATE_UNAVAILABLE'
-        yield now, caddy_code, 'production.caddy', 1
-    counts = Counter()
-    for service, ids in identifiers.items():
-        component = f'{scope}.{service}'
-        if not ids:
-            code = 'DISCOVERY_UNAVAILABLE' if ids is None else 'CONTAINER_MISSING'
-            if not ids and ids is not None and service == 'nginx' and caddy_active:
-                code = 'STANDBY'
-            yield now, code, component, 1
-            continue
-        for container in ids:
-            state = command(['docker', 'inspect', '--type', 'container', '--format', '{{.State.Running}}', container])
-            code = {'true': 'RUNNING', 'false': 'STOPPED'}.get(state.stdout.strip(), 'STATE_UNAVAILABLE')
-            if service == 'nginx' and caddy_active and code == 'STOPPED':
-                code = 'STANDBY'
-            yield now, code, component, 1
-            # Both Docker streams stay inside the remote process.
-            proc = subprocess.Popen(['timeout', '60s', 'docker', 'logs', '--timestamps', '--since', start.isoformat(),
-                                     '--until', end.isoformat(), container], stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, errors='replace')
-            with proc:
-                for line in proc.stdout:
-                    classify(line, start, end, scope, service, counts)
-                rc = proc.wait()
-            yield now, 'LOG_READ_OK' if rc == 0 else 'LOG_UNAVAILABLE', component, 1
-    for (stamp, code, component), total in sorted(counts.items()):
-        yield stamp, code, component, total
-
-
-def main(scope, path):
-    end = datetime.now(timezone.utc).replace(microsecond=0)
-    try:
-        for timestamp, code, component, count in observations(scope, path, end - timedelta(hours=24), end):
-            print(json.dumps(dict(time=timestamp, code=code, component=component, count=count)), flush=True)
-    except Exception:
-        print(json.dumps(dict(time=end.isoformat(), code='CHECK_FAILED', component=f'{scope}.server', count=1)), flush=True)
-        return 1
-    return 0
-
-
-if __name__ == '__main__':
-    if len(sys.argv) != 3 or sys.argv[1] not in {'production', 'ai-lab'} or not os.path.isabs(sys.argv[2]):
-        sys.exit(2)
-    sys.exit(main(*sys.argv[1:]))
+def main(scope,path):
+ now=iso(datetime.now(UTC).replace(microsecond=0));counts=Counter()
+ def emit(t,c,s,n):print(json.dumps(dict(time=t,code=c,component=f'{scope}.{s}',count=n),separators=(',',':')),flush=True)
+ if scope=='ai-lab':emit(now,'SKIP_SCOPE','server',1);return 0
+ if scope!='production' or not os.path.isabs(path):return 2
+ try:
+  ids={}
+  for service in SERVICE:
+   r=cmd(['docker','compose','--project-directory',path,'-p','domly-backend','ps','-q','-a',service]);vals=r.stdout.split()
+   ids[service]=vals if r.returncode==0 and 1<=len(vals)<=2 and all(re.fullmatch(r'[a-f0-9]{12,64}',v) for v in vals) else []
+   if not ids[service]:counts[now,'STATE_UNAVAILABLE',service]+=1
+   current(ids[service],service,counts,now)
+  for storage,start,end in WINS:
+   if ids[storage]:logs(ids[storage],storage,start,end,counts,True)
+   else:counts[iso(start),'LOG_UNAVAILABLE',storage]+=1
+  # Only historical log windows (plus a short post-window interval) for app-level follow-up; no requests replayed.
+  for service in ('api','worker'):
+   for start,end in [(WINS[0][1],WINS[1][2]+timedelta(minutes=15)),(WINS[2][1],WINS[2][2]+timedelta(minutes=15))]:
+    if ids[service]:logs(ids[service],service,start,end,counts,False)
+    else:counts[iso(start),'LOG_UNAVAILABLE',service]+=1
+  for (t,c,s),n in sorted(counts.items()):emit(t,c,s,n)
+ except Exception:
+  emit(now,'CHECK_FAILED','server',1);return 1
+ return 0
+if __name__=='__main__':
+ if len(sys.argv)!=3:sys.exit(2)
+ sys.exit(main(*sys.argv[1:]))

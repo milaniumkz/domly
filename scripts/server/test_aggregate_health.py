@@ -1,126 +1,69 @@
 from collections import Counter
-from datetime import datetime, timezone
-import json
-import re
-import sys
-import unittest
-from unittest.mock import MagicMock, patch
-from types import SimpleNamespace
+from datetime import datetime,timedelta,timezone
+import io,json,re,sys,unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+from aggregate_health import WINS,SERVICE,STATUS_CODES,classify,pg,minio,main
 
-from aggregate_health import PRODUCTION, TOPICS, classify, observations
+def verified_rows(lines,scope):
+ now=datetime.now(timezone.utc);allowed={'production.'+s for s in SERVICE+('server',)} if scope=='production' else {'ai-lab.server'}
+ historical=[(a,b) for _,a,b in WINS]+[(WINS[0][1],WINS[1][2]+timedelta(minutes=15)),(WINS[2][1],WINS[2][2]+timedelta(minutes=15))]
+ seen=set();num=0
+ for raw in lines:
+  num+=1
+  if num>3000 or len(raw)>500:raise ValueError('report limit')
+  row=json.loads(raw)
+  if type(row) is not dict or set(row)!={'time','code','component','count'} or row['code'] not in STATUS_CODES or row['component'] not in allowed or type(row['count']) is not int or not 0<=row['count']<=10**8 or (row['count']==0 and row['code']!='ROWS_SCANNED') or not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00',row['time']):raise ValueError('invalid report')
+  t=datetime.fromisoformat(row['time']);key=(row['time'],row['code'],row['component'])
+  if key in seen:raise ValueError('duplicate')
+  seen.add(key)
+  if scope=='ai-lab':
+   if row['code']!='SKIP_SCOPE' or row['count']!=1 or num!=1:raise ValueError('scope not skipped')
+  elif row['code']=='SKIP_SCOPE':raise ValueError('production skipped')
+  current={'RUNNING','STOPPED','STATE_UNAVAILABLE','READY','NOT_READY','READINESS_UNAVAILABLE','SKIP_SCOPE','CHECK_FAILED'}
+  if row['code'] in current:
+   if abs((now-t).total_seconds())>600:raise ValueError('stale state')
+  elif not any(a<=t<b for a,b in historical):raise ValueError('not in approved window')
+  yield row
+ if num==0:raise ValueError('empty report')
 
-CODES = {
-    'HTTP_4XX', 'HTTP_5XX', 'TIMEOUT', 'ERROR', 'RUNNING', 'STOPPED',
-    'DISK_FREE_MIB', 'DISK_UNAVAILABLE', 'DISCOVERY_UNAVAILABLE',
-    'CONTAINER_MISSING', 'STATE_UNAVAILABLE', 'LOG_READ_OK', 'LOG_UNAVAILABLE',
-    'CHECK_FAILED', 'STANDBY',
-}
-KEYS = {'time', 'code', 'component', 'count'}
-
-
-def verified_rows(lines, scope):
-    names = ((set(PRODUCTION) | {'caddy'}) if scope == 'production' else {'lab'}) | set(TOPICS) | {'disk', 'server'}
-    allowed = {f'{scope}.{name}' for name in names}
-    for line in lines:
-        row = json.loads(line)
-        if (type(row) is not dict or set(row) != KEYS
-                or row['code'] not in CODES or row['component'] not in allowed
-                or type(row['count']) is not int or not 0 <= row['count'] <= 10**12
-                or not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00', row['time'])):
-            raise ValueError('Invalid report record')
-        datetime.fromisoformat(row['time'])
-        yield row
-
-
-class ReportTests(unittest.TestCase):
-    def test_aggregate_time_window_and_private_fields(self):
-        start = datetime(2026, 12, 15, tzinfo=timezone.utc)
-        end = datetime(2026, 12, 16, tzinfo=timezone.utc)
-        counts = Counter()
-        for line in (
-            '2026-12-15T12:00:01.123456789Z ERROR voice timeout secret=do-not-emit user=client@example.invalid',
-            '2026-12-15T12:59:01Z voice timeout document=private',
-            '2026-12-15T13:00:00Z catalog statusCode=503 phone=70000000000',
-            '2026-12-15T13:15:00Z promotion failed',
-            '2026-12-15T13:30:00Z whatsapp ERROR',
-            '2026-12-14T22:00:00Z voice timeout',
-            '2026-12-16T00:00:00Z voice timeout',
-            'forged data ERROR bot',
-        ):
-            classify(line, start, end, 'ai-lab', 'lab', counts)
-        self.assertEqual(counts, {
-            ('2026-12-15T12:00:00+00:00', 'TIMEOUT', 'ai-lab.voice'): 2,
-            ('2026-12-15T13:00:00+00:00', 'HTTP_5XX', 'ai-lab.catalog'): 1,
-            ('2026-12-15T13:00:00+00:00', 'ERROR', 'ai-lab.promotions'): 1,
-            ('2026-12-15T13:00:00+00:00', 'ERROR', 'ai-lab.bot'): 1,
-        })
-
-    def test_expected_proxy_standby_only_with_positive_caddy_state(self):
-        start = datetime(2026, 12, 15, tzinfo=timezone.utc)
-        end = datetime(2026, 12, 16, tzinfo=timezone.utc)
-        cases = (
-            ('active', 0, 'RUNNING', 'STANDBY'),
-            ('inactive', 3, 'STOPPED', 'CONTAINER_MISSING'),
-            ('unknown', 4, 'STATE_UNAVAILABLE', 'CONTAINER_MISSING'),
-        )
-        for stdout, rc, caddy, nginx in cases:
-            with self.subTest(caddy=stdout):
-                def fake_command(args):
-                    return SimpleNamespace(stdout=stdout, returncode=rc) if args[0] == 'systemctl' else (
-                        SimpleNamespace(stdout='', returncode=0)
-                    )
-                with patch('aggregate_health.command', side_effect=fake_command):
-                    report = list(observations('production', '.', start, end))
-                rows = [dict(time=t, code=c, component=k, count=n) for t,c,k,n in report]
-                self.assertEqual(list(verified_rows(map(json.dumps, rows), 'production')), rows)
-                self.assertIn((end.isoformat(), caddy, 'production.caddy', 1), report)
-                self.assertIn((end.isoformat(), nginx, 'production.nginx', 1), report)
-
-    def test_existing_nginx_container_stop_remains_visible_without_caddy(self):
-        start = datetime(2026, 12, 15, tzinfo=timezone.utc)
-        end = datetime(2026, 12, 16, tzinfo=timezone.utc)
-        for caddy_on, nginx_on, expected in (
-            (True, False, 'STANDBY'), (False, False, 'STOPPED'), (True, True, 'RUNNING'),
-        ):
-            with self.subTest(caddy_on=caddy_on, nginx_on=nginx_on):
-                def fake_command(args):
-                    if args[0] == 'systemctl':
-                        return SimpleNamespace(stdout='active' if caddy_on else 'inactive',
-                                               returncode=0 if caddy_on else 3)
-                    if args[1] == 'inspect':
-                        return SimpleNamespace(stdout='true' if nginx_on else 'false', returncode=0)
-                    return SimpleNamespace(stdout='abcdefabcdef' if args[-1] == 'nginx' else '',
-                                           returncode=0)
-                proc = MagicMock(stdout=[])
-                proc.wait.return_value = 0
-                with patch('aggregate_health.command', side_effect=fake_command), (
-                    patch('aggregate_health.subprocess.Popen', return_value=proc)
-                ):
-                    report = list(observations('production', '.', start, end))
-                self.assertIn((end.isoformat(), expected, 'production.nginx', 1), report)
-                self.assertIn((end.isoformat(), 'LOG_READ_OK', 'production.nginx', 1), report)
-
-    def test_rejects_raw_lines_unknown_values_and_cross_scope(self):
-        row = dict(time='2026-12-15T12:00:00+00:00', code='ERROR', component='ai-lab.bot', count=1)
-        self.assertEqual(list(verified_rows([json.dumps(row)], 'ai-lab')), [row])
-        for changes in ({'raw':'secret'}, {'code':'secret'}, {'component':'production.api'},
-                        {'count':True}, {'time':'secret'}):
-            with self.assertRaises((ValueError, TypeError)):
-                list(verified_rows([json.dumps(row | changes)], 'ai-lab'))
-        with self.assertRaises(ValueError):
-            list(verified_rows(['raw secret'], 'ai-lab'))
-
-
-if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == '--verify':
-        try:
-            rows = list(verified_rows(sys.stdin, sys.argv[2]))
-            if not rows:
-                raise ValueError('Empty report')
-        except Exception:
-            print('Report unavailable or invalid.', file=sys.stderr)
-            sys.exit(1)
-        for row in rows:
-            print(json.dumps(row))
-    else:
-        unittest.main()
+class DiagnosticTests(unittest.TestCase):
+ def test_pg_severity_and_privacy(self):
+  t='2026-12-27T09:05:00Z ';start,end=WINS[0][1:];c=Counter()
+  for body in ('2026-12-27 09:05:00.100 UTC [1] ERROR: duplicate key value violates unique constraint "private_id"','DETAIL: sensitive key data hidden','2026-12-27 09:05:01 UTC [1] ERROR: 40P01: secret text','ordinary LOG failed quote contains user=secret','2026-12-27 09:05:03 UTC [1] LOG: database system is ready to accept connections'):
+   classify('postgres',t+body,start,end,c,True)
+  labels={k[1]:v for k,v in c.items()}
+  self.assertEqual(labels['KEYWORD_ERROR_LINE'],3);self.assertEqual(labels['SEVERITY_ERROR_LINE'],2);self.assertEqual(labels['UNIQUE_CONSTRAINT'],1);self.assertEqual(labels['TRANSACTION_CONFLICT'],1);self.assertEqual(labels['KEYWORD_UNCLASSIFIED'],1);self.assertEqual(labels['HISTORICAL_READY'],1);self.assertNotIn('secret',repr(c))
+  self.assertEqual(pg('ERROR: unexpected synthetic case'),'UNKNOWN')
+ def test_minio_text_json_no_leak_and_boundaries(self):
+  start,end=WINS[1][1:];c=Counter()
+  classify('minio','2026-12-27T10:01:00Z Error: NoSuchKey bucket=private/key=SECRET',start,end,c,True)
+  classify('minio','2026-12-27T10:02:00Z {"level":"error","error":{"code":"AccessDenied","key":"SECRET"}}',start,end,c,True)
+  classify('minio','2026-12-27T10:03:00Z error text in unrelated message SECRET',start,end,c,True)
+  classify('minio','2026-12-27T11:00:00Z Error: NoSuchKey',start,end,c,True)
+  labels=Counter()
+  for k,v in c.items():labels[k[1]]+=v
+  self.assertEqual(labels['ROWS_SCANNED'],3);self.assertEqual(labels['KEYWORD_ERROR_LINE'],3);self.assertEqual(labels['STRUCTURED_ERROR_LINE'],2);self.assertEqual(labels['KEYWORD_UNCLASSIFIED'],1);self.assertEqual(labels['NO_SUCH_OBJECT'],1);self.assertEqual(labels['ACCESS_DENIED'],1);self.assertNotIn('SECRET',repr(c))
+  self.assertEqual(minio('Error: arbitrary SECRET'),'UNKNOWN')
+ def test_http_success_only_if_explicit(self):
+  start,end=WINS[2][1:];c=Counter()
+  for body in ('statusCode=200','successful text without code','statusCode=503','failed exception'):
+   classify('api','2026-12-28T01:05:00Z '+body,start,end,c,False)
+  labels={k[1]:v for k,v in c.items()};self.assertEqual(labels['HTTP_2XX'],1);self.assertEqual(labels['HTTP_5XX'],1);self.assertEqual(labels['APP_GENERIC_ERROR'],1)
+ def test_skip_scope_no_access(self):
+  buf=io.StringIO()
+  with patch('aggregate_health.cmd',side_effect=AssertionError('no read')),redirect_stdout(buf):self.assertEqual(main('ai-lab','/any'),0)
+  rows=list(verified_rows(buf.getvalue().splitlines(),'ai-lab'));self.assertEqual(rows[0]['code'],'SKIP_SCOPE')
+ def test_verifier_fail_closed(self):
+  a={'time':'2026-12-27T09:00:00+00:00','code':'KEYWORD_ERROR_LINE','component':'production.postgres','count':2}
+  self.assertEqual(list(verified_rows([json.dumps(a)],'production')),[a])
+  for changes in ({'raw':'secret'},{'component':'production.private'},{'code':'secret'},{'count':True},{'time':'2026-12-26T00:00:00+00:00'}):
+   with self.assertRaises(ValueError):list(verified_rows([json.dumps(dict(a,**changes))],'production'))
+  with self.assertRaises(ValueError):list(verified_rows([json.dumps(a),json.dumps(a)],'production'))
+  with self.assertRaises(ValueError):list(verified_rows([json.dumps(a)],'ai-lab'))
+if __name__=='__main__':
+ if len(sys.argv)==3 and sys.argv[1]=='--verify':
+  try:rows=list(verified_rows(sys.stdin,sys.argv[2]))
+  except Exception:print('Report unavailable or invalid.',file=sys.stderr);sys.exit(1)
+  for row in rows:print(json.dumps(row))
+ else:unittest.main()
