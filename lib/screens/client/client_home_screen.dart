@@ -1,3 +1,4 @@
+import '../../services/support_whatsapp.dart';
 import '../../quality/quality.dart';
 import 'gift_certificates_screen.dart';
 import '../../utils/cleaning_start.dart';
@@ -2058,7 +2059,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                   DomlyPrimaryButton(
                                     label: 'Связаться с техподдержкой'.tr(),
                                     icon: Icons.chat_outlined,
-                                    onPressed: () => _openSupportWhatsApp(context),
+                                    onPressed: () => openSupportWhatsApp(context),
                                   ),
                                   GiftEntryButton(available: _giftAvailable),
                                   const SizedBox(height: 12),
@@ -2074,21 +2075,6 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
                                   const SizedBox(height: 12),
                                   const _CompanyPromotionsSection(),
                                 ])))))));
-  }
-
-  Future<void> _openSupportWhatsApp(BuildContext context) async {
-    final uri = Uri.https('wa.me', '/77011120695');
-    var opened = false;
-    try {
-      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      opened = false;
-    }
-    if (!opened && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Не удалось открыть ссылку. Попробуйте позже.'.tr()),
-      ));
-    }
   }
 
   Widget _cleaningStartPrompt(Map<String, dynamic> order) {

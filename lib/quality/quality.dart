@@ -1,3 +1,4 @@
+import '../services/support_whatsapp.dart';
 import '../localization/translation_controller.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -374,6 +375,18 @@ class _GateState extends State<QualityGate> {
   Widget build(BuildContext context) => widget.child;
 }
 
+// Material chips impose a single line even when Text.softWrap is true.
+class _ReviewLabel extends StatelessWidget {
+  const _ReviewLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => DefaultTextStyle(
+        style: DefaultTextStyle.of(context).style,
+        child: Text(text),
+      );
+}
+
 class QualityForm extends StatefulWidget {
   const QualityForm(
       {super.key, required this.order, required this.config, this.api});
@@ -387,7 +400,7 @@ class _FormState extends State<QualityForm> {
   int score = 0;
   final tags = <String>{};
   final feedback = <String, dynamic>{};
-  bool busy = false, issue = false, late = false;
+  bool busy = false, late = false;
   String note = '';
   String? error;
   bool get pro => widget.order['kind'] == 'client_rating';
@@ -457,7 +470,7 @@ class _FormState extends State<QualityForm> {
                     children: [
                       if (pro)
                         Text('Отзыв увидят только сотрудники DOMLY.'.tr()),
-                      if (!fixing && !pro)
+                      if (review && !pro)
                         Align(
                             alignment: Alignment.centerRight,
                             child: TextButton(
@@ -502,7 +515,7 @@ class _FormState extends State<QualityForm> {
                                 .where((e) => e.isNotEmpty)
                                 .toSet())
                               FilterChip(
-                                  label: Text(t, softWrap: true),
+                                  label: _ReviewLabel(t),
                                   selected: tags.contains(t),
                                   onSelected: (v) => setState(() {
                                         if (v) {
@@ -529,7 +542,7 @@ class _FormState extends State<QualityForm> {
                                     'conditional': 'При определённых условиях'
                                 }.entries)
                                   ChoiceChip(
-                                      label: Text(opt.value.tr()),
+                                      label: _ReviewLabel(opt.value.tr()),
                                       selected: feedback[key] == opt.key,
                                       onSelected: (v) => setState(() {
                                             if (v) {
@@ -584,7 +597,7 @@ class _FormState extends State<QualityForm> {
                                           })
                                     .entries)
                                   ChoiceChip(
-                                      label: Text(opt.value.tr()),
+                                      label: _ReviewLabel(opt.value.tr()),
                                       selected: feedback[key] == opt.key,
                                       onSelected: (v) => setState(() {
                                             if (v) {
@@ -600,7 +613,7 @@ class _FormState extends State<QualityForm> {
                       ] else ...[
                         if (p['kind'] == 'fixed' || fixing)
                           Text(p['details']['note'] ?? ''),
-                        if (!fixing && !issue) ...[
+                        if (!fixing) ...[
                           if (p['scope'] is Map) ...[
                             ExpansionTile(
                                 title: Text('Что входит в уборку'.tr()),
@@ -629,23 +642,22 @@ class _FormState extends State<QualityForm> {
                                           color: Color(0xff694618))))),
                           action('accepted', 'Претензий не имею', true),
                           OutlinedButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => setState(() => issue = true),
-                              child: Text('Есть замечания'.tr())),
+                            onPressed: busy
+                                ? null
+                                : () => openSupportWhatsApp(context),
+                            child: Text('Связаться с отделом качества'.tr(),
+                                textAlign: TextAlign.center),
+                          ),
                         ]
                       ],
-                      if (review || issue || fixing) ...[
+                      if (review || fixing) ...[
                         TextField(
                             maxLines: 3,
                             maxLength: 2000,
                             onChanged: (v) => setState(() => note = v),
                             decoration: InputDecoration(
-                                hintText: review
-                                    ? 'Комментарий'
-                                    : fixing
-                                        ? 'Что исправили?'
-                                        : 'Где и что нужно исправить?')),
+                                hintText:
+                                    review ? 'Комментарий' : 'Что исправили?')),
                         if (pro && score > 0 && score <= 2)
                           Text('Комментарий обязателен при 1–2 звёздах'.tr()),
                         if (review)
@@ -655,21 +667,8 @@ class _FormState extends State<QualityForm> {
                               score > 0 &&
                                   (!pro || score > 2 || note.trim().isNotEmpty))
                         else
-                          action(
-                              fixing ? 'fixed' : 'issue',
-                              fixing
-                                  ? 'Передать на проверку'
-                                  : 'Сообщить о недочётах',
+                          action('fixed', 'Передать на проверку',
                               note.trim().isNotEmpty),
-                        if (issue)
-                          TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => setState(() {
-                                        issue = false;
-                                        note = '';
-                                      }),
-                              child: Text('Назад'.tr()))
                       ],
                       if (pro)
                         TextButton(
@@ -685,11 +684,12 @@ class _FormState extends State<QualityForm> {
                             child: Text('Исправить позже'.tr())),
                       if (error != null) ...[
                         Text(error!),
-                        TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => Navigator.pop(context, true),
-                            child: Text('Обновить статус'.tr()))
+                        if (review || fixing)
+                          TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => Navigator.pop(context, true),
+                              child: Text('Обновить статус'.tr()))
                       ]
                     ]))));
   }
