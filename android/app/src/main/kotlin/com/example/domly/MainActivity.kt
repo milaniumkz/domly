@@ -41,6 +41,26 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Both plugin files are private to this application process. Android
+        // guarantees a synchronous commit waits for earlier asynchronous
+        // apply() writes on the same SharedPreferences instance.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "domly/session_storage")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "flush") {
+                    result.notImplemented()
+                } else {
+                    Thread {
+                        val persisted = runCatching {
+                            val credentials = applicationContext.getSharedPreferences(
+                                "FlutterSecureStorage", Context.MODE_PRIVATE).edit().commit()
+                            val marker = applicationContext.getSharedPreferences(
+                                "FlutterSharedPreferences", Context.MODE_PRIVATE).edit().commit()
+                            credentials && marker
+                        }.getOrDefault(false)
+                        runOnUiThread { result.success(persisted) }
+                    }.start()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "domly/measurement")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

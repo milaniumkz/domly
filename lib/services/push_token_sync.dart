@@ -31,7 +31,8 @@ void pushRegistrationDispatcher() {
     try {
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp(
-            options: DefaultFirebaseOptions.forFlavor(flavor));
+          options: DefaultFirebaseOptions.forFlavor(flavor),
+        );
       }
       return await syncPushRegistration(flavor: flavor);
     } catch (_) {
@@ -50,17 +51,21 @@ Future<bool> syncPushRegistration({
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   final store = SessionStore(
-      surface: flavor == AppFlavor.pro
-          ? SessionSurface.pro
-          : SessionSurface.customer);
+    surface:
+        flavor == AppFlavor.pro ? SessionSurface.pro : SessionSurface.customer,
+  );
+  if (!await flushSessionRevocations(store, client: client)) return false;
   final installationId =
       await (installationSource?.call() ?? currentPushInstallationId());
-  if (!await flushPushRevocation(store,
-      client: client, installationId: installationId)) return false;
+  if (!await flushPushRevocation(
+    store,
+    client: client,
+    installationId: installationId,
+  )) return false;
   await prefs.reload();
   String? read(String key) => prefs.getString(store.storageKey(key));
   final userId = read('domly_backend_user_id');
-  final refresh = read('domly_backend_refresh_token');
+  final refresh = await store.refreshTokenForPush();
   final expectedRole = flavor == AppFlavor.pro ? 'cleaner' : 'customer';
   if (read('domly_backend_user_role') != expectedRole) return true;
   if (userId == null) return true;
@@ -97,7 +102,7 @@ Future<bool> syncPushRegistration({
   if (token == null || token.isEmpty) return false;
   await prefs.reload();
   if (read('domly_backend_user_id') != userId ||
-      read('domly_backend_refresh_token') != refresh) {
+      await store.refreshTokenForPush() != refresh) {
     return false;
   }
   final transport = client ?? http.Client();
@@ -116,7 +121,7 @@ Future<bool> syncPushRegistration({
               'refreshToken': refresh,
             'token': token,
             'platform':
-                defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'
+                defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
           }),
         )
         .timeout(const Duration(seconds: 20));
@@ -128,8 +133,11 @@ Future<bool> syncPushRegistration({
         final decoded = jsonDecode(response.body);
         if (decoded is Map && decoded['data'] is Map) {
           await savePushGrant(
-              Map<String, dynamic>.from(decoded['data']), store, userId,
-              installationId: installationId);
+            Map<String, dynamic>.from(decoded['data']),
+            store,
+            userId,
+            installationId: installationId,
+          );
         }
       } catch (_) {}
     }
@@ -153,11 +161,14 @@ class PushTokenSync with WidgetsBindingObserver {
     if (kIsWeb || _flavor != null || Firebase.apps.isEmpty) return;
     _flavor = flavor;
     WidgetsBinding.instance.addObserver(this);
-    FirebaseMessaging.instance.onTokenRefresh
-        .listen((_) => sync(), onError: (Object _) => unawaited(sync()));
-    Connectivity()
-        .onConnectivityChanged
-        .listen((_) => sync(), onError: (Object _) {});
+    FirebaseMessaging.instance.onTokenRefresh.listen(
+      (_) => sync(),
+      onError: (Object _) => unawaited(sync()),
+    );
+    Connectivity().onConnectivityChanged.listen(
+          (_) => sync(),
+          onError: (Object _) {},
+        );
     unawaited(_schedule());
     unawaited(sync());
   }
@@ -170,15 +181,19 @@ class PushTokenSync with WidgetsBindingObserver {
     try {
       await Workmanager().initialize(pushRegistrationDispatcher);
       await Workmanager().registerPeriodicTask(
-          pushRegistrationTask, pushRegistrationTask,
-          frequency: const Duration(hours: 6),
-          existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
-          constraints: Constraints(networkType: NetworkType.connected),
-          inputData: {'flavor': _flavor!.name});
+        pushRegistrationTask,
+        pushRegistrationTask,
+        frequency: const Duration(hours: 6),
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+        constraints: Constraints(networkType: NetworkType.connected),
+        inputData: {'flavor': _flavor!.name},
+      );
       _scheduled = true;
     } catch (_) {
       AppLogger.w(
-          'PUSH', 'Background registration scheduling will retry on resume');
+        'PUSH',
+        'Background registration scheduling will retry on resume',
+      );
     } finally {
       done.complete();
       _scheduling = null;

@@ -138,10 +138,11 @@ export const openApiSpec = {
     '/auth/refresh': {
       post: {
         summary: 'Обновить access/refresh токены',
-        requestBody: jsonBody({ refreshToken: '...' }),
+        requestBody: jsonBody({ refreshToken: '...', persistentSession: true, rotationRequestId: '43-character-random-base64url' }),
         responses: okError(),
       },
     },
+    '/auth/session/revoke': { post: { summary: 'Отозвать одну сессию по отдельному доказательству выхода (не даёт права входа)', requestBody: jsonBody({userId:'uuid',sessionFamilyId:'uuid',sessionRevocationToken:'revoke-only-proof'}),responses:okError() } },
     '/auth/logout': {
       post: {
         ...secured('Выйти из аккаунта, отозвать refresh-сессию и отключить FCM token'),

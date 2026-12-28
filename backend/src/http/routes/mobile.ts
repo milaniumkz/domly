@@ -24,6 +24,7 @@ export function mobileRouter(db: Database,notifications?:NotificationService) {
       }
       const {user, account: row} = identity;
       if (!row || row.deleted_at) throw new ApiError(401, 'unauthorized', 'Аккаунт удалён.');
+      if(user.sessionFamilyId&&(row.active_session!==true||row.status==='blocked'||row.role!==user.role||Number(row.auth_version)!==Number(user.authVersion??0)))throw new ApiError(401,'unauthorized','Сессия завершена.');
       req.user = user;
     }
     next();
