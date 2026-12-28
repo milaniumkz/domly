@@ -655,14 +655,30 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
   );
 }
 
-Future<bool> showKaspiWaiting(BuildContext context,Map result) async {
+Future<bool> showKaspiBatch(BuildContext context,Iterable<Map> results)async{
+  final invoices=results.where((r)=>r['kaspiWebId']!=null).toList();
+  if(!kIsWeb||invoices.isEmpty)return false;
+  final nav=Navigator.of(context,rootNavigator:true);
+  for(final r in invoices){
+    if(!context.mounted)return true;
+    final paid=await showDialog<bool>(context:context,barrierDismissible:false,builder:(_)=>_KaspiWaiting(r));
+    if(paid!=true)return true;
+  }
+  if(nav.mounted){
+    BackendApiService.instance.dataRevision.value++;
+    nav.pushNamedAndRemoveUntil('/client/home',(_)=>false);
+  }
+  return true;
+}
+
+Future<bool> showKaspiWaiting(BuildContext context,Map result,{String destination='/client/home'}) async {
   if(!kIsWeb || result['kaspiWebId']==null)return false;
   final nav=Navigator.of(context,rootNavigator:true);
   final paid=await showDialog<bool>(context:context,barrierDismissible:false,
     builder:(_)=>_KaspiWaiting(result));
   if(paid==true && nav.mounted){
     BackendApiService.instance.dataRevision.value++;
-    nav.pushNamedAndRemoveUntil('/client/home',(_)=>false);
+    nav.pushNamedAndRemoveUntil(destination,(_)=>false);
   }
   return true;
 }
@@ -674,7 +690,7 @@ class _KaspiWaiting extends StatefulWidget{
   State<_KaspiWaiting> createState()=>_KaspiWaitingState();
 }
 
-class _KaspiWaitingState extends State<_KaspiWaiting>{
+class _KaspiWaitingState extends State<_KaspiWaiting> with WidgetsBindingObserver{
   final api=BackendApiService.instance;
   Timer? timer;
   late bool remote;
@@ -686,12 +702,13 @@ class _KaspiWaitingState extends State<_KaspiWaiting>{
   @override
   void initState(){
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     remote=widget.result['webMode']=='remote';
     status=widget.result['bankState']?.toString()??'unknown';
     WidgetsBinding.instance.addPostFrameCallback((_){
       if(!mounted)return;
       if(!remote)openLink();
-      timer=Timer.periodic(const Duration(seconds:5),(_)=>poll());
+      timer=Timer.periodic(const Duration(seconds:2),(_)=>poll());
       poll();
     });
   }
@@ -733,7 +750,7 @@ class _KaspiWaitingState extends State<_KaspiWaiting>{
         issue=null;
       });
       timer?.cancel();
-      timer=Timer.periodic(const Duration(seconds:5),(_)=>poll());
+      timer=Timer.periodic(const Duration(seconds:2),(_)=>poll());
     }catch(e){
       if(mounted)setState(()=>issue=e.toString());
     }finally{
@@ -741,7 +758,11 @@ class _KaspiWaitingState extends State<_KaspiWaiting>{
     }
   }
   @override
-  void dispose(){timer?.cancel();super.dispose();}
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed)poll();
+  }
+  @override
+  void dispose(){WidgetsBinding.instance.removeObserver(this);timer?.cancel();super.dispose();}
   @override
   Widget build(BuildContext context)=>AlertDialog(
     scrollable:true,
