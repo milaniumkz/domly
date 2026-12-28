@@ -1,7 +1,7 @@
 """Read-only metadata/checksum eligibility; output fixed categories, never paths."""
 import datetime,json,os,re,stat,hashlib,subprocess,sys,time
 from pathlib import Path
-CODES={'SKIP_SCOPE','RELEASE_COUNT','RELEASE_REFERENCED','RELEASE_NO_KNOWN_REF','REFERENCE_CHECK_INCOMPLETE','DEPLOY_BACKUP_COUNT','DEPLOY_BACKUP_DB_PRESENT','DEPLOY_BACKUP_NO_MANIFEST','SCHEDULED_RETENTION_DAYS','MANIFEST_RECORDS','SCHEDULED_PAIR_PRESENT','SCHEDULED_PAIR_MISSING','SCHEDULED_PAIR_IN_RETENTION','SCHEDULED_PAIR_OUTSIDE_RETENTION','LATEST_PAIR_SHA_MATCH','LATEST_PAIR_SHA_MISMATCH','LATEST_PAIR_SHA_UNVERIFIED','RESTORE_UNVERIFIED','ELIGIBLE_DELETE','CHECK_FAILED'}
+CODES={'SKIP_SCOPE','RELEASE_COUNT','RELEASE_REFERENCED','RELEASE_NO_KNOWN_REF','REFERENCE_CHECK_INCOMPLETE','DEPLOY_BACKUP_COUNT','DEPLOY_BACKUP_DB_PRESENT','DEPLOY_BACKUP_NO_MANIFEST','SCHEDULED_RETENTION_DAYS','MANIFEST_RECORDS','SCHEDULED_PAIR_PRESENT','SCHEDULED_PAIR_MISSING','SCHEDULED_PAIR_IN_RETENTION','SCHEDULED_PAIR_OUTSIDE_RETENTION','LATEST_PAIR_SHA_MATCH','LATEST_PAIR_SHA_MISMATCH','LATEST_PAIR_SHA_UNVERIFIED','RESTORE_UNVERIFIED','ELIGIBLE_DELETE','CHECK_FAILED','MISSING_WITHIN_RETENTION','MISSING_OUTSIDE_RETENTION','MISSING_RETENTION_UNKNOWN','LATEST_PAIR_BUDGET_EXCEEDED','LATEST_PAIR_METADATA_MISSING','LATEST_PAIR_BYTES'}
 def read_text(p,limit):
  if p.is_symlink() or not p.is_file() or p.stat().st_size>limit:raise ValueError('unavailable')
  return p.read_text()
@@ -85,16 +85,23 @@ def probe(path):
  now=datetime.datetime.now(datetime.timezone.utc)
  complete=[]
  for row in rows:
+  age=(now-datetime.datetime.strptime(row['createdAt'],'%Y%m%dT%H%M%SZ').replace(tzinfo=datetime.timezone.utc)).days
   p=resolve_backup(scheduled,row.get('postgres',{}),'postgres')
   m=resolve_backup(scheduled,row.get('minio',{}),'minio')
   if not p or not m or row.get('minio',{}).get('enabled') is not True:
-   c['SCHEDULED_PAIR_MISSING']+=1;continue
+   c['SCHEDULED_PAIR_MISSING']+=1
+   c['MISSING_RETENTION_UNKNOWN' if not retention else 'MISSING_WITHIN_RETENTION' if age<=retention else 'MISSING_OUTSIDE_RETENTION']+=1
+   continue
   c['SCHEDULED_PAIR_PRESENT']+=1;complete.append(row)
   if retention:
    age=(now-datetime.datetime.strptime(row['createdAt'],'%Y%m%dT%H%M%SZ').replace(tzinfo=datetime.timezone.utc)).days
    c['SCHEDULED_PAIR_IN_RETENTION' if age<=retention else 'SCHEDULED_PAIR_OUTSIDE_RETENTION']+=1
  if complete:
-  c[check_pair(scheduled,max(complete,key=lambda r:r['createdAt']),deadline=time.monotonic()+25)]=1
+  latest=max(complete,key=lambda r:r['createdAt'])
+  c['LATEST_PAIR_BYTES']=sum(resolve_backup(scheduled,latest[k],k).stat().st_size for k in ('postgres','minio'))
+  if c['LATEST_PAIR_BYTES']>512*1024*1024:c['LATEST_PAIR_BUDGET_EXCEEDED']=1
+  if any(not re.fullmatch(r'[0-9a-f]{64}',str(latest[k].get('sha256',''))) or type(latest[k].get('bytes')) is not int for k in ('postgres','minio')):c['LATEST_PAIR_METADATA_MISSING']=1
+  c[check_pair(scheduled,latest,deadline=time.monotonic()+25)]=1
  else:c['LATEST_PAIR_SHA_UNVERIFIED']=1
  # No restoration is attempted; no proof of external independent copies or rollback policy.
  c['RESTORE_UNVERIFIED']=1;c['ELIGIBLE_DELETE']=0

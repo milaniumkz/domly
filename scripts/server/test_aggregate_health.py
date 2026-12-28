@@ -7,7 +7,7 @@ from aggregate_health import CODES,check_pair,main
 def verify(raw,scope):
  if len(raw)>8192:raise ValueError('size')
  d=json.loads(raw)
- if not isinstance(d,dict) or any(k not in CODES or type(v) is not int or not 0<=v<=1000 for k,v in d.items()):raise ValueError('invalid')
+ if not isinstance(d,dict) or any(k not in CODES or type(v) is not int or not 0<=v<=(10**14 if k=='LATEST_PAIR_BYTES' else 1000) for k,v in d.items()):raise ValueError('invalid')
  if scope=='ai-lab':
   if d!={'SKIP_SCOPE':1}:raise ValueError('scope')
  elif d!={'CHECK_FAILED':1} and (set(d)!=CODES-{'SKIP_SCOPE','CHECK_FAILED'} or d['ELIGIBLE_DELETE']!=0 or d['RESTORE_UNVERIFIED']!=1):raise ValueError('unsafe')
