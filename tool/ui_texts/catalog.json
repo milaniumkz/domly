@@ -5296,6 +5296,7 @@
     "source": "К оплате",
     "locations": [
       "lib/screens/client/package_calendar_screen.dart",
+      "lib/screens/common/kaspi_invoice_request_dialog.dart",
       "lib/ui/customer_home_reference.dart",
       "lib/ui/home_order_actions.dart"
     ]
@@ -8751,13 +8752,6 @@
     ]
   },
   {
-    "key": "t_374c61efb84a4204",
-    "source": "Открыть Kaspi с суммой счёта",
-    "locations": [
-      "lib/screens/common/kaspi_invoice_request_dialog.dart"
-    ]
-  },
-  {
     "key": "t_6be78e8fd50093ba",
     "source": "Открыть видео",
     "locations": [
@@ -10502,6 +10496,13 @@
     "source": "После выбора фото сразу появятся здесь.",
     "locations": [
       "lib/screens/common/complaint_screen.dart"
+    ]
+  },
+  {
+    "key": "t_e253253364ecfc7f",
+    "source": "После выставления счёта не оплачивайте по старой ссылке. Она может оставаться активной.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
@@ -12499,6 +12500,13 @@
     "source": "Стоимость заказа показывается пользователю до перехода к оплате. Оплата считается успешной после подтверждения платежной системой.",
     "locations": [
       "lib/screens/client/payment_terms_screen.dart"
+    ]
+  },
+  {
+    "key": "t_6bef6c43e0cb96e6",
+    "source": "Стоимость пакета: {amount} ₸",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {

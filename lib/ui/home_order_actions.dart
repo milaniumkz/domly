@@ -50,7 +50,7 @@ Future<void> showHomePayment(
         Navigator.pushNamed(context, '/client/online-payment',
             arguments: session);
     } else {
-      final phone = await showKaspiInvoiceRequestDialog(context);
+      final phone = await showKaspiInvoiceRequestDialog(context,total:num.tryParse(payment['amount'].toString())?.round()??amount,switching:payment['provider']=='kaspi_direct');
       if (phone == null || !context.mounted) return;
       await PaymentLinkService.runBlocking(context,
           task: () => FirestoreDataService.instance.submitKaspiInvoiceRequest(

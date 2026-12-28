@@ -75,13 +75,15 @@ function createKaspiService(options = {}) {
           if (amount !== Number(p.amount)) throw new KaspiError('KASPI_PAYMENT_BINDING_MISMATCH');
         }
         bankState = ({ Processed: 'paid', QrTokenCreated: 'pending', Wait: 'pending', QrTokenDiscarded: 'expired', Expired: 'expired', Cancelled: 'cancelled',
-          CancelledByUser: 'cancelled', NotConfirmedByUser: 'cancelled', CancelledByExternalSource: 'cancelled', ProcessingFailed: 'failed', Rejected: 'failed', InsufficientFunds: 'failed', InsufficientFundsError: 'failed', Error: 'failed' })[result.Status] || 'unknown';
+          CancelledByUser: 'cancelled', NotConfirmedByUser: 'cancelled', CancelledByExternalSource: 'cancelled', ProcessingFailed: 'failed', Rejected: 'failed', InsufficientFunds: 'insufficient_funds', InsufficientFundsError: 'insufficient_funds', Error: 'failed' })[result.Status] || 'unknown';
       } catch (error) {
-        await store.withStoreAsync(s => { const current = s.payments.find(x => x.paymentId === p.paymentId); current.kaspiPosBankState = 'unverified'; current.kaspiPosCheckedAt = new Date(now()).toISOString(); });
+        await store.withStoreAsync(s => { const current = s.payments.find(x => x.paymentId === p.paymentId); if(current.kaspiPosBankState !== 'paid' && current.kaspiPosOperationId===p.kaspiPosOperationId) current.kaspiPosBankState = 'unverified'; current.kaspiPosCheckedAt = new Date(now()).toISOString(); });
         throw error;
       }
       await store.withStoreAsync(s => {
         const current = s.payments.find(x => x.paymentId === p.paymentId);
+        if (current.kaspiPosOperationId !== p.kaspiPosOperationId) throw new KaspiError('KASPI_INVOICE_UNLINKED');
+        if (current.kaspiPosBankState === 'paid') bankState='paid';
         current.kaspiPosBankState = bankState; current.kaspiPosCheckedAt = new Date(now()).toISOString();
         if (p.provider === 'kaspi_qr_test' && bankState === 'paid') { current.status = 'success'; current.paidAt ||= current.kaspiPosCheckedAt; }
         if (p.provider === 'kaspi_qr_test' && ['cancelled','failed','expired'].includes(bankState) && current.status !== 'success') current.status = 'failed';
@@ -276,15 +278,16 @@ function createKaspiService(options = {}) {
         await store.withStoreAsync(s => {
           const current = s.payments.find(x => x.paymentId === p.paymentId);
           if (current?.kaspiPosOperationId === p.kaspiPosOperationId) {
-            current.kaspiPosBankState = 'unverified'; current.kaspiPosCheckedAt = new Date(now()).toISOString();
+            if(current.kaspiPosBankState !== 'paid' && current.kaspiPosOperationId===p.kaspiPosOperationId) current.kaspiPosBankState = 'unverified'; current.kaspiPosCheckedAt = new Date(now()).toISOString();
           }
         });
         throw error;
       }
-      const bankState = ({ Processed: 'paid', RemotePaymentCreated: 'pending', RemotePaymentCanceled: 'cancelled', RemotePaymentRejected: 'failed', Expired: 'expired' })[details.Status] || 'unknown';
+      let bankState = ({ Processed: 'paid', RemotePaymentCreated: 'pending', RemotePaymentCanceled: 'cancelled', RemotePaymentRejected: 'failed', Expired: 'expired' })[details.Status] || 'unknown';
       await store.withStoreAsync(s => {
         const current = s.payments.find(x => x.paymentId === p.paymentId);
         if (!current || current.kaspiPosOperationId !== p.kaspiPosOperationId) throw new KaspiError('KASPI_PAYMENT_BINDING_MISMATCH');
+        if (current.kaspiPosBankState === 'paid') bankState='paid';
         current.kaspiPosBankState = bankState; current.kaspiPosCheckedAt = new Date(now()).toISOString();
         audit(s, auth, 'kaspiPosInvoiceChecked', current, { bankState });
       });

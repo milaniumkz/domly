@@ -1111,7 +1111,7 @@ class _PackageSelectionScreenState extends State<PackageSelectionScreen> {
                     true
                 ? DebugSession.value('debug_kaspi_phone')!.trim()
                 : '+77086362153')
-            : await showKaspiInvoiceRequestDialog(context);
+            : await showKaspiInvoiceRequestDialog(context,total:price,gift:paymentSelection.giftApplied);
       }
       if (!mounted ||
           (paymentMethod == DomlyPaymentMethod.kaspi && kaspiPhone == null)) {

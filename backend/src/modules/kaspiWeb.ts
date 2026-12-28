@@ -5,21 +5,23 @@ const {createKaspiService}=require('../../kaspi/kaspi_pos');
 
 const conflict=()=>new ApiError(409,'kaspi_conflict','Проверьте действующий счёт. Повторное выставление заблокировано.');
 export function kaspiWeb(db: Database, options:any={}) {
-  const context=new AsyncLocalStorage<string>();
+  const context=new AsyncLocalStorage<{id:string;previous:boolean}>();
   const store={
     async readStoreAsync(){
-      const id=context.getStore();
-      const payments=id?(await db.query('SELECT state FROM kaspi_web_operations WHERE payment_id=$1',[id])).rows.map(r=>r.state):[];
+      const {id,previous}=context.getStore()||{};
+      const payments=id?(await db.query('SELECT state FROM kaspi_web_operations WHERE payment_id=$1',[id])).rows.map(r=>previous?r.state.previousLink:r.state):[];
       return {payments,auditLogs:[]};
     },
     async withStoreAsync(fn:any){
       return db.atomic(async()=>{
-        const id=context.getStore();
+        const {id,previous}=context.getStore()||{};
         if(id) await db.query('SELECT payment_id FROM kaspi_web_operations WHERE payment_id=$1 FOR UPDATE',[id]);
         const snapshot=await store.readStoreAsync();
         const result=await fn(snapshot);
         if(id && snapshot.payments.length===1)
-          await db.query('UPDATE kaspi_web_operations SET state=$2, updated_at=now() WHERE payment_id=$1',[id,snapshot.payments[0]]);
+          await db.query(previous
+            ? "UPDATE kaspi_web_operations SET state=jsonb_set(state,'{previousLink}',$2::jsonb), updated_at=now() WHERE payment_id=$1"
+            : "UPDATE kaspi_web_operations SET state=$2, updated_at=now() WHERE payment_id=$1",[id,snapshot.payments[0]]);
         for(const event of snapshot.auditLogs) await db.query('INSERT INTO kaspi_web_audit(event) VALUES ($1)',[event]);
         return result;
       });
@@ -72,6 +74,36 @@ export function kaspiWeb(db: Database, options:any={}) {
     if(!await active(user)||!await ready()) throw new ApiError(503,'cashier_unavailable','Касса временно недоступна');
     const link=mode==='link';
     if(!link && (mode!=='remote'||!/^\+?77\d{9}$/.test(phone)))throw new ApiError(400,'bad_phone','Проверьте номер Kaspi');
+    // A checkout reopened on the website may already have a bank link.
+    const existing=await loadPayment(id,user);
+    if(existing){
+      if(existing.provider==='kaspi_manual'){
+        if(!link && existing.kaspiPhone===phone && !existing.kaspiPosAttemptId)
+          return {kaspiWebId:id};
+        throw new ApiError(409,'kaspi_invoice_active','Счёт уже запрошен. Проверьте счета в Kaspi.kz.');
+      }
+      if(!existing.kaspiPosOperationId){
+        if(link && !existing.kaspiPosAttemptId)return {kaspiWebId:id};
+        throw conflict();
+      }
+      const result=await operate(id,user,true);
+      requireUnpaid(result.bankState);
+      if(link && result.bankState==='pending')return {kaspiWebId:id};
+      if(link)throw new ApiError(409,'kaspi_expired','Срок ссылки истёк. Выберите удалённый счёт.');
+      return db.atomic(async()=>{
+        const current=(await db.query(`SELECT o.state FROM payments p JOIN kaspi_web_operations o ON o.payment_id=p.id
+          WHERE p.id=$1 AND p.customer_id=$2 AND p.status='invoice_requested' AND p.provider='kaspi_direct'
+          AND p.paid_at IS NULL AND p.applied_at IS NULL AND p.amount=(o.state->>'amount')::numeric
+          FOR UPDATE OF p,o`,[id,user])).rows[0]?.state;
+        if(!current||current.provider!=='kaspi_qr'||current.kaspiPosOperationId!==existing.kaspiPosOperationId)throw conflict();
+        requireUnpaid(current.kaspiPosBankState);
+        const next={id,paymentId:id,provider:'kaspi_manual',amount:current.amount,status:'pending',kaspiPhone:phone,previousLink:current};
+        await db.query('UPDATE kaspi_web_operations SET state=$2,updated_at=now() WHERE payment_id=$1',[id,next]);
+        await db.query("UPDATE payments SET invoice_phone=$2,updated_at=now() WHERE id=$1",[id,phone]);
+        await db.query('INSERT INTO kaspi_web_audit(event) VALUES($1)',[{action:'linkToRemote',paymentId:id,linkOperation:current.kaspiPosOperationId}]);
+        return {kaspiWebId:id};
+      });
+    }
     return db.atomic(async()=>{
       await db.query("SELECT id FROM payments WHERE id=$1 AND customer_id=$2 FOR UPDATE",[id,user]);
       const p=(await db.query(`UPDATE payments SET provider='kaspi_direct',status='invoice_requested',
@@ -91,15 +123,58 @@ export function kaspiWeb(db: Database, options:any={}) {
     });
   }
   // Called only after checkout commits. Never call the bank inside its transaction.
-  async function operate(id:string,user:string,check=false){
-    const p=(await db.query(`SELECT o.state FROM kaspi_web_operations o JOIN payments p ON p.id=o.payment_id
-      WHERE p.id=$1 AND p.customer_id=$2 AND p.provider='kaspi_direct' AND p.status='invoice_requested'
-      AND p.amount=(o.state->>'amount')::numeric AND p.applied_at IS NULL`,[id,user])).rows[0]?.state;
+  function requireUnpaid(state:string){
+    if(state==='paid')throw new ApiError(409,'kaspi_paid','Kaspi уже подтвердил оплату. Не оплачивайте повторно.');
+    if(!['pending','expired','cancelled','insufficient_funds'].includes(state))
+      throw new ApiError(409,'kaspi_status_unknown','Kaspi не подтвердил статус ссылки. Повторите проверку позже.');
+  }
+  async function loadPayment(id:string,user:string,monitor=false){
+    return (await db.query(`SELECT o.state FROM kaspi_web_operations o JOIN payments p ON p.id=o.payment_id
+      WHERE p.id=$1 AND p.customer_id=$2 AND p.provider='kaspi_direct'
+      AND ($3::boolean OR (p.status='invoice_requested' AND p.applied_at IS NULL AND p.paid_at IS NULL))
+      AND p.amount=(o.state->>'amount')::numeric`,[id,user,monitor])).rows[0]?.state;
+  }
+  async function invoke(id:string,user:string,method:string,previous=false){
+    return unwrap(await context.run({id,previous},()=>service[method]({paymentId:id,confirm:true},actor('domly-web:'+user))));
+  }
+  async function operate(id:string,user:string,check=false,monitor=false){
+    const p=await loadPayment(id,user,monitor);
     if(!p||(!check&&(!await active(user)||!await ready())))throw conflict();
     const qr=p.provider==='kaspi_qr';
+    let linkState=p.previousLink?.kaspiPosBankState;
+    if(p.previousLink){
+      if(!['paid','expired','cancelled'].includes(linkState)){
+        try{linkState=(await invoke(id,user,'checkPaymentLink',true)).bankState;}
+        catch(e){if(!check||!p.kaspiPosOperationId)throw e;linkState='unknown';}
+      }
+      if(!check)requireUnpaid(linkState);
+      if(check && !p.kaspiPosOperationId)return {paymentId:id,bankState:linkState};
+    }
+    if(check && p.kaspiPosBankState==='paid')
+      return {paymentId:id,bankState:'paid',duplicate:linkState==='paid'};
     const action=check?(qr?'checkPaymentLink':'checkInvoice'):(qr?'createPaymentLink':'sendInvoice');
-    const result=unwrap(await context.run(id,()=>service[action]({paymentId:id,confirm:true},actor('domly-web:'+user))));
-    return {paymentId:id,paymentUrl:result.paymentUrl,bankState:result.bankState||'pending'};
+    const result=await invoke(id,user,action);
+    return {paymentId:id,paymentUrl:result.paymentUrl,bankState:linkState==='paid'?'paid':result.bankState||'pending',
+      duplicate:linkState==='paid'&&result.bankState==='paid'};
   }
-  return {admin,ready,active,prepare,operate};
+
+  async function reconcileSwitched(alert:(id:string,number:string)=>Promise<void>){
+    if(!enabled())return;
+    const rows=(await db.query(`SELECT p.id,p.customer_id,p.numeric_id FROM kaspi_web_operations o JOIN payments p ON p.id=o.payment_id
+      WHERE o.state ? 'previousLink' AND p.provider='kaspi_direct' AND p.created_at>now()-interval '48 hours'
+      AND o.state ? 'kaspiPosOperationId' AND NOT (o.state ? 'duplicateAlertAt')
+      AND coalesce(o.state->'previousLink'->>'kaspiPosBankState','') NOT IN ('cancelled','expired')
+      AND coalesce(o.state->>'kaspiPosBankState','') NOT IN ('cancelled','failed')
+      ORDER BY o.updated_at LIMIT 10`)).rows;
+    for(const row of rows){
+      try{
+        const r=await operate(row.id,row.customer_id,true,true);
+        if(r.duplicate){
+          await alert(row.id,row.numeric_id);
+          await db.query("UPDATE kaspi_web_operations SET state=state||jsonb_build_object('duplicateAlertAt',now()) WHERE payment_id=$1",[row.id]);
+        }
+      }catch{console.warn('kaspi_switched_status_pending');}
+    }
+  }
+  return {admin,ready,active,prepare,operate,reconcileSwitched};
 }
