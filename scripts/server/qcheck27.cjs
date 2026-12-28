@@ -12,18 +12,7 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select o.state->>'kaspiPosIssueError' err,o.state->>'kaspiPosOperationId' ref,p.numeric_id,p.status,p.created_at,p.amount,o.updated_at,(o.state->>'kaspiPosOperationId' is not null) linked,o.state->>'kaspiPosCreateState' step,o.state->>'kaspiPosBankState' bank,o.state->>'kaspiPosCheckedAt' checked,o.state->'previousLink'->>'kaspiPosBankState' link from payments p join kaspi_web_operations o on p.id=o.payment_id join kaspi_web_config c on c.pilot_id=p.customer_id order by o.updated_at desc limit 3")).rows);
-const {KaspiVault}=require('./kaspi/kaspi_pos/vault'),{KaspiProtocol,phone10,bankAmount}=require('./kaspi/kaspi_pos/protocol');
-const state=new KaspiVault(process.env.MTAXI_KASPI_POS_STATE_DIR,process.env.MTAXI_KASPI_POS_KEY_FILE).load();
-const bank=new KaspiProtocol(state.identity),session=state.session,host='https://qrpay.kaspi.kz',path='/v01/remote/history',body=JSON.stringify({MaxResult:20});
-const p=(await db.query("select o.state from kaspi_web_operations o join payments p on p.id=o.payment_id join kaspi_web_config c on p.customer_id=c.pilot_id order by o.updated_at desc limit 1")).rows[0].state;
-if(p.kaspiPosOrganizationId!==session.organizationId)throw Error('merchant');
-const history=(await bank.request(host,path,bank.headers(host,path,session,body),body)).body.Data;
-const ops=history?.Operations??[];
-const match=x=>JSON.stringify(x).includes('DomLY '+p.paymentId);
-result.push([Object.keys(history||{}),ops.length,Object.keys(ops[0]||{})]);
-
-for(const op of ops.filter(match)){const d=await bank.invoiceDetails(session,op.Id);result.push({ref:op.Id,status:d.Status,phone:phone10(d.ClientMobile)===phone10(p.kaspiPhone),amount:bankAmount(d.Amount)===p.amount});}
-if(p.previousLink){const qr=await bank.testLinkStatus(session,p.previousLink.kaspiPosOperationId);result.push({link:qr.Status})}
+result.push((await db.query("select to_char(a.created_at,'HH24:MI:SS.MS') t,a.event->>'action' kind,a.event->'after'->>'bankState' state from kaspi_web_audit a join payments p on a.event->>'target'='payments/'||p.id::text where p.numeric_id=316 order by a.created_at limit 40")).rows);
+result.push((await db.query("select to_char(started_at,'HH24:MI:SS') t,http_status,duration_ms from tech_events where started_at between '2026-12-28T10:00:40Z' and '2026-12-28T10:02:15Z' and action like '%kaspi-web%' order by started_at limit 24")).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
