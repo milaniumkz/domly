@@ -1,3 +1,4 @@
+import '../services/support_whatsapp.dart';
 import '../localization/translation_controller.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -640,6 +641,13 @@ class _FormState extends State<QualityForm> {
                                       style: const TextStyle(
                                           color: Color(0xff694618))))),
                           action('accepted', 'Претензий не имею', true),
+                          OutlinedButton(
+                            onPressed: busy
+                                ? null
+                                : () => openSupportWhatsApp(context),
+                            child: Text('Связаться с отделом качества'.tr(),
+                                textAlign: TextAlign.center),
+                          ),
                         ]
                       ],
                       if (review || fixing) ...[
@@ -676,11 +684,12 @@ class _FormState extends State<QualityForm> {
                             child: Text('Исправить позже'.tr())),
                       if (error != null) ...[
                         Text(error!),
-                        TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => Navigator.pop(context, true),
-                            child: Text('Обновить статус'.tr()))
+                        if (review || fixing)
+                          TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => Navigator.pop(context, true),
+                              child: Text('Обновить статус'.tr()))
                       ]
                     ]))));
   }

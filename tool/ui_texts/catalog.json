@@ -7070,7 +7070,8 @@
     "key": "t_5208e14c7535edf9",
     "source": "Не удалось открыть ссылку. Попробуйте позже.",
     "locations": [
-      "lib/screens/client/client_home_screen.dart"
+      "lib/screens/client/client_home_screen.dart",
+      "lib/services/support_whatsapp.dart"
     ]
   },
   {
@@ -11484,6 +11485,13 @@
     "source": "Сводка по выполненным уборкам за период.",
     "locations": [
       "lib/screens/cleaner/cleaner_order_history_screen.dart"
+    ]
+  },
+  {
+    "key": "t_e9abced9655e0d52",
+    "source": "Связаться с отделом качества",
+    "locations": [
+      "lib/quality/quality.dart"
     ]
   },
   {

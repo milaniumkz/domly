@@ -16,7 +16,7 @@ void main() {
     testWidgets(
         fixing
             ? 'cleaner submits correction'
-            : 'customer has one acceptance action', (tester) async {
+            : 'customer can contact support without accepting', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = SessionStore(surface: SessionSurface.customer);
       await store.saveBackendSession(const BackendSession(
@@ -62,7 +62,15 @@ void main() {
         expect(find.text('Проверьте уборку'), findsOneWidget);
         expect(find.text('Есть замечания'), findsNothing);
         expect(find.byType(TextField), findsNothing);
-        expect(find.byType(OutlinedButton), findsNothing);
+        final contact =
+            find.widgetWithText(OutlinedButton, 'Связаться с отделом качества');
+        expect(find.byType(OutlinedButton), findsOneWidget);
+        await tester.ensureVisible(contact);
+        await tester.tap(contact);
+        await tester.pumpAndSettle();
+        expect(requests, isEmpty);
+        expect(result, isNull);
+        expect(action, findsOneWidget);
         expect(
             find.descendant(
                 of: find.byType(QualityForm),
