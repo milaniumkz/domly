@@ -12,7 +12,9 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select count(*) n,max(created_at) last,now() checked from notifications where title_ru='Сбой оплаты Kaspi' and role in ('admin','superadmin') and target_type='payment' and target_id=(select id::text from payments where numeric_id=320)")).rows);result.push((await db.query("select p.status,w.state->>'kaspiPosBankState' bank,w.state->>'kaspiPosCheckedAt' checked from payments p join kaspi_web_operations w on w.payment_id=p.id where p.numeric_id=320")).rows);
-result.push('repeat-check');
+const k=require('./dist/modules/kaspiWeb').kaspiWeb(db);
+const cfg=(await db.query('select audience from kaspi_web_config')).rows[0];
+const status=await k.admin('getStatus',{},'domly-web');
+result.push({audience:cfg.audience,connected:status.connected,active:status.connectionActive,ready:await k.ready(),moon:process.env.MOON_AI_ENABLED});
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
