@@ -46,7 +46,7 @@ class _CashierState extends State<KaspiCashier> {
       });
       if (mounted) {
         state = result;
-        if (action == 'verifyLogin') phone.text = '+7';
+        if (action == 'verifyLogin' || action == 'disconnect') phone.text = '+7';
       }
     } catch (e) {
       if (mounted) error = e.toString();
@@ -56,6 +56,21 @@ class _CashierState extends State<KaspiCashier> {
         setState(() => busy = false);
       }
     }
+  }
+
+  Future<void> disconnect() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Выйти из Kaspi кассира?'),
+        content: const Text('Выставленные счета сохранятся. До нового входа прямые платежи Kaspi и проверка счетов будут недоступны. Для сверки прежних счетов выберите ту же организацию.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Назад')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Выйти')),
+        ],
+      ),
+    );
+    if (mounted && yes == true) await call('disconnect');
   }
 
   Widget button(String label, String action) => FilledButton(
@@ -88,6 +103,10 @@ class _CashierState extends State<KaspiCashier> {
                           if (state['connected'] == true) ...[
                             Text(
                                 'Подключено · ${state['organization']?['name'] ?? 'Выберите организацию'}'),
+                            OutlinedButton.icon(
+                                onPressed: busy ? null : disconnect,
+                                icon: const Icon(Icons.logout),
+                                label: const Text('Выйти')),
                             for (final org in state['organizations'] ?? [])
                               RadioListTile<String>(
                                   title: Text(org['name'] ?? ''),

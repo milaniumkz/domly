@@ -26,7 +26,8 @@ test('Cashier, owned payments, link, invoice, retries and bank checks',async t=>
  createInvoice:async(_,p)=>{invoices++;if(fail)throw Error();assert.equal(p.kaspiPhone,phone);return {operationId:String(200+invoices)}},
  invoiceDetails:async()=>({Id:200+invoices,Amount:500,ClientMobile:phone,Status:'Processed'})
  };
- const options={env:{MTAXI_KASPI_POS_ENABLED:'true',DOMLY_KASPI_WEB:'true'},vault:{load:()=>structuredClone(state),save:v=>state=structuredClone(v)},protocolFactory:()=>bank};
+ let clock=Date.now();
+ const options={now:()=>clock,env:{MTAXI_KASPI_POS_ENABLED:'true',DOMLY_KASPI_WEB:'true'},vault:{load:()=>structuredClone(state),save:v=>state=structuredClone(v)},protocolFactory:()=>bank};
  const web=kaspiWeb(db,options);
  assert.equal(await web.ready(),false);
  const {challengeId}=await web.admin('startLogin',{phone},'admin');
@@ -154,4 +155,14 @@ test('Cashier, owned payments, link, invoice, retries and bank checks',async t=>
  const old=await add(); await pg.query("insert into moon_ai_outbox values($1,'invoice')",[old]);
  await assert.rejects(web.prepare(old,owner,'link'));
  assert.equal((await pg.query("select provider from payments where id=$1",[old])).rows[0].provider,'kaspi');
+ const logout=await web.admin('disconnect',{},'admin');
+ assert.equal(logout.connected,false);
+ assert.equal(await web.ready(),false);
+ clock+=61000;
+ const next=await web.admin('startLogin',{phone:'77019990002'},'admin');
+ assert.ok(next.challengeId);
+ const login=await web.admin('verifyLogin',{challengeId:next.challengeId,otp:'1234'},'admin');
+ assert.equal(login.connected,true);
+ await web.admin('checkConnection',{},'admin');
+ assert.equal(await web.ready(),true);
 });
