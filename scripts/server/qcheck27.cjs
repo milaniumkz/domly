@@ -12,6 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select o.status,cp.available_cleanings,p.status payment,(select sum(amount) from bonus_transactions b where b.order_id=o.id and b.type='refund') refund from service_orders o join customer_packages cp on cp.id=o.customer_package_id join payments p on p.order_id=o.id where o.numeric_id=128")).rows);
+result.push((await db.query("select p.numeric_id,p.created_at,p.amount,p.status,p.provider,p.payload->>'kind' kind,o.numeric_id visit,o.status visit_status,o.addon_amount,w.state->>'provider' mode,w.state->>'kaspiPosBankState' bank,w.state ? 'kaspiPosOperationId' linked from payments p left join service_orders o on o.id=p.order_id left join kaspi_web_operations w on w.payment_id=p.id where p.created_at>'2026-12-28 17:20+05' order by p.numeric_id desc limit 12")).rows);result.push((await db.query("select column_name from information_schema.columns where table_name='tech_events'")).rows.map(x=>x.column_name));
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
