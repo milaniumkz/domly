@@ -12,7 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select to_char(a.created_at,'HH24:MI:SS.MS') t,a.event->>'action' kind,a.event->'after'->>'bankState' state from kaspi_web_audit a join payments p on a.event->>'target'='payments/'||p.id::text where p.numeric_id=316 order by a.created_at limit 40")).rows);
-result.push((await db.query("select to_char(started_at,'HH24:MI:SS') t,http_status,duration_ms from tech_events where started_at between '2026-12-28T10:00:40Z' and '2026-12-28T10:02:15Z' and action like '%kaspi-web%' order by started_at limit 24")).rows);
+result.push((await db.query("select p.provider,p.payload->>'kind' kind,p.numeric_id,p.status,p.created_at,p.amount,o.updated_at,(o.state->>'kaspiPosOperationId' is not null) linked,o.state->>'kaspiPosCreateState' step,o.state->>'kaspiPosBankState' bank,o.state->>'kaspiPosCheckedAt' checked,o.state->'previousLink'->>'kaspiPosBankState' link from payments p left join kaspi_web_operations o on p.id=o.payment_id join kaspi_web_config c on c.pilot_id=p.customer_id order by o.updated_at desc limit 3")).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
