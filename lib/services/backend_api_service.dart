@@ -259,11 +259,11 @@ class BackendApiService {
         if(body?['kaspiWebMode']=='link'){
           final url=Uri.tryParse(issued['paymentUrl']?.toString()??'');
           if(url==null||url.scheme!='https'||url.host!='pay.kaspi.kz'||url.userInfo.isNotEmpty||url.hasPort||!await launchUrl(url,webOnlyWindowName:'_self')){
-            throw StateError('Не удалось открыть Kaspi. Не создавайте второй счёт.');
+            throw StateError('Не удалось открыть Kaspi. Не создавайте второй счёт.'.tr());
           }
         }
       }else if(decoded['payableAmount']!=0){
-        throw StateError('Не удалось проверить счёт Kaspi. Проверьте платежи перед повтором.');
+        throw StateError('Не удалось проверить счёт Kaspi. Проверьте платежи перед повтором.'.tr());
       }
     }
 

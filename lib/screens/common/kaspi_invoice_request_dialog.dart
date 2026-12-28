@@ -399,7 +399,7 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
     if(!context.mounted)return null;
     direct=status['active']==true;
     if(direct&&status['ready']!=true){
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Касса Kaspi временно недоступна. Выберите онлайн-платёж.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Касса Kaspi временно недоступна. Выберите онлайн-платёж.'.tr())));
       return null;
     }
   }
@@ -407,8 +407,8 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
     final mode=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(
       title:const Text('Kaspi.kz'),
       children:[
-        ListTile(leading:const Icon(Icons.open_in_new),title:const Text('Перейти к оплате'),subtitle:const Text('Открыть Kaspi с суммой счёта'),onTap:()=>Navigator.pop(ctx,'link')),
-        ListTile(leading:const Icon(Icons.phone_android),title:const Text('Выставить удалённый счёт'),subtitle:const Text('Указать номер телефона'),onTap:()=>Navigator.pop(ctx,'remote')),
+        ListTile(leading:const Icon(Icons.open_in_new),title:Text('Перейти к оплате'.tr()),subtitle:Text('Открыть Kaspi с суммой счёта'.tr()),onTap:()=>Navigator.pop(ctx,'link')),
+        ListTile(leading:const Icon(Icons.phone_android),title:Text('Выставить удалённый счёт'.tr()),subtitle:Text('Указать номер телефона'.tr()),onTap:()=>Navigator.pop(ctx,'remote')),
       ]));
     if(mode==null||!context.mounted)return null;
     if(mode=='link')return KaspiInvoiceRequestResult(phone:'kaspi-web:link',useBonus:initialUseBonus);
