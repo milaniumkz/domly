@@ -105,7 +105,18 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.use(mobileRouter(deps.db,deps.notifications));
   router.use(botRouter(deps.db,deps.notifications));
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
-  const cashier=kaspiWeb(deps.db);
+  const cashier=kaspiWeb(deps.db,{
+    onFailure:(stage:string,code:string,id?:string)=>deps.db.outsideTransaction(async()=>{
+      const number=id?(await deps.db.query('SELECT numeric_id FROM payments WHERE id=$1',[id])).rows[0]?.numeric_id:null;
+      const hint=code==='ORGANIZATION_MISMATCH'?'Сверьте выбранную организацию.':
+        /UNCERTAIN|UNLINKED|MISMATCH/.test(code)?'Сверьте операцию с Kaspi Pay до повторного выставления.':
+        'В разделе «Kaspi кассир» проверьте соединение, права и авторизацию кассира.';
+      await deps.notifications.createAdminEvent({event:'new_payment',titleRu:'Сбой оплаты Kaspi',
+        bodyRu:stage+(number?' · платёж №'+number:'')+' ('+code+'). '+hint,
+        ...(number?{targetType:'payment',targetId:id}:{}),
+        dedupeKey:'kaspi-error-'+stage+'-'+code+'-'+Math.floor(Date.now()/300000)});
+    })
+  });
   router.use((req,_res,next)=>{
     if(req.body?.provider==='kaspi_direct')return next(new ApiError(400,'invalid_provider','Недопустимый способ оплаты.'));
     next();

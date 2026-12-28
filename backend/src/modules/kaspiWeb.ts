@@ -71,13 +71,26 @@ export function kaspiWeb(db: Database, options:any={}) {
     const status=unwrap(await service[action]({phone,otp,challengeId,organizationId},actor(userId))).status;
     return {...status,audience:(await config()).audience};
   }
+  const unavailable='Оплата временно недоступна.';
+  const alerted=new Map<string,number>();
+  async function alert(stage:string,code:string,id?:string){
+    if(!options.onFailure)return;
+    const key=stage+'-'+code;
+    if((alerted.get(key)||0)>Date.now())return;
+    alerted.set(key,Date.now()+300000);
+    try{await options.onFailure(stage,code,id);}
+    catch{alerted.delete(key);console.warn('kaspi_admin_alert_failed');}
+  }
   async function ready(){
-    if(!enabled())return false;
-    const s=await service.getStatus({},actor('domly-web'));
-    return Boolean(s.success && s.status.connected && s.status.organization?.id && s.status.connectionActive===true && String(s.status.organization.id)===(await config()).organization);
+    const s=enabled()?await service.getStatus({},actor('domly-web')):null;
+    const code=!s?'DISABLED':!s.success?s.code:!s.status.connected?'NOT_CONNECTED':
+      s.status.connectionActive!==true?'CONNECTION_INACTIVE':
+      !s.status.organization?.id || String(s.status.organization.id)!==(await config()).organization?'ORGANIZATION_MISMATCH':null;
+    if(code){await alert('Подключение',code);return false;}
+    return true;
   }
   async function prepare(id:string,user:string,mode:string,phone:string){
-    if(!await active(user)||!await ready()) throw new ApiError(503,'cashier_unavailable','Касса временно недоступна');
+    if(!await active(user)||!await ready()) throw new ApiError(503,'payment_unavailable',unavailable);
     const link=mode==='link';
     if(!link && (mode!=='remote'||!/^\+?77\d{9}$/.test(phone)))throw new ApiError(400,'bad_phone','Проверьте номер Kaspi');
     // A checkout reopened on the website may already have a bank link.
@@ -156,7 +169,13 @@ export function kaspiWeb(db: Database, options:any={}) {
       AND p.amount=(o.state->>'amount')::numeric`,[id,user,monitor])).rows[0]?.state;
   }
   async function invoke(id:string,user:string,method:string,previous=false){
-    return unwrap(await context.run({id,previous},()=>service[method]({paymentId:id,confirm:true},actor('domly-web:'+user))));
+    const r=await context.run({id,previous},()=>service[method]({paymentId:id,confirm:true},actor('domly-web:'+user)));
+    if(r.success)return r;
+    const stage=method==='sendInvoice'?'Удалённый счёт':method==='createPaymentLink'?'Ссылка на оплату':
+      method==='cancelOverdue'?'Отмена счёта':'Проверка статуса';
+    await alert(stage,r.code||'UNKNOWN',id);
+    if(r.code==='KASPI_INVOICE_UNCERTAIN')throw new ApiError(409,r.code,unavailable);
+    throw new ApiError(409,'payment_unavailable',unavailable);
   }
   async function operate(id:string,user:string,check=false,monitor=false){
     let p=await loadPayment(id,user,monitor);
@@ -164,7 +183,8 @@ export function kaspiWeb(db: Database, options:any={}) {
       await invoke(id,user,'recoverInvoice');
       p=await loadPayment(id,user,monitor);
     }
-    if(!p||(!check&&(!await active(user)||!await ready())))throw conflict();
+    if(!p||(!check&&!await active(user)))throw conflict();
+    if(!check&&!await ready())throw new ApiError(503,'payment_unavailable',unavailable);
     const qr=p.provider==='kaspi_qr';
     let linkState=p.previousLink?.kaspiPosBankState;
     if(p.previousLink){
