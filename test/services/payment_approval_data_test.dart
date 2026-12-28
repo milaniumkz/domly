@@ -3,6 +3,7 @@ import 'package:domly/utils/payment_approval_data.dart';
 
 void main() {
   test('review only outstanding payments on non-cancelled orders', () {
+    expect(paymentNeedsManualReview({'status': 'rejected', 'superseded': true}), isFalse);
     for (final status in ['invoice_requested', 'rejected', 'pending']) {
       expect(paymentNeedsManualReview({'status': status, 'orderStatus': 'in_progress'}), isTrue);
       expect(paymentNeedsManualReview({'status': status, 'orderStatus': 'cancelled'}), isFalse);

@@ -43,7 +43,7 @@ String paymentApprovalLabel(Map<String, dynamic> payment) {
 
 bool paymentNeedsManualReview(Map<String, dynamic> payment) {
   if (const {'cancelled', 'canceled'}.contains(payment['orderStatus']) ||
-      payment['paidAt'] != null) return false;
+      payment['superseded'] == true || payment['paidAt'] != null) return false;
   final status = (payment['status'] ?? payment['paymentStatus'] ?? '')
       .toString()
       .trim()

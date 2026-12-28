@@ -3143,6 +3143,9 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const owner=first<any>((await deps.db.query('SELECT customer_id,order_id FROM payments WHERE id=$1',[id])).rows);
     if(!owner)throw new ApiError(404,'not_found','Платёж не найден.');
     if(owner.customer_id)await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.customer_id]);
+    if((await deps.db.query("SELECT 1 FROM payments WHERE payload->>'retryOfPaymentId'=$1 LIMIT 1",[id])).rows.length){
+      throw new ApiError(409,'payment_replaced','Уже выставлен новый счёт.');
+    }
     if(owner.order_id){
       const order=first<any>((await deps.db.query('SELECT status FROM service_orders WHERE id=$1 FOR UPDATE',[owner.order_id])).rows);
       if(!order || order.status==='cancelled')throw new ApiError(409,'order_cancelled','Заказ отменён.');
