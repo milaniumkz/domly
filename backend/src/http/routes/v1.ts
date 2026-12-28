@@ -3081,6 +3081,15 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         if(!canCloseRemote(st))return 'verifying';
         const cancelled=(await deps.db.query("UPDATE payments SET status='cancelled',updated_at=now() WHERE id=$1 RETURNING *",[id])).rows[0];
         await cancelDirectInvoice(deps.db,cancelled);
+        if(cancelled.payload?.kind==='gift_certificate'){
+          await deps.notifications.create({
+            userId:user,targetType:'payments',targetId:id,dedupeKey:'direct-gift-cancelled-'+id,
+            titleRu:'Счёт за сертификат отменён',
+            bodyRu:'Счёт Kaspi №'+cancelled.numeric_id+' на '+Number(cancelled.amount)+' ₸ отменён. Сертификат не выпущен. Оформить новый можно в разделе «Сертификаты».',
+            titleKk:'Сертификат шоты жойылды',
+            bodyKk:Number(cancelled.amount)+' ₸ сомасына №'+cancelled.numeric_id+' Kaspi шоты жойылды. Сертификат берілген жоқ. Жаңасын «Сертификаттар» бөлімінде рәсімдей аласыз.'
+          });
+        }
         return 'cancelled';
       });
     };
@@ -3190,7 +3199,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.get('/gifts/my', auth(['customer']), asyncHandler(async (req, res) => {
     const user = await giftAccount(deps.db, req.user!.id);
     if (!user) { ok(res, { sent: [], received: [], balance: 0 }); return; }
-    const sent = (await deps.db.query(`SELECT g.id,g.amount,g.issued_at,p.status,p.provider,g.payment_id,g.recipient_phone,g.sent_at,
+    const sent = (await deps.db.query(`SELECT g.id,g.amount,g.issued_at,p.status,p.provider,(SELECT w.state->>'provider' FROM kaspi_web_operations w WHERE w.payment_id=p.id) AS direct_mode,g.payment_id,g.recipient_phone,g.sent_at,
       g.issued_at IS NOT NULL AND EXISTS (SELECT 1 FROM app_users u WHERE u.phone=g.recipient_phone AND u.role='customer'
         AND u.is_phone_verified AND u.deleted_at IS NULL AND NOT u.store_review_only) AS registered
       FROM gift_certificates g JOIN payments p ON p.id=g.payment_id WHERE g.purchaser_id=$1 ORDER BY g.created_at DESC`, [user.id])).rows;

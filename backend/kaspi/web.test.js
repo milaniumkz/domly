@@ -139,6 +139,18 @@ test('Cashier, owned payments, link, invoice, retries and bank checks',async t=>
  await web.reconcileSwitched(async(id,num,isLate)=>late.push([id,isLate]));
  await web.reconcileSwitched(async(id,num,isLate)=>late.push([id,isLate]));
  assert.deepEqual(late,[[switched,true]]);
+ const renew=await manual();
+ await web.prepare(renew,owner,'link');
+ await web.operate(renew,owner);
+ const beforeRenew=links;
+ qrStatus='Expired';
+ await web.prepare(renew,owner,'link');
+ await web.operate(renew,owner);
+ assert.equal(links,beforeRenew+1);
+ qrStatus='Wait';
+ await web.prepare(renew,owner,'link');
+ await web.operate(renew,owner);
+ assert.equal(links,beforeRenew+1);
  const old=await add(); await pg.query("insert into moon_ai_outbox values($1,'invoice')",[old]);
  await assert.rejects(web.prepare(old,owner,'link'));
  assert.equal((await pg.query("select provider from payments where id=$1",[old])).rows[0].provider,'kaspi');

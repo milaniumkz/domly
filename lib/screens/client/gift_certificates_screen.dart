@@ -530,6 +530,10 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
 
   Future<void> _choosePayment(Map<String, dynamic> gift) async {
     try {
+      if(kIsWeb && gift['provider']=='kaspi_direct' && gift['direct_mode']=='kaspi_manual'){
+        await showKaspiWaiting(context,{'kaspiWebId':gift['payment_id'],'webMode':'remote','bankState':'pending'},destination:'/client/gifts');
+        return;
+      }
       final selection = await showPaymentMethodOptionsDialog(
         context,
         paymentAmount: num.tryParse('${gift['amount']}')?.toInt() ?? 0,
@@ -539,14 +543,15 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
       if (selection == null || !mounted) return;
       final paymentId = gift['payment_id'];
       if (selection.method == DomlyPaymentMethod.kaspi) {
-        final phone = await showKaspiInvoiceRequestDialog(context);
+        final phone = await showKaspiInvoiceRequestDialog(context,total:num.tryParse('${gift['amount']}')?.round()??0,switching:gift['provider']=='kaspi_direct');
         if (phone == null || !mounted) return;
-        await PaymentLinkService.runBlocking(
+        final invoice=await PaymentLinkService.runBlocking(
           context,
           task: () => _api.postMap('/payments/$paymentId/kaspi-invoice',
               body: {'invoicePhone': phone}),
           message: 'Отправляем заявку на счёт...',
         );
+        if(!mounted || await showKaspiWaiting(context,invoice,destination:'/client/gifts'))return;
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Заявка отправлена'.tr())),
@@ -853,7 +858,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
                 : 'Ожидает оплаты')
             .tr()),
         Wrap(spacing: 8, children: [
-          if (gift['status'] == 'pending')
+          if (gift['status'] == 'pending'||(kIsWeb && gift['status']=='invoice_requested' && gift['provider']=='kaspi_direct'))
             TextButton(
                 onPressed:
                     _busy ? null : () => _run(() => _choosePayment(gift)),

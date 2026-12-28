@@ -655,14 +655,30 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
   );
 }
 
-Future<bool> showKaspiWaiting(BuildContext context,Map result) async {
+Future<bool> showKaspiBatch(BuildContext context,Iterable<Map> results)async{
+  final invoices=results.where((r)=>r['kaspiWebId']!=null).toList();
+  if(!kIsWeb||invoices.isEmpty)return false;
+  final nav=Navigator.of(context,rootNavigator:true);
+  for(final r in invoices){
+    if(!context.mounted)return true;
+    final paid=await showDialog<bool>(context:context,barrierDismissible:false,builder:(_)=>_KaspiWaiting(r));
+    if(paid!=true)return true;
+  }
+  if(nav.mounted){
+    BackendApiService.instance.dataRevision.value++;
+    nav.pushNamedAndRemoveUntil('/client/home',(_)=>false);
+  }
+  return true;
+}
+
+Future<bool> showKaspiWaiting(BuildContext context,Map result,{String destination='/client/home'}) async {
   if(!kIsWeb || result['kaspiWebId']==null)return false;
   final nav=Navigator.of(context,rootNavigator:true);
   final paid=await showDialog<bool>(context:context,barrierDismissible:false,
     builder:(_)=>_KaspiWaiting(result));
   if(paid==true && nav.mounted){
     BackendApiService.instance.dataRevision.value++;
-    nav.pushNamedAndRemoveUntil('/client/home',(_)=>false);
+    nav.pushNamedAndRemoveUntil(destination,(_)=>false);
   }
   return true;
 }

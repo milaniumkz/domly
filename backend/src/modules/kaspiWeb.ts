@@ -95,7 +95,22 @@ export function kaspiWeb(db: Database, options:any={}) {
       const result=await operate(id,user,true);
       requireUnpaid(result.bankState);
       if(link && result.bankState==='pending')return {kaspiWebId:id};
-      if(link)throw new ApiError(409,'kaspi_expired','Срок ссылки истёк. Выберите удалённый счёт.');
+      if(link){
+        if(!['expired','cancelled'].includes(result.bankState))throw conflict();
+        return db.atomic(async()=>{
+          const current=(await db.query(`SELECT o.state FROM payments p JOIN kaspi_web_operations o ON p.id=o.payment_id
+            WHERE p.id=$1 AND p.customer_id=$2 AND p.status='invoice_requested' AND p.provider='kaspi_direct'
+            AND p.paid_at IS NULL AND p.applied_at IS NULL AND p.amount=(o.state->>'amount')::numeric
+            FOR UPDATE OF p,o`,[id,user])).rows[0]?.state;
+          if(!current||current.provider!=='kaspi_qr'||current.kaspiPosOperationId!==existing.kaspiPosOperationId||
+              !['expired','cancelled'].includes(current.kaspiPosBankState))throw conflict();
+          await db.query('INSERT INTO kaspi_web_audit(event) VALUES($1)',[{action:'closedLinkReplaced',paymentId:id,
+            operationId:current.kaspiPosOperationId,bankState:current.kaspiPosBankState}]);
+          await db.query('UPDATE kaspi_web_operations SET state=$2,updated_at=now() WHERE payment_id=$1',
+            [id,{id,paymentId:id,provider:'kaspi_qr',amount:current.amount,status:'pending',kaspiPhone:null}]);
+          return {kaspiWebId:id};
+        });
+      }
       return db.atomic(async()=>{
         const current=(await db.query(`SELECT o.state FROM payments p JOIN kaspi_web_operations o ON o.payment_id=p.id
           WHERE p.id=$1 AND p.customer_id=$2 AND p.status='invoice_requested' AND p.provider='kaspi_direct'

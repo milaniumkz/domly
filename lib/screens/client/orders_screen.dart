@@ -940,7 +940,7 @@ class _OrdersScreenState extends State<OrdersScreen>
         ),
         message: 'Отправляем согласование...',
       );
-      if (!mounted) return false;
+      if (!mounted || await showKaspiWaiting(context,result) || !mounted) return false;
       if (paymentSelection.method == DomlyPaymentMethod.online) {
         final paymentId = (result['paymentId'] ?? '').toString();
         if (paymentId.isNotEmpty) {

@@ -2362,12 +2362,14 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
 
     setState(() => _submitting = true);
     try {
+      final directPayments=<Map>[];
       final addonPaymentIds = <String>[];
       for (final entry in groupedSelections.entries) {
         final result = await _data.bookSchedule(
           subscriptionId: entry.key,
           selections: entry.value,
         );
+        directPayments.addAll((result['payments'] as List? ?? const []).whereType<Map>());
         addonPaymentIds.addAll(
           (result['addonPaymentIds'] as List? ?? const [])
               .map((item) => item.toString())
@@ -2387,6 +2389,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
           }
         }
       });
+      if(await showKaspiBatch(context,directPayments)||!mounted)return;
       if (paymentMethod == DomlyPaymentMethod.online &&
           addonPaymentIds.isNotEmpty) {
         if (!mounted) {

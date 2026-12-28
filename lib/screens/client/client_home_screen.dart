@@ -6597,6 +6597,7 @@ class _BookingSheetState extends State<_BookingSheet> {
         ),
         message: 'Подтверждаем расписание...',
       );
+      if(!mounted || await showKaspiBatch(context,(result['payments'] as List? ?? const []).whereType<Map>()))return;
       final addonPaymentIds = (result['addonPaymentIds'] as List? ?? const [])
           .map((item) => item.toString())
           .where((item) => item.isNotEmpty)

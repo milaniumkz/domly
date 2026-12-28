@@ -339,11 +339,11 @@ class _PaymentHistoryCardState extends State<_PaymentHistoryCard> {
       final phone=kIsWeb && const bool.fromEnvironment('DOMLY_KASPI_WEB')
           ? await showKaspiInvoiceRequestDialog(context) : payment['kaspiPhone'];
       if(phone==null)return;
-      await BackendApiService.instance.postMap(
+      final invoice=await BackendApiService.instance.postMap(
         '/payments/${payment['paymentId']}/kaspi-invoice',
         body: {'invoicePhone': phone},
       );
-      if (!mounted) return;
+      if (!mounted || await showKaspiWaiting(context,invoice) || !mounted) return;
       setState(() => _requested = true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
