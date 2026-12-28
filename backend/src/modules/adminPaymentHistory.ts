@@ -50,8 +50,8 @@ export async function adminPaymentHistory(db: Database, query: Record<string, un
       SELECT id,created_at FROM matching WHERE $1='all' OR payment_tab=$1
       ORDER BY created_at ${order}, id ${order} LIMIT $2
     ), details AS (
-      SELECT p.*, g.id AS gift_certificate_id, g.recipient_phone AS gift_recipient_phone, approver.full_name AS approved_by_name, u.full_name AS customer_name, u.phone AS customer_phone,
-        o.numeric_id AS order_number, cp.id AS package_purchase_id, pkg.name_ru AS package_name_ru,
+      SELECT p.*, EXISTS(SELECT 1 FROM payments retry WHERE retry.payload->>'retryOfPaymentId'=p.id::text) AS superseded, g.id AS gift_certificate_id, g.recipient_phone AS gift_recipient_phone, approver.full_name AS approved_by_name, u.full_name AS customer_name, u.phone AS customer_phone,
+        o.numeric_id AS order_number, o.status AS order_status, cp.id AS package_purchase_id, pkg.name_ru AS package_name_ru,
         ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.area, ca.verified_area
       FROM visible v JOIN payments p ON p.id=v.id
       LEFT JOIN app_users u ON u.id=p.customer_id

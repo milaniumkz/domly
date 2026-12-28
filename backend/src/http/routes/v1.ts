@@ -3139,18 +3139,41 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const result=await cashier.operate(payment.id,payment.customer_id,true);
     if(result.bankState!=='paid')throw new ApiError(409,'kaspi_unconfirmed','Kaspi ещё не подтвердил оплату.');
   };
+  const lockReviewOrder = async (id: string) => {
+    const owner=first<any>((await deps.db.query('SELECT customer_id,order_id FROM payments WHERE id=$1',[id])).rows);
+    if(!owner)throw new ApiError(404,'not_found','Платёж не найден.');
+    if(owner.customer_id)await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.customer_id]);
+    if((await deps.db.query("SELECT 1 FROM payments WHERE payload->>'retryOfPaymentId'=$1 LIMIT 1",[id])).rows.length){
+      throw new ApiError(409,'payment_replaced','Уже выставлен новый счёт.');
+    }
+    if(owner.order_id){
+      const order=first<any>((await deps.db.query('SELECT status FROM service_orders WHERE id=$1 FOR UPDATE',[owner.order_id])).rows);
+      if(!order || order.status==='cancelled')throw new ApiError(409,'order_cancelled','Заказ отменён.');
+    }
+  };
   router.post('/payments/:id/confirm', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
-    await directCheck((await deps.db.query('SELECT * FROM payments WHERE id=$1',[req.params.id])).rows[0]);
-    const payment = await deps.payments.markPaid(String(req.params.id),req.user!.id);
-    if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
-    await recordAudit('payment.confirmed', 'payment', String(req.params.id), { source: 'admin' }, req.user?.id);
-    ok(res, await applyPaidPayment(payment));
+    const id=String(req.params.id);
+    const manual=req.body?.manualApproval===true;
+    if(!manual)await directCheck((await deps.db.query('SELECT * FROM payments WHERE id=$1',[id])).rows[0]);
+    const result=await deps.db.atomic(async()=>{
+      await lockReviewOrder(id);
+      const current=first<any>((await deps.db.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE',[id])).rows);
+      if(!current || ['cancelled','refunded'].includes(current.status) ||
+          (current.provider==='kaspi_direct' && current.status!=='paid' && (manual && !['pending','invoice_requested','rejected'].includes(current.status)))){
+        throw new ApiError(409,'payment_already_processed','Платёж уже обработан. Обновите список платежей.');
+      }
+      if(current.status==='paid')return applyPaidPayment(current);
+      const payment=await deps.payments.markPaid(id,req.user!.id);
+      if (!payment) throw new ApiError(404, 'not_found', 'Платёж не найден.');
+      await recordAudit('payment.confirmed','payment',id,{source:'admin',manual,amount:current.amount,provider:current.provider},req.user?.id);
+      return applyPaidPayment(payment);
+    });
+    ok(res,result);
   }));
 
   router.post('/payments/:id/reject', auth(['admin', 'superadmin']), asyncHandler(async (req, res) => {
     const payment = await deps.db.atomic(async()=>{
-      const owner=first<any>((await deps.db.query('SELECT customer_id FROM payments WHERE id=$1',[req.params.id])).rows);
-      if(owner?.customer_id)await deps.db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[owner.customer_id]);
+      await lockReviewOrder(String(req.params.id));
       const existing=first<any>((await deps.db.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE',[req.params.id])).rows);
       if(!existing)throw new ApiError(404,'not_found','Платёж не найден.');
       if(existing.status==='cancelled' && existing.payload?.adminCancellation)return existing;

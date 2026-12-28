@@ -740,6 +740,7 @@ class FirestoreDataService {
       'kaspiPhone': item['invoice_phone'],
       'packageName': item['package_name_ru'],
       'orderNumber': item['order_number'],
+      'orderStatus': item['order_status'],
       'createdAt': item['created_at'],
       'updatedAt': item['updated_at'],
       'paidAt': item['paid_at'],
@@ -12201,7 +12202,7 @@ class FirestoreDataService {
     }
     return BackendApiService.instance.postMap(
       approved ? '/payments/$paymentId/confirm' : '/payments/$paymentId/reject',
-      body: {if (note != null && note.trim().isNotEmpty) 'note': note.trim()},
+      body: {if (approved) 'manualApproval': true, if (note != null && note.trim().isNotEmpty) 'note': note.trim()},
     );
   }
 
