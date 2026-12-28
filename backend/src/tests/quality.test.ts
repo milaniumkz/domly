@@ -10,7 +10,7 @@ import {signAccessToken} from '../common/auth';
 import {validateFeedback,qualityDefaults,checkTransition} from '../modules/quality';
 
 test('independent categories, rating bands and role boundaries',()=>{
- for(let i=1;i<=5;i++)assert.equal(qualityDefaults[i].split('\n').length,10);
+ for(let i=1;i<=5;i++)for(const prefix of ['','client'])assert.equal(qualityDefaults[prefix+i].split('\n').length,7);
  validateFeedback({quality:5,discipline:1,repeat:'unsure',recommend:false});
  for(const invalid of [{quality:0},{quality:6},{repeat:'maybe'},{recommend:'false'},{unknown:1}])assert.throws(()=>validateFeedback(invalid));
  assert.throws(()=>checkTransition('customer','fixed','issue','ok'));
@@ -22,7 +22,7 @@ test('booking, optional photo, acceptance, correction race and rating', {skip:!p
  const ids:Record<string,string>={customer:randomUUID(),cleaner:randomUUID(),superadmin:randomUUID()};
  const pkg=randomUUID(),order=randomUUID(),zone=randomUUID(),house=randomUUID(),address=randomUUID();
  const app=express();
- app.use(express.json(),buildV1Router({db,notifications:{create:async()=>{},createAdminEvent:async()=>{}}} as any),errorHandler);
+ app.use(express.json(),buildV1Router({db,notifications:{persist:async()=>({created:false}),create:async()=>{},createAdminEvent:async()=>{}}} as any),errorHandler);
  const server=app.listen(0,'127.0.0.1');
  await new Promise<void>(r=>server.once('listening',r));
  const call=async(role:string,body?:any,path='/quality',expected=200)=>{
@@ -52,7 +52,9 @@ test('booking, optional photo, acceptance, correction race and rating', {skip:!p
  await call(role,{...b,scope:preview.scope,photo:null});
  }
  assert.equal((await call('customer')).pending,null);
- await db.query("UPDATE service_orders SET status='completed' WHERE id=$1",[order]);
+ await db.query("UPDATE service_orders SET status='in_progress' WHERE id=$1",[order]);
+ await call('customer',{...booking,preview:true},'/quality',409);
+ await db.query("INSERT INTO quality_events(order_id,actor_id,kind) VALUES($1,$2,'inspection')",[order,ids.cleaner]);
  const pending=(await call('customer')).pending;
  await call('customer',{orderId:order,rating:5,feedback:{}},'/reviews',409);
  assert.equal(pending.id,order);
@@ -61,12 +63,19 @@ test('booking, optional photo, acceptance, correction race and rating', {skip:!p
  await call('customer',issue,'/quality',409);
  assert.equal((await call('customer')).pending,null);
  const problem=(await call('cleaner')).pending;
+ await call('customer',{kind:'accepted',orderId:order,revision:problem.revision},'/quality',409);
+ assert.equal((await db.query('select status from service_orders where id=$1',[order])).rows[0].status,'in_progress');
  await call('cleaner',{kind:'fixed',orderId:order,note:'готово',revision:problem.revision});
  const fixed=(await call('customer')).pending;
  assert.equal(fixed.kind,'fixed');
  await call('customer',{kind:'accepted',orderId:order,revision:fixed.revision});
+ await call('customer',{...booking,preview:true},'/quality',409);
+ await call('cleaner',{orderId:order,rating:1,comment:'   '},'/reviews',400);
+ await call('cleaner',{orderId:order,rating:2,comment:'test',feedback:{comfort:'partial',returnVisit:'conditional'}},'/reviews',201);
+ assert.equal((await call('customer',undefined,'/reviews')).length,0);
  await call('customer',{orderId:order,rating:5,negativeTraits:['Опоздание'],feedback:{quality:5,discipline:2}},'/reviews',201);
  assert.equal((await call('customer')).pending,null);
+ await call('customer',{...booking,preview:true});
  await call('customer',{orderId:order,rating:2,feedback:{}},'/reviews',409);
  assert.ok((await call('superadmin',undefined,'/quality?number='+pending.numeric_id)).rows.some((x:any)=>x.order_id===order&&x.details.feedback?.discipline===2));
  await db.query("DELETE FROM quality_events WHERE order_id=$1 AND kind='rating'",[order]);

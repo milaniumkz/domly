@@ -1,6 +1,6 @@
 import {checkDeadlines} from '../../modules/directDeadline';
 import {canCloseRemote,kaspiWeb} from '../../modules/kaspiWeb';
-import {qualityConfig,validateQuality,scopeFor,checkTransition} from '../../modules/quality';
+import {requirePreviousReview,qualityConfig,validateQuality,scopeFor,checkTransition} from '../../modules/quality';
 import {debtSql,addonDebtSql} from '../../modules/orderDebt';
 import {serverConversions,installReport,conversionHistory} from '../../modules/serverConversions';
 import {attachPurchase,metaEnabled,mobileOpen} from '../../modules/metaPurchase';
@@ -1772,6 +1772,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   }));
 
   const purchasePackage = async (req: any) => {
+    await requirePreviousReview(deps.db,req.user!.id);
     if (req.body.paymentMethod === 'online' && !bccReady()) throw new ApiError(503, 'online_payment_unavailable', 'Онлайн-оплата пока недоступна. Выберите Kaspi.kz.');
     const pkg = first<{ id: string; base_price: string; price_per_m2: string; cleaning_count: number; months: number; name_ru: string; features: any }>((await deps.db.query(
       `SELECT * FROM catalog_packages WHERE id=$1 AND active=TRUE`,
@@ -1868,6 +1869,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const result = await idempotentTransaction(deps.db, req, async () => {
     // A paid special booking already holds its package lock and uses no cleaner capacity.
     if (selectedAt === undefined) await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
+    if(selectedAt===undefined)await requirePreviousReview(deps.db,req.user!.id);
     // Same lock order as assignment: cleaner before order/package.
     if(req.botOrdering)await deps.db.query("SELECT id FROM app_users WHERE role='cleaner' ORDER BY id FOR UPDATE");
     const customerPackage = first<{ id: string; package_id: string; address_id: string; available_cleanings: number; total_cleanings: number; status: string; purchase_config: any; freeze_until?: string }>((await deps.db.query(
@@ -4733,13 +4735,24 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       }
       return ok(res,{config,rows});
     }
-    const pending=(await deps.db.query(`SELECT o.id,o.numeric_id,q.kind,q.details,q.id AS revision FROM service_orders o
-      JOIN LATERAL (SELECT id,kind,details FROM quality_events WHERE order_id=o.id AND kind IN ('completed','accepted','absent','issue','fixed') ORDER BY id DESC LIMIT 1) q ON true
-      WHERE o.status='completed' AND ($2<>'customer' OR o.customer_id=$1) AND (o.cleaner_id IS NOT NULL OR EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=o.id AND m.cleaner_id IS NOT NULL))
+    let pending=(await deps.db.query(`SELECT o.id,o.numeric_id,q.kind,q.details,q.id AS revision FROM service_orders o
+      JOIN LATERAL (SELECT id,kind,details FROM quality_events WHERE order_id=o.id AND kind IN ('inspection','completed','accepted','absent','issue','fixed') ORDER BY id DESC LIMIT 1) q ON true
+      WHERE o.status IN ('in_progress','completed') AND ($2<>'customer' OR o.customer_id=$1) AND (o.cleaner_id IS NOT NULL OR EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=o.id AND m.cleaner_id IS NOT NULL))
       AND (CASE WHEN $2='customer' THEN o.customer_id=$1 AND q.kind!='issue' AND
        (q.kind='fixed' OR NOT EXISTS(SELECT 1 FROM reviews r WHERE r.order_id=o.id AND r.author_role='customer'))
        ELSE $2='cleaner' AND q.kind='issue' AND domly_order_has_cleaner(o.id,$1) END)
       ORDER BY q.id LIMIT 1`,[u.id,u.role])).rows[0];
+    if(!pending && u.role==='cleaner' && req.query.bidirectional==='1'){
+      pending=(await deps.db.query(`SELECT o.id,o.numeric_id,'client_rating' kind FROM service_orders o
+        WHERE o.status='completed' AND domly_order_has_cleaner(o.id,$1)
+        AND EXISTS(SELECT 1 FROM quality_events q WHERE q.order_id=o.id AND q.kind='inspection')
+        AND NOT EXISTS(SELECT 1 FROM reviews r WHERE r.order_id=o.id AND r.cleaner_id=$1 AND r.author_role='cleaner')
+        ORDER BY o.completed_at DESC LIMIT 1`,[u.id])).rows[0];
+    }
+    if(pending && u.role==='customer' && ['inspection','fixed','completed'].includes(pending.kind)){
+      const o=(await deps.db.query('SELECT * FROM service_orders WHERE id=$1',[pending.id])).rows[0];
+      if(o)pending.scope=await scopeFor(deps.db,u.id,{},o);
+    }
     ok(res,{config,pending:pending??null});
   }));
 
@@ -4747,6 +4760,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const b=req.body,u=req.user!, kind=String(b.kind), note=String(b.note??'').trim().slice(0,2000);
     const order:any=b.orderId?await getVisibleOrder(deps.db,b.orderId,u):null;
     const booking=kind==='booking'&&!order&&u.role==='customer';
+    if(booking)await requirePreviousReview(deps.db,u.id);
     if(!booking&&!order)throw new ApiError(400,'order_required','Укажите заказ.');
     const ack=booking||(kind==='change'&&u.role==='customer')||kind===(u.role==='cleaner'?'cleaner_start':'customer_start');
     if(ack&&order&&u.role==='customer'&&order.customer_id!==u.id)throw new ApiError(403,'forbidden','Чужой заказ.');
@@ -4755,7 +4769,9 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     if(ack&&JSON.stringify(scope)!==JSON.stringify(b.scope))throw new ApiError(409,'scope_changed','Состав заказа изменился. Откройте описание повторно.');
     const photo=typeof b.photo==='string'?b.photo.slice(0,2048):null;
     const details=ack?{scope,date:String(b.date??'').slice(0,10),time:String(b.time??'').slice(0,8),note,photo}:{note,photo};
-    const event=await deps.db.transaction(async tx=>{
+    const event=await deps.db.atomic(async()=>{
+      const tx=deps.db;
+      if(!ack)await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[bookingLock]);
       if(order){
         const current=(await tx.query('SELECT * FROM service_orders WHERE id=$1 FOR UPDATE',[order.id])).rows[0];
         if(!current||current.customer_id!==order.customer_id||
@@ -4764,9 +4780,12 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         if(ack&&JSON.stringify(await scopeFor(tx,u.id,b,current))!==JSON.stringify(scope))
           throw new ApiError(409,'scope_changed','Состав заказа изменился. Откройте описание повторно.');
         if(!ack){
-          const last=(await tx.query("SELECT id,kind FROM quality_events WHERE order_id=$1 AND kind IN ('completed','accepted','absent','issue','fixed') ORDER BY id DESC LIMIT 1",[order.id])).rows[0];
-          if(current.status!=='completed'||last?.id!==b.revision)throw new ApiError(409,'changed','Обновите заказ.');
+          const last=(await tx.query("SELECT id,kind FROM quality_events WHERE order_id=$1 AND kind IN ('inspection','completed','accepted','absent','issue','fixed') ORDER BY id DESC LIMIT 1",[order.id])).rows[0];
+          if(!['completed','in_progress'].includes(current.status)||!last||last.id!==b.revision)throw new ApiError(409,'changed','Обновите заказ.');
           checkTransition(u.role,kind,last.kind,note);
+          if(u.role==='customer'&&current.customer_id!==u.id)throw new ApiError(403,'forbidden','Чужой заказ.');
+          if(kind==='accepted'&&current.status==='in_progress')
+            await transitionOrder(deps.db,deps.notifications,order.id,u,'accept_result');
         }else if(['completed','cancelled'].includes(current.status))throw new ApiError(409,'closed','Заказ закрыт.');
       }
       return (await tx.query('INSERT INTO quality_events(order_id,actor_id,kind,details) VALUES($1,$2,$3,$4) RETURNING id',[order?.id??null,u.id,kind,JSON.stringify(details)])).rows[0];
@@ -4775,7 +4794,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       const target=kind==='issue'?order.cleaner_id:kind==='fixed'?order.customer_id:null;
       const title=kind==='issue'?'Замечания по уборке':'Проверьте исправления';
       const recipients=new Set<string>(target?[target]:[]);
-      if(kind==='issue')for(const m of (await deps.db.query("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND status='completed'",[order.id])).rows)if(m.cleaner_id)recipients.add(m.cleaner_id);
+      if(kind==='issue')for(const m of (await deps.db.query("SELECT cleaner_id FROM order_team_members WHERE order_id=$1 AND status IN ('completed','in_progress')",[order.id])).rows)if(m.cleaner_id)recipients.add(m.cleaner_id);
       for(const recipient of recipients)await deps.notifications.create({userId:recipient,titleRu:title,bodyRu:'Откройте заказ №'+order.numeric_id,targetType:'order',targetId:order.id,dedupeKey:'quality-'+event.id+'-'+recipient});
       if(kind==='issue')await deps.notifications.createAdminEvent({event:'review',titleRu:title,bodyRu:'Заказ №'+order.numeric_id,targetType:'order',targetId:order.id,dedupeKey:'quality-admin-'+event.id});
     }
@@ -4787,7 +4806,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const values: unknown[] = [];
     if (req.user!.role === 'customer') {
       values.push(req.user!.id);
-      filters.push(`r.customer_id=$${values.length}`);
+      filters.push(`r.customer_id=$${values.length} AND r.author_role='customer'`);
     } else if (req.user!.role === 'cleaner') {
       values.push(req.user!.id);
       filters.push(`r.cleaner_id=$${values.length}`);
@@ -4809,16 +4828,16 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
 
   router.post('/reviews', auth(['customer','cleaner']), asyncHandler(async (req,res)=>{
     const saved=await saveOrderReview(deps.db,req.user!,req.body);
-    for(const result of saved.results)if(result.created) {
+    for(const result of saved.results)if(result.created || (req.user!.role==='cleaner' && result.review.rating<=2)) {
       const toCleaner=req.user!.role==='customer';
       const comment=String(result.review.comment??'').trim().slice(0,600);
       // Older Pro apps already understand user -> profile. New apps recognize
       // the review: reference and open the received review directly.
-      await deps.notifications.create({userId:result.target,titleRu:'Новая оценка по заказу',
+      if(toCleaner)await deps.notifications.create({userId:result.target,titleRu:'Новая оценка по заказу',
         bodyRu:`Оценка: ${result.review.rating} из 5.${comment?'\n'+comment:''}${toCleaner?'\nОтзывы: Профиль → Рейтинг.':''}`,
         bodyKk:`Баға: 5 ішінен ${result.review.rating}.${comment?'\n'+comment:''}${toCleaner?'\nПікірлер: Профиль → Рейтинг.':''}`,
         targetType:toCleaner?'user':'order',targetId:toCleaner?'review:'+result.review.id:String(req.body.orderId),dedupeKey:'received-review:'+result.review.id});
-      await deps.notifications.createAdminEvent({event:'review',titleRu:result.review.rating<=2?'Срочно • проверить уборку':result.review.rating===3?'Проверить уборку':'Новый отзыв',bodyRu:`Участник заказа оставил оценку ${result.review.rating}.`,targetType:'review',targetId:result.review.id,dedupeKey:`review-${result.review.id}`});
+      await deps.notifications.createAdminEvent({event:'review',titleRu:!toCleaner?(result.review.rating<=2?'Проверить замечание клинера':'Оценка клиента'):result.review.rating<=2?'Срочно • проверить уборку':result.review.rating===3?'Проверить уборку':'Новый отзыв',bodyRu:`Участник заказа оставил оценку ${result.review.rating}.`,targetType:'review',targetId:result.review.id,dedupeKey:`review-${result.review.id}-${!toCleaner&&result.review.rating<=2?'urgent':'normal'}`});
     }
     ok(res,saved.review,saved.created?201:200);
   }));
@@ -4840,6 +4859,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   }));
 
   router.post('/preorders', auth(['customer']), asyncHandler(async (req, res) => {
+    await requirePreviousReview(deps.db,req.user!.id);
     const row = first((await deps.db.query(
       `INSERT INTO preorders (customer_id, address_id, package_id, desired_date, desired_time, area, status)
        VALUES ($1,$2,$3,$4,$5,$6,'new') RETURNING *`,

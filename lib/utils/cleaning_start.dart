@@ -16,5 +16,5 @@ bool cleaningHasStarted(Map<String, dynamic> order) => const {
 
 String cleanerStartActionLabel(Map<String, dynamic> order) {
   if (awaitingCustomerCleaningStart(order)) return 'Ждём подтверждения клиента';
-  return cleaningHasStarted(order) ? 'Фотоотчет' : 'Начать уборку';
+  return cleaningHasStarted(order) ? 'Передать на проверку' : 'Начать уборку';
 }

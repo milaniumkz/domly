@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../app/debug_session.dart';
 import '../services/backend_api_service.dart';
-import '../services/photo_upload_service.dart';
 
 final _api = BackendApiService.instance;
 
@@ -319,11 +318,12 @@ class QualityGate extends StatefulWidget {
 class _GateState extends State<QualityGate> {
   Timer? timer;
   bool checking = false;
+  static DateTime? snooze;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => check());
-    timer = Timer.periodic(const Duration(seconds: 45), (_) => check());
+    timer = Timer.periodic(const Duration(seconds: 15), (_) => check());
   }
 
   @override
@@ -343,18 +343,25 @@ class _GateState extends State<QualityGate> {
     checking = true;
     try {
       while (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        final result = await _api.getMap('/quality');
+        final result =
+            await _api.getMap('/quality', query: {'bidirectional': '1'});
         if (!mounted ||
             ModalRoute.of(context)?.isCurrent != true ||
             result['pending'] == null) {
           return;
         }
         final p = result['pending'] as Map;
+        if (p['kind'] == 'client_rating' &&
+            (snooze?.isAfter(DateTime.now()) ?? false)) return;
         final done = await showDialog<bool>(
             context: context,
             barrierDismissible: false,
             builder: (_) => QualityForm(order: p, config: result['config']));
-        if (done != true) return;
+        if (done != true) {
+          if (p['kind'] == 'client_rating')
+            snooze = DateTime.now().add(const Duration(hours: 1));
+          return;
+        }
       }
     } catch (e) {
       debugPrint('Quality check unavailable: ${e.runtimeType}');
@@ -382,7 +389,8 @@ class _FormState extends State<QualityForm> {
   final feedback = <String, dynamic>{};
   bool busy = false, issue = false, late = false;
   String note = '';
-  String? photo, error;
+  String? error;
+  bool get pro => widget.order['kind'] == 'client_rating';
   Widget stars(int value, ValueChanged<int> change) => Row(children: [
         for (int i = 1; i <= 5; i++)
           Expanded(
@@ -407,7 +415,6 @@ class _FormState extends State<QualityForm> {
           'rating': score,
           'feedback': feedback,
           'comment': note,
-          'photoUrl': photo,
           'positiveTraits': score >= 4 ? tags.toList() : [],
           'negativeTraits': [
             if (score < 4) ...tags,
@@ -415,8 +422,8 @@ class _FormState extends State<QualityForm> {
           ]
         });
       } else {
-        await (widget.api ?? _api).postMap('/quality',
-            body: {...body, 'kind': kind, 'note': note, 'photo': photo});
+        await (widget.api ?? _api)
+            .postMap('/quality', body: {...body, 'kind': kind, 'note': note});
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -436,19 +443,21 @@ class _FormState extends State<QualityForm> {
   Widget build(BuildContext context) {
     final p = widget.order, c = widget.config;
     final fixing = p['kind'] == 'issue',
-        review = ['absent', 'accepted'].contains(p['kind']);
+        review = ['client_rating', 'absent', 'accepted'].contains(p['kind']);
     return PopScope(
-        canPop: false,
+        canPop: pro && !busy,
         child: AlertDialog(
             scrollable: true,
             title: Text(
-                "Заказ №${p['numeric_id']} • ${review ? 'Оцените уборку' : fixing ? 'Замечания клиента' : 'Приёмка уборки'}"),
+                "${p['numeric_id'] == null ? '' : 'Заказ №${p['numeric_id']} • '}${pro ? 'Оцените клиента' : review ? 'Оцените уборку' : fixing ? 'Замечания клиента' : 'Приёмка уборки'}"),
             content: SizedBox(
                 width: 420,
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!fixing)
+                      if (pro)
+                        Text('Отзыв увидят только сотрудники DOMLY.'.tr()),
+                      if (!fixing && !pro)
                         Align(
                             alignment: Alignment.centerRight,
                             child: TextButton(
@@ -461,20 +470,33 @@ class _FormState extends State<QualityForm> {
                           score = i;
                         }),
                         if (score > 0) ...[
-                          Text(const [
-                            '',
-                            'Очень плохо',
-                            'Плохо',
-                            'Удовлетворительно',
-                            'Очень хорошо',
-                            'Превосходно'
-                          ][score]
-                              .tr()),
+                          if (pro)
+                            Text(const [
+                              '',
+                              'Неприемлемое поведение',
+                              'Сложный клиент',
+                              'Нейтральный клиент',
+                              'Хороший клиент',
+                              'Отличный клиент'
+                            ][score]
+                                .tr())
+                          else
+                            Text(const [
+                              '',
+                              'Очень плохо',
+                              'Плохо',
+                              'Удовлетворительно',
+                              'Очень хорошо',
+                              'Превосходно'
+                            ][score]
+                                .tr()),
                           Text(
                               'Что вы хотите отметить? Можно выбрать несколько пунктов или пропустить.'
                                   .tr()),
                           Wrap(spacing: 5, children: [
-                            for (final t in (c['$score'] as String)
+                            for (final t in (c[pro ? 'client$score' : '$score']
+                                        as String? ??
+                                    '')
                                 .split('\n')
                                 .map((e) => e.trim())
                                 .where((e) => e.isNotEmpty)
@@ -485,7 +507,8 @@ class _FormState extends State<QualityForm> {
                                   onSelected: (v) => setState(() {
                                         if (v) {
                                           tags.add(t);
-                                          if (t == 'Пришла вовремя') {
+                                          if (t == 'Пришла вовремя' ||
+                                              t == 'Пунктуальная') {
                                             late = false;
                                           }
                                         } else {
@@ -493,81 +516,123 @@ class _FormState extends State<QualityForm> {
                                         }
                                       }))
                           ]),
-                          CheckboxListTile(
-                              value: late,
-                              title: Text('Клинер опоздала'.tr()),
-                              onChanged: (v) => setState(() {
-                                    late = v == true;
-                                    if (late) tags.remove('Пришла вовремя');
-                                  })),
-                          ExpansionTile(
-                              title: Text('Оценить по категориям'.tr()),
-                              children: [
-                                for (final entry in const {
-                                  'quality': 'Качество уборки',
-                                  'skills': 'Профессионализм',
-                                  'communication': 'Общение',
-                                  'discipline': 'Дисциплина'
-                                }.entries) ...[
-                                  Text(entry.value.tr()),
-                                  stars(feedback[entry.key] ?? 0, (i) {
-                                    if (feedback[entry.key] == i) {
-                                      feedback.remove(entry.key);
-                                    } else {
-                                      feedback[entry.key] = i;
-                                    }
-                                  })
-                                ]
-                              ]),
-                          for (final key in ['repeat', 'recommend']) ...[
-                            Text(c[key]),
-                            Wrap(spacing: 6, children: [
-                              for (final opt in (key == 'repeat'
-                                      ? <dynamic, String>{
-                                          'yes': 'Да',
-                                          'no': 'Нет',
-                                          'unsure': 'Не уверен(а)'
-                                        }
-                                      : <dynamic, String>{
-                                          true: 'Да',
-                                          false: 'Нет'
-                                        })
-                                  .entries)
-                                ChoiceChip(
-                                    label: Text(opt.value.tr()),
-                                    selected: feedback[key] == opt.key,
-                                    onSelected: (v) => setState(() {
-                                          if (v) {
-                                            feedback[key] = opt.key;
-                                          } else {
-                                            feedback.remove(key);
+                          if (pro) ...[
+                            for (final key in ['comfort', 'returnVisit']) ...[
+                              Text(c[key].toString().tr()),
+                              Wrap(spacing: 6, children: [
+                                for (final opt in {
+                                  'yes': 'Да',
+                                  'no': 'Нет',
+                                  if (key == 'comfort')
+                                    'partial': 'Частично'
+                                  else
+                                    'conditional': 'При определённых условиях'
+                                }.entries)
+                                  ChoiceChip(
+                                      label: Text(opt.value.tr()),
+                                      selected: feedback[key] == opt.key,
+                                      onSelected: (v) => setState(() {
+                                            if (v) {
+                                              feedback[key] = opt.key;
+                                            } else {
+                                              feedback.remove(key);
+                                            }
+                                          }))
+                              ])
+                            ]
+                          ] else ...[
+                            CheckboxListTile(
+                                value: late,
+                                title: Text('Клинер опоздала'.tr()),
+                                onChanged: (v) => setState(() {
+                                      late = v == true;
+                                      if (late)
+                                        tags.removeAll(
+                                            ['Пришла вовремя', 'Пунктуальная']);
+                                    })),
+                            ExpansionTile(
+                                title: Text('Оценить по категориям'.tr()),
+                                children: [
+                                  for (final entry in const {
+                                    'quality': 'Качество уборки',
+                                    'skills': 'Профессионализм',
+                                    'communication': 'Общение',
+                                    'discipline': 'Дисциплина'
+                                  }.entries) ...[
+                                    Text(entry.value.tr()),
+                                    stars(feedback[entry.key] ?? 0, (i) {
+                                      if (feedback[entry.key] == i) {
+                                        feedback.remove(entry.key);
+                                      } else {
+                                        feedback[entry.key] = i;
+                                      }
+                                    })
+                                  ]
+                                ]),
+                            for (final key in ['repeat', 'recommend']) ...[
+                              Text(c[key]),
+                              Wrap(spacing: 6, children: [
+                                for (final opt in (key == 'repeat'
+                                        ? <dynamic, String>{
+                                            'yes': 'Да',
+                                            'no': 'Нет',
+                                            'unsure': 'Не уверен(а)'
                                           }
-                                        }))
-                            ])
+                                        : <dynamic, String>{
+                                            true: 'Да',
+                                            false: 'Нет'
+                                          })
+                                    .entries)
+                                  ChoiceChip(
+                                      label: Text(opt.value.tr()),
+                                      selected: feedback[key] == opt.key,
+                                      onSelected: (v) => setState(() {
+                                            if (v) {
+                                              feedback[key] = opt.key;
+                                            } else {
+                                              feedback.remove(key);
+                                            }
+                                          }))
+                              ])
+                            ]
                           ]
                         ]
                       ] else ...[
                         if (p['kind'] == 'fixed' || fixing)
                           Text(p['details']['note'] ?? ''),
-                        if ((p['kind'] == 'fixed' || fixing) &&
-                            p['details']?['photo'] is String &&
-                            (p['details']['photo'] as String).isNotEmpty)
-                          Image.network(
-                            p['details']['photo'],
-                            height: 200,
-                            fit: BoxFit.contain,
-                            errorBuilder: (_, __, ___) =>
-                                Text('Не удалось загрузить фото'.tr()),
-                          ),
                         if (!fixing && !issue) ...[
-                          Text(c['warning']),
-                          action('accepted', 'Принимаю без замечаний', true),
+                          if (p['scope'] is Map) ...[
+                            ExpansionTile(
+                                title: Text('Что входит в уборку'.tr()),
+                                children: [
+                                  for (final t in p['scope']['tasks'])
+                                    ListTile(title: Text(t.toString().tr()))
+                                ]),
+                            if ((p['scope']['extras'] as List).isNotEmpty)
+                              ExpansionTile(
+                                  title: Text('Дополнительные услуги'.tr()),
+                                  children: [
+                                    for (final a in p['scope']['extras'])
+                                      ListTile(
+                                          title: Text(
+                                              "${a['title_ru']} × ${a['quantity']}"),
+                                          subtitle:
+                                              Text(a['description_ru'] ?? ''))
+                                  ])
+                          ],
+                          Card(
+                              color: const Color(0xfffff3df),
+                              child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Text(c['warning'].toString().tr(),
+                                      style: const TextStyle(
+                                          color: Color(0xff694618))))),
+                          action('accepted', 'Претензий не имею', true),
                           OutlinedButton(
                               onPressed: busy
                                   ? null
                                   : () => setState(() => issue = true),
                               child: Text('Есть замечания'.tr())),
-                          action('absent', 'Не могу проверить лично', true)
                         ]
                       ],
                       if (review || issue || fixing) ...[
@@ -581,36 +646,14 @@ class _FormState extends State<QualityForm> {
                                     : fixing
                                         ? 'Что исправили?'
                                         : 'Где и что нужно исправить?')),
-                        TextButton(
-                            onPressed: busy
-                                ? null
-                                : () async {
-                                    if (photo != null) {
-                                      setState(() => photo = null);
-                                      return;
-                                    }
-                                    setState(() => busy = true);
-                                    try {
-                                      final url = await PhotoUploadService()
-                                          .pickAndUpload(
-                                              folder: "reviews/${p['id']}",
-                                              filePrefix: 'quality');
-                                      if (mounted) setState(() => photo = url);
-                                    } catch (_) {
-                                      if (mounted) {
-                                        setState(() => error =
-                                            'Не удалось прикрепить фото');
-                                      }
-                                    } finally {
-                                      if (mounted) setState(() => busy = false);
-                                    }
-                                  },
-                            child: Text((photo == null
-                                    ? 'Прикрепить фото'
-                                    : 'Удалить фото')
-                                .tr())),
+                        if (pro && score > 0 && score <= 2)
+                          Text('Комментарий обязателен при 1–2 звёздах'.tr()),
                         if (review)
-                          action('rating', 'Отправить оценку', score > 0)
+                          action(
+                              'rating',
+                              'Отправить оценку',
+                              score > 0 &&
+                                  (!pro || score > 2 || note.trim().isNotEmpty))
                         else
                           action(
                               fixing ? 'fixed' : 'issue',
@@ -625,10 +668,15 @@ class _FormState extends State<QualityForm> {
                                   : () => setState(() {
                                         issue = false;
                                         note = '';
-                                        photo = null;
                                       }),
                               child: Text('Назад'.tr()))
                       ],
+                      if (pro)
+                        TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => Navigator.pop(context, false),
+                            child: Text('Позже'.tr())),
                       if (fixing)
                         TextButton(
                             onPressed: busy
@@ -644,5 +692,23 @@ class _FormState extends State<QualityForm> {
                             child: Text('Обновить статус'.tr()))
                       ]
                     ]))));
+  }
+}
+
+Future<void> openOrderRating(BuildContext context, String id,
+    {bool pro = false}) async {
+  try {
+    final data = await _api.getMap('/quality', query: {'settings': '1'});
+    if (!context.mounted) return;
+    await showDialog<bool>(
+        context: context,
+        barrierDismissible: pro,
+        builder: (_) => QualityForm(
+            order: {'id': id, 'kind': pro ? 'client_rating' : 'accepted'},
+            config: data['config']));
+  } catch (_) {
+    if (context.mounted)
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось загрузить форму оценки.'.tr())));
   }
 }

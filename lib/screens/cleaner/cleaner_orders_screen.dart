@@ -1,7 +1,7 @@
 import '../../quality/quality.dart';
 import '../../utils/cleaner_order_history.dart';
 import '../../theme/domly_palette.dart';
-import '../common/customer_rating_dialog.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -520,11 +520,7 @@ class _CleanerOrdersScreenState extends State<CleanerOrdersScreen>
               .tr(params: {'p0': ((order['package'] ?? '—')).toString()})),
           if (status == 'completed')
             TextButton(
-                onPressed: () => showCustomerRatingDialog(context,
-                    submit: (rating, note) => _data.submitCustomerReview(
-                        orderId: _statusTargetId(order),
-                        rating: rating,
-                        text: note)),
+                onPressed: () => openOrderRating(context,_statusTargetId(order),pro:true),
                 child: Text('Оценить клиента'.tr())),
           if (status != 'completed') ...[
             const SizedBox(height: 2),
@@ -1393,7 +1389,7 @@ class _CleanerOrdersScreenState extends State<CleanerOrdersScreen>
         context,
         title: 'Запрос отправлен клиенту',
         subtitle:
-            'Фотоотчёт и завершение будут доступны после подтверждения старта.',
+            'После подтверждения старта заполните чек-лист и передайте уборку на проверку.',
         type: DomlySnackBarType.info,
       );
       return;
