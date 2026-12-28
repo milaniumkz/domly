@@ -26,3 +26,4 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
             "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/qcheck27.cjs
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" 'curl -sf localhost:2019/config/ |grep -oE "127[.]0[.]0[.]1:(8080|18081)"|sort|uniq -c; journalctl -u caddy --since "3 min ago" --no-pager -o cat |grep -c "dial tcp" || true'

@@ -12,6 +12,8 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select p.provider,p.payload->>'kind' kind,p.numeric_id,p.status,p.created_at,p.amount,o.updated_at,(o.state->>'kaspiPosOperationId' is not null) linked,o.state->>'kaspiPosCreateState' step,o.state->>'kaspiPosBankState' bank,o.state->>'kaspiPosCheckedAt' checked,o.state->'previousLink'->>'kaspiPosBankState' link from payments p left join kaspi_web_operations o on p.id=o.payment_id join kaspi_web_config c on c.pilot_id=p.customer_id order by p.created_at desc limit 3")).rows);
+result.push((await db.query("select p.numeric_id,p.amount,p.status,w.state->>'provider' mode,w.state->>'kaspiPosBankState' bank,g.issued_at from payments p join kaspi_web_operations w on w.payment_id=p.id left join gift_certificates g on g.payment_id=p.id where p.numeric_id in (316,320,321) order by p.numeric_id")).rows);
+result.push((await db.query("select user_role,count(*),count(*) filter(where http_status>=500) errors from tech_events where started_at>now()-interval '3 minutes' group by 1")).rows);
+const {adminPaymentHistory}=require('./dist/modules/adminPaymentHistory');const page=await adminPaymentHistory(db,{limit:50,tab:'all'});result.push({total:page.total,items:page.items.length});
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
