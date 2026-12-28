@@ -17,6 +17,6 @@ for(const tab of ['all','waiting','cancelled']){
  const start=Date.now();const page=await adminPaymentHistory(db,{limit:50,tab});
  result.push({tab,total:page.total,items:page.items.length,ms:Date.now()-start});
 }
-result.push((await db.query("select user_role,count(*),count(*) filter(where http_status>=500) errors,count(*) filter(where action like '%payment-history%' and http_status=200) history_ok,max(started_at) from tech_events where started_at>'2026-12-28T09:54:02Z' group by 1")).rows);
+result.push((await db.query("select user_role,count(*),count(*) filter(where http_status between 500 and 599) errors,count(*) filter(where action like '%payment-history%' and http_status=200) history_ok,max(started_at) from tech_events where started_at>'2026-12-28T09:54:02Z' group by 1")).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
