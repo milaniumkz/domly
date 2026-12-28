@@ -45,6 +45,12 @@ class DiagnosticTests(unittest.TestCase):
   for k,v in c.items():labels[k[1]]+=v
   self.assertEqual(labels['ROWS_SCANNED'],3);self.assertEqual(labels['KEYWORD_ERROR_LINE'],3);self.assertEqual(labels['STRUCTURED_ERROR_LINE'],2);self.assertEqual(labels['KEYWORD_UNCLASSIFIED'],1);self.assertEqual(labels['NO_SUCH_OBJECT'],1);self.assertEqual(labels['ACCESS_DENIED'],1);self.assertNotIn('SECRET',repr(c))
   self.assertEqual(minio('Error: arbitrary SECRET'),'UNKNOWN')
+ def test_refined_fixed_patterns_and_unknown(self):
+  self.assertEqual(pg("ERROR: current transaction is aborted, secret transaction details"),"TRANSACTION_ABORTED")
+  self.assertEqual(pg("ERROR: permission denied for table SECRET"),"QUERY_OR_ACCESS")
+  self.assertEqual(minio("Error: grid: PRIVATE connection reset by peer"),"NETWORK")
+  self.assertEqual(minio("Error: unknown SECRET"),"UNKNOWN")
+  self.assertEqual(pg("ERROR: user payload includes current transaction is aborted"),"UNKNOWN")
  def test_http_success_only_if_explicit(self):
   start,end=WINS[2][1:];c=Counter()
   for body in ('statusCode=200','successful text without code','statusCode=503','failed exception'):
