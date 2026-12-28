@@ -12,8 +12,8 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select p.numeric_id,p.amount,p.status,w.state->>'provider' mode,w.state->>'kaspiPosBankState' bank,g.issued_at from payments p join kaspi_web_operations w on w.payment_id=p.id left join gift_certificates g on g.payment_id=p.id where p.numeric_id in (316,320,321) order by p.numeric_id")).rows);
-result.push((await db.query("select user_role,count(*),count(*) filter(where http_status>=500) errors from tech_events where started_at>now()-interval '3 minutes' group by 1")).rows);
-const {adminPaymentHistory}=require('./dist/modules/adminPaymentHistory');const page=await adminPaymentHistory(db,{limit:50,tab:'all'});result.push({total:page.total,items:page.items.length});
+result.push((await db.query("select value->'enabled' enabled,value->'events' events from app_settings where key='adminNotificationRules'")).rows);
+result.push((await db.query("select count(*) from users where role in ('admin','superadmin')")).rows);
+result.push((await db.query("select audience from kaspi_web_config")).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
