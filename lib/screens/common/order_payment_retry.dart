@@ -1,4 +1,5 @@
 import '../../services/app_config_service.dart';
+import '../../services/backend_api_service.dart';
 import '../../utils/bonus_policy_utils.dart';
 import '../../localization/translation_controller.dart';
 import 'package:flutter/material.dart';
@@ -13,7 +14,8 @@ class OrderPaymentRetry extends StatefulWidget {
       {super.key,
       required this.order,
       required this.data,
-      this.loadBonusOptions});
+      this.loadBonusOptions, this.api});
+  final BackendApiService? api;
   final Map<String, dynamic> order;
   final FirestoreDataService data;
   final Future<Map<String, int>> Function()? loadBonusOptions;
@@ -55,7 +57,7 @@ class _OrderPaymentRetryState extends State<OrderPaymentRetry> {
           : 0;
       String? phone;
       if (method.method == DomlyPaymentMethod.kaspi) {
-        phone = await showKaspiInvoiceRequestDialog(context);
+        phone = await showKaspiInvoiceRequestDialog(context,api:widget.api);
         if (!mounted || phone == null) return;
       }
       final result = await PaymentLinkService.runBlocking(context,

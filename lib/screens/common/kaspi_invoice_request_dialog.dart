@@ -41,8 +41,8 @@ class DomlyPaymentSelection {
 }
 
 String kaspiSum(int n)=>n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'),(m)=>'${m[1]} ');
-Future<String?> showKaspiInvoiceRequestDialog(BuildContext context,{int total=0,int gift=0,bool switching=false}) async {
-  final result = await showKaspiInvoiceRequestOptionsDialog(context,webTotal:total,webGift:gift, switching:switching);
+Future<String?> showKaspiInvoiceRequestDialog(BuildContext context,{int total=0,int gift=0,bool switching=false,BackendApiService? api}) async {
+  final result = await showKaspiInvoiceRequestOptionsDialog(context,webTotal:total,webGift:gift, switching:switching,api:api);
   return result?.phone;
 }
 
@@ -399,12 +399,13 @@ Future<KaspiInvoiceRequestResult?> showKaspiInvoiceRequestOptionsDialog(
   int paymentAmount = 0,
   bool initialUseBonus = false,
   int webTotal=0, int webGift=0, bool switching=false, bool remoteOnly=false,
+  BackendApiService? api,
 }) async {
   var direct=!kIsWeb || const bool.fromEnvironment('DOMLY_KASPI_WEB');
   if(direct){
     late final Map<String,dynamic> status;
     try {
-      status=await BackendApiService.instance.getMap('/kaspi-web/ready');
+      status=await (api ?? BackendApiService.instance).getMap('/kaspi-web/ready');
     } catch (_) {
       if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Оплата временно недоступна.'.tr())));
       return null;

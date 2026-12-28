@@ -543,7 +543,7 @@ class _GiftCertificatesScreenState extends State<GiftCertificatesScreen> {
       if (selection == null || !mounted) return;
       final paymentId = gift['payment_id'];
       if (selection.method == DomlyPaymentMethod.kaspi) {
-        final phone = await showKaspiInvoiceRequestDialog(context,total:num.tryParse('${gift['amount']}')?.round()??0,switching:gift['provider']=='kaspi_direct');
+        final phone = await showKaspiInvoiceRequestDialog(context,total:num.tryParse('${gift['amount']}')?.round()??0,switching:gift['provider']=='kaspi_direct',api:_api);
         if (phone == null || !mounted) return;
         final invoice=await PaymentLinkService.runBlocking(
           context,
