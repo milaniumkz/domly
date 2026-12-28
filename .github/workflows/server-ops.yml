@@ -26,4 +26,4 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
             "cd '$DEPLOY_PATH/current' && docker compose -p domly-backend exec -T api node" < scripts/server/qcheck27.cjs
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" 'set -e; curl -fsS http://127.0.0.1:8080/ready >/dev/null; caddy validate --config /etc/caddy/Caddyfile; systemctl restart caddy; sleep 2; curl -fsS https://domly.kz/ready >/dev/null; echo ROUTING_RESTORED'
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" 'journalctl -u caddy --since "2026-12-28 09:54:02" --no-pager -o cat |grep -c "dial tcp" || true'
