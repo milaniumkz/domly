@@ -12,6 +12,13 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-result.push((await db.query("select w.state->>'kaspiPosIssueError' code,w.state->'previousLink'->>'kaspiPosBankState' qr,p.payload->'adminCancellation'->>'scope' scope,o.status,(select count(*) from quality_events where order_id=o.id and kind='inspection') inspection from payments p join kaspi_web_operations w on w.payment_id=p.id join service_orders o on o.id=p.order_id where p.numeric_id=326")).rows);
+const w=(await db.query("select w.state,o.status,(select kind from quality_events where order_id=o.id order by id desc limit 1) last from payments p join kaspi_web_operations w on w.payment_id=p.id join service_orders o on o.id=p.order_id where p.numeric_id=326")).rows[0];
+const storeFor=p=>({readStoreAsync:async()=>({payments:[p],auditLogs:[]}),withStoreAsync:async fn=>fn({payments:[p],auditLogs:[]})});
+for(const mode of ['checkPaymentLink','recoverInvoice']){
+const p=mode==='checkPaymentLink'?w.state.previousLink:w.state;
+const svc=require('./kaspi/kaspi_pos').createKaspiService({store:storeFor(p)});
+const r=await svc[mode]({paymentId:p.paymentId,confirm:true},{user:{id:'domly-web',role:'admin'}});
+result.push({mode,success:r.success,state:r.bankState,code:r.code});}
+result.push({status:w.status,last:w.last});
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
