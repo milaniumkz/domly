@@ -147,13 +147,18 @@ class KaspiProtocol {
     const path = '/v02/history/operations', body = JSON.stringify({ EndDate: new Date().toISOString().slice(0, 10), LastTransactionDate: '', StatementPeriodCode: 0 });
     bankData((await this.request(QRPAY, path, this.headers(QRPAY, path, session, body), body)).body); return true;
   }
-  async createInvoice(session, payment) {
+  async createInvoice(session, payment, remember) {
     const path = '/v01/remote/create';
     const body = JSON.stringify({ PhoneNumber: phone10(payment.kaspiPhone), Amount: payment.amount, Comment: `DomLY ${payment.paymentId}` });
     const data = bankData((await this.request(QRPAY, path, this.headers(QRPAY, path, session, body), body)).body);
-    const id = data.QrOperationId ?? data.Id;
-    if ((typeof id === 'number' && !Number.isSafeInteger(id)) || !/^[1-9]\d{0,29}$/.test(String(id)) || bankAmount(data.Amount) !== Number(payment.amount) || phone10(data.ClientMobile) !== phone10(payment.kaspiPhone))
-      throw new KaspiError('KASPI_INVOICE_RESPONSE_UNCERTAIN', true);
+    const id = remoteId(data);
+    if (!id) throw new KaspiError('KASPI_INVOICE_RESPONSE_UNCERTAIN', true);
+    // Persist the bank reference before inspecting optional echoed fields.
+    if (remember) await remember(id);
+    const mobile = data.ClientMobile ?? data.PhoneNumber;
+    if ((data.Amount != null && bankAmount(data.Amount) !== Number(payment.amount)) ||
+        (mobile != null && phone10(mobile) !== phone10(payment.kaspiPhone)))
+      throw new KaspiError('KASPI_PAYMENT_BINDING_MISMATCH', true);
     return { operationId: String(id) };
   }
   async createTestLink(session, data = {}) { return this.createPaymentLink(session, { amount: 100 }, data); }
@@ -182,9 +187,25 @@ class KaspiProtocol {
     const path = '/v02/kaspi-qr/status?qrOperationId=' + encodeURIComponent(id);
     return bankData((await this.request(QRPAY, path, this.headers(QRPAY, path, session))).body);
   }
+  async invoiceHistory(session) {
+    const path='/v01/remote/history', body=JSON.stringify({MaxResult:20});
+    return bankData((await this.request(QRPAY,path,this.headers(QRPAY,path,session,body),body)).body).Operations || [];
+  }
+  async cancelRemote(session,id) {
+    if (!Number.isSafeInteger(Number(id)) || String(Number(id))!==id || Number(id)<=0)
+      throw new KaspiError('KASPI_PAYMENT_BINDING_MISMATCH');
+    const path='/v01/remote/cancel', body=JSON.stringify({qrOperationId:Number(id)});
+    // Never infer a terminal status from the cancel response. Read details again.
+    await this.request(QRPAY,path,this.headers(QRPAY,path,session,body),body);
+  }
   async invoiceDetails(session, id) {
     const path = '/v02/remote/details?operationId=' + encodeURIComponent(id);
     return bankData((await this.request(QRPAY, path, this.headers(QRPAY, path, session))).body);
   }
 }
-module.exports = { KaspiProtocol, KaspiError, phone10, bankAmount };
+function remoteId(data) {
+  const id = typeof data === 'object' && data ? [data.QrOperationId,data.OperationId,data.RemotePaymentId,data.Id].find(v=>v!=null && String(v)!=='0') : data;
+  if (typeof id === 'number' && !Number.isSafeInteger(id)) return null;
+  return /^[1-9]\d{0,29}$/.test(String(id)) ? String(id) : null;
+}
+module.exports = { remoteId, KaspiProtocol, KaspiError, phone10, bankAmount };

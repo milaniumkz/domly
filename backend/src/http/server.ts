@@ -132,6 +132,15 @@ const bccRecoveryTimer = setInterval(() => {
 }, 60_000);
 bccRecoveryTimer.unref();
 
+let syncingDirect=false;
+const directTimer=setInterval(async()=>{
+  if(syncingDirect)return;
+  syncingDirect=true;
+  try{await v1.recoverDirect();}
+  catch{logger.error('kaspi_direct_check_unavailable');}
+  finally{syncingDirect=false;}
+},12000);
+directTimer.unref();
 let checkingSwitches=false;
 const kaspiSwitchTimer=setInterval(async()=>{
   if(checkingSwitches)return;
@@ -142,7 +151,14 @@ const kaspiSwitchTimer=setInterval(async()=>{
 },60000);
 kaspiSwitchTimer.unref();
 
+if(process.env.DOMLY_STANDBY==='1'){
+  clearInterval(directTimer);
+  clearInterval(kaspiSwitchTimer);
+  clearInterval(bccRecoveryTimer);
+}
+
 async function shutdown(signal: string) {
+  clearInterval(directTimer);
   clearInterval(kaspiSwitchTimer);
   clearInterval(bccRecoveryTimer);
   logger.info('domly_backend_stopping', { signal });

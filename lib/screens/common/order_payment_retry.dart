@@ -67,6 +67,7 @@ class _OrderPaymentRetryState extends State<OrderPaymentRetry> {
               bonusToSpend: bonus),
           message: 'Создаём новый платёж...');
       if (!mounted) return;
+      if (await showKaspiWaiting(context,result)||!mounted) return;
       if ((result['payableAmount'] as num? ?? 0) == 0) {
         showDomlySnackBar(context,
             title: 'Оплата подтверждена',

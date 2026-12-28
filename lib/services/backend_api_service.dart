@@ -1,4 +1,4 @@
-import 'package:url_launcher/url_launcher.dart';
+
 import '../localization/translation_controller.dart';
 import 'client_telemetry.dart';
 import 'purchase_measurement.dart';
@@ -255,19 +255,22 @@ class BackendApiService {
       final payment=decoded['payment'];
       final id=decoded['kaspiWebId']??(payment is Map?payment['kaspiWebId']:null);
       if(id!=null){
-        final issued=await postMap('/kaspi-web/$id/issue',body:{});
-        if(body?['kaspiWebMode']=='link'){
-          final url=Uri.tryParse(issued['paymentUrl']?.toString()??'');
-          if(url==null||url.scheme!='https'||url.host!='pay.kaspi.kz'||url.userInfo.isNotEmpty||url.hasPort||!await launchUrl(url,webOnlyWindowName:'_self')){
-            throw StateError('Не удалось открыть Kaspi. Не создавайте второй счёт.'.tr());
-          }
+        decoded['kaspiWebId']=id;
+        decoded['webMode']=body?['kaspiWebMode'];
+        try{
+          final issued=await postMap('/kaspi-web/$id/issue',body:{});
+          decoded['webUrl']=issued['paymentUrl'];
+          decoded['bankState']=issued['bankState'];
+        }on BackendApiException catch(e){
+          if(e.statusCode>=400 && e.statusCode<500 && e.code!='kaspi_paid')rethrow;
+          decoded['bankState']='unknown';
         }
       }else if(decoded['payableAmount']!=0){
         throw StateError('Не удалось проверить счёт Kaspi. Проверьте платежи перед повтором.'.tr());
       }
     }
 
-    if (method != 'GET') dataRevision.value++;
+    if (method != 'GET' && !(path.startsWith('/kaspi-web/') && path.endsWith('/status'))) dataRevision.value++;
     if (method == 'POST' && decoded is Map && token != null &&
         PurchaseMeasurement.mobile && !path.contains('cancel') &&
         (decoded.containsKey('paymentId') || decoded['payment'] is Map)) {

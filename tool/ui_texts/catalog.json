@@ -4439,6 +4439,7 @@
     "source": "Закрыть",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart",
+      "lib/screens/common/kaspi_invoice_request_dialog.dart",
       "lib/screens/common/notifications_screen.dart",
       "lib/ui/info_dialog.dart",
       "lib/ui/referral_share.dart"
@@ -7162,13 +7163,6 @@
     ]
   },
   {
-    "key": "t_6ba01a7acdbd85ce",
-    "source": "Не удалось открыть Kaspi. Не создавайте второй счёт.",
-    "locations": [
-      "lib/services/backend_api_service.dart"
-    ]
-  },
-  {
     "key": "t_88d0386466de454c",
     "source": "Не удалось открыть главный экран",
     "locations": [
@@ -8066,6 +8060,13 @@
     ]
   },
   {
+    "key": "t_673a612d39a35b81",
+    "source": "Ожидаем оплаты",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_03c5ea3ccdce142b",
     "source": "Ожидаем проверку оплаты менеджером",
     "locations": [
@@ -8373,6 +8374,20 @@
     "locations": [
       "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/house_waitlist_screen.dart"
+    ]
+  },
+  {
+    "key": "t_87f5b750996b2cf8",
+    "source": "Оплатите в приложении Kaspi или выставьте удалённый счёт на другой номер Kaspi.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_fea34dd85cb94b2a",
+    "source": "Оплатите выставленный счёт в приложении Kaspi.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
@@ -8708,6 +8723,13 @@
     "source": "Отклонён",
     "locations": [
       "lib/utils/working_schedule.dart"
+    ]
+  },
+  {
+    "key": "t_3e23538ac897ea4b",
+    "source": "Откройте Kaspi кнопкой ниже.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
@@ -12377,6 +12399,13 @@
     ]
   },
   {
+    "key": "t_8b7108dbab494bac",
+    "source": "Ссылка закрыта",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
     "key": "t_c262aa09f02838c2",
     "source": "Ставка за рабочий день",
     "locations": [
@@ -12620,6 +12649,13 @@
     "locations": [
       "lib/screens/client/orders_screen.dart",
       "lib/utils/order_display.dart"
+    ]
+  },
+  {
+    "key": "t_31a33e5e0c54c984",
+    "source": "Счёт отклонён или закрыт",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {
@@ -13457,6 +13493,13 @@
     "source": "Услуги с пометкой \"Оплачивается отдельно при оценке специалиста\" менеджер рассчитает отдельно.",
     "locations": [
       "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_f047e3fdc419faea",
+    "source": "Уточняем статус в Kaspi. Проверьте счета в приложении. Не оплачивайте повторно.",
+    "locations": [
+      "lib/screens/common/kaspi_invoice_request_dialog.dart"
     ]
   },
   {

@@ -119,6 +119,8 @@ export async function checkUnpaidOrders(db:Database,n:Notifications,now=new Date
           await db.query('UPDATE service_orders SET unpaid_admin_day=scheduled_date WHERE id=$1',[o.id]);
         }
         if(!o.customer_due||uncertain)return;
+        // Direct Kaspi has a payment-level warning, including packages without a booked date.
+        if(payments.some(p=>p.provider==='kaspi_direct'&&p.status==='invoice_requested'))return;
         if(o.pending_package && (await db.query(`SELECT 1 FROM service_orders
           WHERE customer_package_id=$1 AND id<>$2 AND status NOT IN ('draft','cancelled','canceled') LIMIT 1`,
           [o.customer_package_id,o.id])).rows.length)return;

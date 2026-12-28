@@ -471,6 +471,7 @@ export const openApiSpec = {
     '/admin/kaspi-cashier/{action}': { post: { ...secured('Суперадмин управляет кассой и доступом к прямым платежам на сайте'), parameters: [path('action')], description:'getStatus, startLogin, verifyLogin, selectOrganization, checkConnection, configure, disconnect. Код подтверждения и данные сессии банка не включаются в ответ.' } },
     '/kaspi-web/ready': { get: secured('Доступность прямой оплаты Kaspi для текущего клиента сайта') },
     '/kaspi-web/{id}/issue': { post: { ...secured('Создать ссылку или удалённый счёт по собственному платежу'), parameters: [path('id')] } },
+    '/kaspi-web/{id}/status': { post: { ...secured('Проверить оплату своего счёта Kaspi и применить подтверждённый результат'), parameters: [path('id')] } },
     '/payments/methods': { get: { summary: 'Доступные способы оплаты', responses: okError() } },
     '/payments/my': { get: secured('Клиент: история своих платежей') },
     '/payments': { get: secured('Админ: платежи с данными клиента/заказа') },

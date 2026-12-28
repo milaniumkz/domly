@@ -78,7 +78,7 @@ export function kaspiWeb(db: Database, options:any={}) {
     const existing=await loadPayment(id,user);
     if(existing){
       if(existing.provider==='kaspi_manual'){
-        if(!link && existing.kaspiPhone===phone && !existing.kaspiPosAttemptId)
+        if(!link && existing.kaspiPhone===phone)
           return {kaspiWebId:id};
         throw new ApiError(409,'kaspi_invoice_active','Счёт уже запрошен. Проверьте счета в Kaspi.kz.');
       }
@@ -138,7 +138,11 @@ export function kaspiWeb(db: Database, options:any={}) {
     return unwrap(await context.run({id,previous},()=>service[method]({paymentId:id,confirm:true},actor('domly-web:'+user))));
   }
   async function operate(id:string,user:string,check=false,monitor=false){
-    const p=await loadPayment(id,user,monitor);
+    let p=await loadPayment(id,user,monitor);
+    if(check && p?.provider==='kaspi_manual' && p.kaspiPosAttemptId && !p.kaspiPosOperationId){
+      await invoke(id,user,'recoverInvoice');
+      p=await loadPayment(id,user,monitor);
+    }
     if(!p||(!check&&(!await active(user)||!await ready())))throw conflict();
     const qr=p.provider==='kaspi_qr';
     let linkState=p.previousLink?.kaspiPosBankState;
@@ -148,10 +152,12 @@ export function kaspiWeb(db: Database, options:any={}) {
         catch(e){if(!check||!p.kaspiPosOperationId)throw e;linkState='unknown';}
       }
       if(!check)requireUnpaid(linkState);
-      if(check && !p.kaspiPosOperationId)return {paymentId:id,bankState:linkState};
+      if(check && !p.kaspiPosOperationId)return {paymentId:id,bankState:linkState==='paid'?'paid':'unknown'};
     }
     if(check && p.kaspiPosBankState==='paid')
       return {paymentId:id,bankState:'paid',duplicate:linkState==='paid'};
+    if(!check && !qr && p.kaspiPosAttemptId && p.kaspiPosOperationId)
+      return {paymentId:id,bankState:p.kaspiPosBankState||'unknown'};
     const action=check?(qr?'checkPaymentLink':'checkInvoice'):(qr?'createPaymentLink':'sendInvoice');
     const result=await invoke(id,user,action);
     return {paymentId:id,paymentUrl:result.paymentUrl,bankState:linkState==='paid'?'paid':result.bankState||'pending',
@@ -176,5 +182,11 @@ export function kaspiWeb(db: Database, options:any={}) {
       }catch{console.warn('kaspi_switched_status_pending');}
     }
   }
-  return {admin,ready,active,prepare,operate,reconcileSwitched};
+  async function cancelOverdue(id:string,user:string){
+    const due=await db.query(`SELECT 1 FROM payments p JOIN notification_deliveries d ON d.notification_id=(p.payload->>'directWarning')::uuid
+      WHERE p.id=$1 AND p.customer_id=$2 AND p.status='invoice_requested' AND p.paid_at IS NULL AND p.provider='kaspi_direct'
+        AND d.delivered_at<=now()-interval '2 hours'`,[id,user]);
+    if(due.rows.length)await invoke(id,user,'cancelOverdue');
+  }
+  return {admin,ready,active,prepare,operate,reconcileSwitched,cancelOverdue};
 }

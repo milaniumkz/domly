@@ -3330,7 +3330,8 @@ class _OrdersScreenState extends State<OrdersScreen>
               ),
               message: 'Отправляем заявку на счёт...',
             );
-            final invoiceSentLocally = invoiceResult['localFallback'] == true;
+            if (!mounted || await showKaspiWaiting(context,invoiceResult)) return;
+        final invoiceSentLocally = invoiceResult['localFallback'] == true;
             if (invoiceSentLocally) {
               if (!mounted) {
                 return;

@@ -10,13 +10,17 @@ export async function applyKaspiCancellation(db:Database,payment:any,eventTime:s
  return applyUnpaidCancellation(db,payment,eventTime,'kaspi',source);
 }
 
+export async function cancelDirectInvoice(db:Database,payment:any) {
+ return applyUnpaidCancellation(db,payment,null,'kaspi_direct','kaspi');
+}
+
 export async function applyAdminPaymentCancellation(db: Database, payment: any, actorId: string) {
  return applyUnpaidCancellation(db,payment,null,payment.provider,'admin',actorId);
 }
 
 async function applyUnpaidCancellation(db:Database,payment:any,eventTime:string|null,provider: string,source: 'kaspi' | 'expiry' | 'admin',actorId?: string) {
- const effectKey = source === 'admin' ? 'adminCancellation' : provider === 'kaspi' ? 'kaspiCancellation' : 'bccCancellation';
- const reason = source === 'admin' ? 'Платёж отменён администратором' : provider === 'kaspi' ? 'Счёт Kaspi отменён' : 'Истёк срок онлайн-оплаты BCC';
+ const effectKey = source === 'admin' ? 'adminCancellation' : provider.startsWith('kaspi') ? 'kaspiCancellation' : 'bccCancellation';
+ const reason = source === 'admin' ? 'Платёж отменён администратором' : provider.startsWith('kaspi') ? 'Счёт Kaspi отменён' : 'Истёк срок онлайн-оплаты BCC';
  await db.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[payment.customer_id]);
  payment=(await db.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE',[payment.id])).rows[0];
  if(!payment||payment.provider!==provider||payment.status!=='cancelled'||payment.paid_at)return;
@@ -74,10 +78,10 @@ async function applyUnpaidCancellation(db:Database,payment:any,eventTime:string|
    }else{result.scope='order';if(await cancelOrder(order))await refund(payment);}
   }
  }else await refund(payment);
- await db.query(`UPDATE moon_ai_outbox SET state='cancelled',failure_code='payment_cancelled',finished_at=NOW()
+ if(provider!=='kaspi_direct')await db.query(`UPDATE moon_ai_outbox SET state='cancelled',failure_code='payment_cancelled',finished_at=NOW()
   WHERE payment_id=$1 AND state='pending' AND kind IN ('invoice','abandoned_checkout')`,[payment.id]);
  await db.query(`UPDATE payments SET payload=payload || jsonb_build_object($3::text,$2::jsonb) WHERE id=$1`,[payment.id,result,effectKey]);
- if(source!=='admin') await db.query(`INSERT INTO audit_logs(action,entity_type,entity_id,payload) VALUES($3,'payment',$1,$2)`,[payment.id,{...result,actorKind:source === 'expiry' ? 'system' : 'bot',actorName:source === 'expiry' ? 'DomLY' : 'MooonAI',customerId:payment.customer_id},`payment.${provider}_cancelled`]);
+ if(source!=='admin') await db.query(`INSERT INTO audit_logs(action,entity_type,entity_id,payload) VALUES($3,'payment',$1,$2)`,[payment.id,{...result,actorKind:source === 'expiry' ? 'system' : 'bot',actorName:provider==='kaspi_direct'?'DomLY Kaspi':source === 'expiry' ? 'DomLY' : 'MooonAI',customerId:payment.customer_id},`payment.${provider}_cancelled`]);
  return result;
 }
 
