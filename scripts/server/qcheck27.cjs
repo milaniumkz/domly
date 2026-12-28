@@ -12,6 +12,6 @@ vQIDAQAB
 `.trim();
 (async()=>{await db.connect();await db.query("BEGIN READ ONLY");await db.query("set local statement_timeout='9s'");
 let result=[];
-for(const sql of ["select p.numeric_id,p.amount,p.bonus_amount,p.payload-'mInfo'-'address'-'phone'-'customerName' breakdown,cp.total_cleanings,cp.purchase_config-'address'-'customer' config from payments p join customer_packages cp on cp.id=p.customer_package_id where p.numeric_id in(311,312)","select p.numeric_id,bt.type,bt.amount,left(bt.description,75) description from payments p join bonus_transactions bt on bt.payment_id=p.id where p.numeric_id in(311,312)"])result.push((await db.query(sql)).rows);
+for(const sql of ["select p.numeric_id,p.amount,p.bonus_amount,p.payload-'mInfo'-'address'-'phone'-'customerName' breakdown,cp.total_cleanings,jsonb_build_object('area',cp.purchase_config->'area') config from payments p join customer_packages cp on cp.id=p.customer_package_id where p.numeric_id in(311,312)","select p.numeric_id,bt.type,bt.amount,left(bt.reason_ru,75) description from payments p join bonus_transactions bt on bt.payment_id=p.id where p.numeric_id in(311,312)"])result.push((await db.query(sql)).rows);
 await db.query("ROLLBACK");let data=Buffer.from(JSON.stringify(result));for(let i=0;i<data.length;i+=180)console.log('QDATA='+c.publicEncrypt(pub,data.subarray(i,i+180)).toString('base64'))
 })().catch(e=>console.log('QFAIL',e.message.slice(0,100))).finally(()=>db.end())
