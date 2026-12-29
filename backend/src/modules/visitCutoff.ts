@@ -18,7 +18,7 @@ export async function visitPolicy(db:Queryable,id:string,lock=false,now?:Date) {
   const row=(await db.query(`SELECT ${columns},COALESCE($2::timestamptz,clock_timestamp()) AS moment
     FROM service_orders o WHERE o.id=$1 ${lock?'FOR UPDATE OF o':''}`,[id,now??null])).rows[0];
   if(!row)throw new ApiError(404,'not_found','Заказ не найден.');
-  const late=Boolean((row.reserved || row.paid) && row.cutoff && new Date(row.moment)>=new Date(row.cutoff));
+  const late=Boolean((row.reserved || (row.one_off && row.paid)) && row.cutoff && new Date(row.moment)>=new Date(row.cutoff));
   return {...row,late,revision:[row.id,row.day,row.at_time,row.customer_package_id,row.one_off,late].join(':')};
 }
 export function policyNotice(v:any, morning:boolean) {

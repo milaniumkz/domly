@@ -1,8 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {policyNotice} from '../modules/visitCutoff';
+import {policyNotice,visitPolicy} from '../modules/visitCutoff';
 
 const visit={id:'visit',customer_id:'customer',day:'2027-01-03',at_time:'15:30',deadline:'02.01.2027',late:false};
+test('paid extras alone do not make an unpaid package subject to forfeiture',async()=>{
+  const row={...visit,reserved:false,paid:true,one_off:false,cutoff:'2027-01-02T12:00:00Z',moment:'2027-01-02T12:01:00Z'};
+  const db={query:async()=>({rows:[row]})} as any;
+  assert.equal((await visitPolicy(db,'visit')).late,false);
+  row.one_off=true;assert.equal((await visitPolicy(db,'visit')).late,true);
+  row.one_off=false;row.reserved=true;assert.equal((await visitPolicy(db,'visit')).late,true);
+});
 test('visit notice separates the appointment, cutoff and consequences',()=>{
   const notice=policyNotice({...visit,one_off:false},false);
   assert.equal(notice.titleRu,'Условия отмены и переноса уборки');
