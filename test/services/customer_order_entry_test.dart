@@ -5,6 +5,68 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('pay the outstanding package alongside a paid subscription',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final orders = StreamController<List<Map<String, dynamic>>>.broadcast();
+    addTearDown(orders.close);
+    await tester.pumpWidget(MaterialApp(
+        home: OrdersScreen(
+            scheduleSlots: Stream.value([
+              {
+                'id': 'visit',
+                'subscriptionId': 'active',
+                'status': 'assigned',
+                'address': 'Адрес',
+                'scheduledFor': '2039-04-02'
+              }
+            ]),
+            orders: orders.stream,
+            addonRequests: Stream.value([]),
+            addonGroups: Stream.value([]))));
+    final pending = <String, dynamic>{
+      'type': 'package_purchase',
+      'id': 'invoice',
+      'subscriptionId': 'new',
+      'status': 'pending_payment',
+      'orderStatus': 'pending_payment',
+      'paymentStatus': 'invoice_requested',
+      'latestPaymentStatus': 'invoice_requested',
+      'payableAmount': 13400,
+      'packageName': 'Разовый пакет'
+    };
+    orders.add([
+      pending,
+      {
+        ...pending,
+        'id': 'paid',
+        'subscriptionId': 'active',
+        'paymentStatus': 'paid',
+        'orderStatus': 'pending_assignment'
+      }
+    ]);
+    await tester.pumpAndSettle();
+    final pay = find.byKey(const ValueKey('pay-package-invoice'));
+    expect(find.byKey(const ValueKey('pay-package-paid')), findsNothing);
+    await tester.ensureVisible(pay);
+    await tester.pumpAndSettle();
+    await tester.tap(pay);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Kaspi.kz'), findsOneWidget);
+    expect(find.text('К оплате 13 400 ₸'), findsOneWidget);
+    Navigator.pop(tester.element(find.byType(AlertDialog)));
+    await tester.pumpAndSettle();
+    for (final status in ['paid', 'cancelled', 'refunded']) {
+      orders.add([
+        {...pending, 'latestPaymentStatus': status}
+      ]);
+      await tester.pumpAndSettle();
+      expect(pay, findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final focused in [false, true]) {
     testWidgets('order list stays open until cleaning tap, focus=$focused',
         (tester) async {

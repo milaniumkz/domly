@@ -8227,6 +8227,7 @@
     "source": "Оплатить",
     "locations": [
       "lib/screens/client/gift_certificates_screen.dart",
+      "lib/screens/client/orders_screen.dart",
       "lib/screens/client/payment_history_screen.dart",
       "lib/screens/common/kaspi_invoice_request_dialog.dart",
       "lib/ui/customer_home_reference.dart"

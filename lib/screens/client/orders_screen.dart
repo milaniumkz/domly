@@ -1,3 +1,4 @@
+import '../../ui/home_order_actions.dart' show showHomePayment;
 import '../../quality/quality.dart';
 import '../../ui/booking_availability_watch.dart';
 import '../../utils/calendar_availability.dart';
@@ -1652,6 +1653,14 @@ class _OrdersScreenState extends State<OrdersScreen>
         .trim()
         .toLowerCase();
     final status = paymentStatus.isNotEmpty ? paymentStatus : orderStatus;
+    final canPayPackage = order['type'] == 'package_purchase' &&
+        orderStatus == 'pending_payment' &&
+        order['paidAt'] == null &&
+        (order['id'] ?? '').toString().trim().isNotEmpty &&
+        (order['payableAmount'] as num? ?? 0) > 0 &&
+        const {'pending', 'draft', 'pending_invoice', 'invoice_requested', 'initiated'}
+            .contains(order['latestPaymentStatus'] ?? status) &&
+        !const {'paid', 'refunded', 'cancelled', 'canceled'}.contains(paymentStatus);
     final isInvoiceRequested = status == 'invoice_requested';
     final isPaidAwaitingAssignment =
         paymentStatus == 'paid' && orderStatus == 'pending_assignment';
@@ -1743,7 +1752,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                 ),
             ],
           ),
-          if (status == 'pending_payment' ||
+          if (canPayPackage || status == 'pending_payment' ||
               status == 'pending_invoice' ||
               status == 'invoice_requested' ||
               status == 'initiated') ...[
@@ -1763,6 +1772,15 @@ class _OrdersScreenState extends State<OrdersScreen>
                     arguments: {'subscriptionId': schedulingSubscriptionId},
                   );
                 },
+              ),
+            ),
+          if (canPayPackage)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: DomlyPrimaryButton(
+                key: ValueKey('pay-package-$orderId'),
+                label: 'Оплатить',
+                onPressed: () => showHomePayment(context, order),
               ),
             ),
           if (canCancelPendingOrder)
