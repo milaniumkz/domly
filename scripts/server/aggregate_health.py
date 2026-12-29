@@ -22,6 +22,9 @@ RELATION_ALLOWLIST=['account_deletion_requests', 'addon_groups', 'addons', 'admi
 RELATION_ALLOWLIST += ['cleaner_order_workloads']
 STATUS_CODES |= {'REL_'+name.upper() for name in RELATION_ALLOWLIST} | {'REL_UNKNOWN','MISSING_RELATION_KNOWN','MISSING_RELATION_UNKNOWN','QUERY_CATALOG','QUERY_APP','QUERY_UNCLASSIFIED','QUERY_NO_FROM','QUERY_HEALTH_SELECT1','QUERY_SUBQUERY_FROM'}
 
+FUNCTION_ALLOWLIST=['cleaning_end_at', 'current_setting', 'domly_address_change_guard', 'domly_address_key', 'domly_admin_schedule_exception_applies', 'domly_assert_service_address', 'domly_city_key', 'domly_cleaner_gap_allowed', 'domly_cleaner_gap_minutes', 'domly_cleaner_slot_allowed', 'domly_legacy_zone_guard', 'domly_location_in_service_zone', 'domly_normalize_address', 'domly_order_cleaner_area', 'domly_order_has_cleaner', 'domly_package_zone_guard', 'domly_payment_zone_guard', 'domly_polygon_contains', 'domly_quality_address_proof_guard', 'domly_quality_booking', 'domly_quality_transition', 'domly_queue_invoice_revocation', 'domly_reject_store_review_order_dispatch', 'domly_reject_store_review_participant', 'domly_reset_unpaid_window', 'domly_rural_service_location', 'domly_russian_address', 'domly_service_location_allowed', 'domly_service_order_zone_guard', 'domly_service_zones_enforced', 'domly_settle_invoice_revocation', 'domly_street_key', 'enqueue_quality_whatsapp', 'nextval', 'pg_advisory_lock', 'pg_advisory_unlock', 'pg_advisory_xact_lock', 'pg_sleep', 'pg_try_advisory_lock', 'pg_try_advisory_xact_lock', 'protect_tech_audit', 'setval', 'to_regclass']
+STATUS_CODES |= {'FN_'+name.upper() for name in FUNCTION_ALLOWLIST}
+
 def iso(x):return x.isoformat()
 def split(line):
  t,sep,body=line.partition(' ')
@@ -88,7 +91,10 @@ def pg_op(line,start,end,counts,pending):
    else:
     counts[minute,'QUERY_UNCLASSIFIED','postgres']+=1
     if re.fullmatch(r'\s*SELECT\s+1\s*;?\s*',payload,re.I):counts[minute,'QUERY_HEALTH_SELECT1','postgres']+=1
-    elif not re.search(r'\bFROM\b',payload,re.I):counts[minute,'QUERY_NO_FROM','postgres']+=1
+    elif not re.search(r'\bFROM\b',payload,re.I):
+     counts[minute,'QUERY_NO_FROM','postgres']+=1
+     fn=re.match(r'^\s*SELECT\s+(?:public\.)?([a-z_][a-z0-9_]*)\s*\(',payload,re.I)
+     if fn and fn[1].lower() in FUNCTION_ALLOWLIST:counts[minute,'FN_'+fn[1].upper(),'postgres']+=1
     elif re.search(r'\bFROM\s*\(',payload,re.I):counts[minute,'QUERY_SUBQUERY_FROM','postgres']+=1
  elif pg(body) is not None:
   pending.pop(pid,None)
