@@ -1812,11 +1812,24 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const cancel=(body:object)=>request(url+'/cancel','POST',body,true);
         assert.equal((await cancel({})).status,409);
         assert.equal((await cancel({confirmForfeit:true,revision:'old'})).status,409);
-        const result=await cancel({confirmForfeit:true,revision:p.revision});
+        const target=(await db.query("SELECT ((now() AT TIME ZONE 'Asia/Almaty')::date+3)::text d")).rows[0].d;
+        const move=(fields:object)=>request(url+'/reschedule','POST',{date:target,time:'13:00',...fields},true);
+        assert.equal((await move({})).status,409);
+        const accepted={confirmExtraVisit:true,revision:p.revision};
+        await db.query('UPDATE customer_packages SET available_cleanings=0 WHERE id=$1',[pack]);
+        assert.equal((await move(accepted)).status,409);
+        await db.query('UPDATE customer_packages SET available_cleanings=3 WHERE id=$1',[pack]);
+        const moved=await move(accepted);
+        assert.equal(moved.status,200,JSON.stringify(moved.json));
+        assert.equal((await move(accepted)).status,409);
+        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[pack])).rows[0].available_cleanings,2);
+        await db.query("UPDATE service_orders SET scheduled_date=(now() AT TIME ZONE 'Asia/Almaty')::date WHERE id=$1",[order]);
+        const fresh=(await request(url+'/cancellation-policy','GET',undefined,true)).json.data;
+        const result=await cancel({confirmForfeit:true,revision:fresh.revision});
         assert.equal(result.status,200,JSON.stringify(result.json));
         assert.equal(result.json.data.penaltyApplied,true);
         assert.equal((await cancel({})).status,404);
-        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[pack])).rows[0].available_cleanings,3);
+        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[pack])).rows[0].available_cleanings,2);
       }finally{
         await db.query('DELETE FROM notifications WHERE target_id=$1',[order]);
         await db.query('DELETE FROM service_orders WHERE id=$1',[order]);

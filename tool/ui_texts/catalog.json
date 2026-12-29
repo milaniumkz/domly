@@ -1307,7 +1307,8 @@
     "key": "t_f9e35cbe0b5617a8",
     "source": "Важно!",
     "locations": [
-      "lib/quality/quality.dart"
+      "lib/quality/quality.dart",
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -4016,6 +4017,13 @@
     ]
   },
   {
+    "key": "t_435e6ccefb915bde",
+    "source": "За перенос после 17:00 из пакета спишется ещё одна уборка. Если новое время недоступно, заказ останется без изменений.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_5193101ce90cb221",
     "source": "За приглашенного друга начислено 2000 бонусов.",
     "locations": [
@@ -6377,7 +6385,8 @@
       "lib/screens/client/payment_terms_screen.dart",
       "lib/screens/common/legal_document_screen.dart",
       "lib/ui/domly_ui.dart",
-      "lib/ui/first_run_tutorial.dart"
+      "lib/ui/first_run_tutorial.dart",
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -8697,8 +8706,8 @@
     ]
   },
   {
-    "key": "t_fa6b0ae0321c7d39",
-    "source": "Отмена и перенос без потери уборки доступны до 17:00 накануне по времени Астаны. С 17:00 перенос недоступен, а при отмене уборка не возвращается в пакет.",
+    "key": "t_abcd85ee214e6658",
+    "source": "Отмена и перенос без потери уборки доступны до 17:00 накануне по времени Астаны. С 17:00 для переноса нужна ещё одна уборка, а при отмене уборка не возвращается в пакет.",
     "locations": [
       "lib/screens/common/purchase_terms_dialog.dart",
       "lib/ui/visit_cancellation.dart"
@@ -9364,6 +9373,13 @@
     "source": "Перейти к оплате",
     "locations": [
       "lib/screens/common/kaspi_invoice_request_dialog.dart"
+    ]
+  },
+  {
+    "key": "t_e2de6e5ae2a2fd69",
+    "source": "Перенести и списать ещё одну уборку",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -10996,6 +11012,13 @@
     ]
   },
   {
+    "key": "t_4797911010222805",
+    "source": "Продолжить оформление",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_b054b8645c77f4bf",
     "source": "Пройти обучение",
     "locations": [
@@ -12196,6 +12219,13 @@
     "source": "Средняя оценка по завершенным уборкам.",
     "locations": [
       "lib/screens/client/profile_screen.dart"
+    ]
+  },
+  {
+    "key": "t_35e314142766040d",
+    "source": "Срок бесплатной отмены для выбранной даты уже прошёл. Вы можете отменить заказ, но уборка не вернётся в пакет. При переносе спишется ещё одна уборка.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {

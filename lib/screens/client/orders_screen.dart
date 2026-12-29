@@ -3105,9 +3105,20 @@ class _OrdersScreenState extends State<OrdersScreen>
         time: selectedTime ?? slot['time']?.toString(),
         addons: nextAddonsDetailed,
       ) || !mounted) return;
+      Map<String,dynamic>? movePolicy;
+      if(!addonsOnly && (selectedDate!=null || selectedTime!=null)){
+        movePolicy=await _data.visitCancellationPolicy(slot['id'].toString());
+        if(!mounted)return;
+        final day=selectedDate?.toIso8601String().split('T').first;
+        final start=selectedTime?.split(' - ').first;
+        if(movePolicy['late']==true && ((day!=null && day!=movePolicy['day']) || (start!=null && start!=movePolicy['time']))){
+          if(!await confirmExtraVisit(context) || !mounted)return;
+        }
+      }
       final saved = await PaymentLinkService.runBlocking(
         context,
         task: () => _data.updateScheduledCleaning(
+          movePolicy: movePolicy,
           slotId: slot['id'].toString(),
           date: addonsOnly ? null : selectedDate,
           time: addonsOnly ? null : selectedTime,
