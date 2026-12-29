@@ -1,3 +1,4 @@
+import 'otp_whatsapp.dart';
 import 'kaspi_cashier.dart';
 import '../../quality/admin_quality.dart';
 import '../../ui/admin_gift_certificates_setting.dart';
@@ -1018,6 +1019,14 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           icon: Icons.payments_outlined,
           builder: _payments,
         ),
+        if (_canManagePolicies)
+          _AdminSection(
+            key: 'otp_whatsapp',
+            title: 'SMS-коды',
+            subtitle: 'Коды входа через WhatsApp',
+            icon: Icons.sms_outlined,
+            builder: () => const OtpWhatsAppPage(),
+          ),
         if (kIsWeb && _canManagePolicies)
           _AdminSection(
             key: 'kaspi_cashier',

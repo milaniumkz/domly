@@ -1,3 +1,4 @@
+import {OtpWhatsApp} from '../modules/otpWhatsApp';
 import {bookingLimit} from '../modules/bookingValidation';
 import {healthHandler} from './health';
 import {telemetryRouter} from '../technical/telemetry';
@@ -89,6 +90,16 @@ app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
 app.use('/api/tech', technicalRouter(db,storage,readinessRedis));
 const notifications = new NotificationService(db, fcm, queues);
+if(process.env.DOMLY_OTP_SESSION_DIR && process.env.DOMLY_STANDBY!=='1'){
+  const linked=new OtpWhatsApp(process.env.DOMLY_OTP_SESSION_DIR,async incident=>{
+    for(const role of ['admin','superadmin'] as const){
+      await notifications.create({role,titleRu:'WhatsApp для кодов входа отключён',
+        bodyRu:'Проверьте раздел «SMS-коды» в админке. При необходимости привяжите WhatsApp заново.',
+        dedupeKey:'otp-session-'+incident+'-'+role});
+    }
+  });
+  try{linked.start();wapi.linked=linked;}catch{logger.error('otp_session_storage_unavailable');}
+}
 app.use('/api/v1', telemetryRouter(db, notifications));
 const v1 = buildV1Runtime({
   db,
@@ -158,6 +169,7 @@ if(process.env.DOMLY_STANDBY==='1'){
 }
 
 async function shutdown(signal: string) {
+  wapi.linked?.stop();
   clearInterval(directTimer);
   clearInterval(kaspiSwitchTimer);
   clearInterval(bccRecoveryTimer);

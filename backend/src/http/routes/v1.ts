@@ -309,6 +309,17 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     );
   };
 
+  router.post('/admin/otp-whatsapp/:action',auth(['superadmin']),asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    const link=deps.wapi.linked;
+    if(!link)throw new ApiError(503,'otp_not_ready','Модуль WhatsApp временно недоступен.');
+    const action=String(req.params.action);
+    if(action==='status'){ok(res,link.status(req.user!.id));return;}
+    if(!['qr','code','enable','disable','cancel'].includes(action))throw new ApiError(400,'invalid_action','Неверное действие.');
+    await recordAudit('otp_whatsapp.request','otp_whatsapp',null,{action},req.user!.id);
+    ok(res,link.action(req.user!.id,action,req.body?.phone));
+  }));
+
   const normalizeKaspiPaymentStatus = (payload: Record<string, unknown>) => {
     const raw = String(payload.status ?? payload.paymentStatus ?? '').toLowerCase();
     if (['paid', 'approved', 'success', 'completed'].includes(raw)) return 'paid';
