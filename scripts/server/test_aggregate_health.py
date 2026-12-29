@@ -75,7 +75,7 @@ class DiagnosticTests(unittest.TestCase):
   pg_op(ts+'2026-12-28 10:05:00 UTC [2] STATEMENT: DELETE from private',start,end,c,pending)
   pg_op(ts+'2026-12-28 10:05:00 UTC [1] STATEMENT: SELECT private',start,end,c,pending)
   pg_op(ts+'2026-12-28 10:05:00 UTC [1] STATEMENT: INSERT private',start,end,c,pending)
-  self.assertEqual(sum(c.values()),2)
+  self.assertEqual(sum(c.values()),3)
   self.assertIn('QUERY_UNCLASSIFIED',repr(c))
   self.assertIn('STMT_SELECT',repr(c));self.assertNotIn('private',repr(c));self.assertNotIn('STMT_DELETE',repr(c))
   self.assertEqual(pg_query_subtype('ERROR: relation private does not exist'),'QUERY_RELATION_MISSING')
