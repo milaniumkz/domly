@@ -61,3 +61,14 @@ test('debt is explicit on mobile and desktop, and drops after payment',()=>{
   assert.doesNotMatch(run('jobHTML(jobs[0])'),/debt-label/);
   assert.equal(run("unpaid({status:'cancelled',payable_amount:10})"),false);
 });
+test('separate extras retain debt warning and bell opens inbox',()=>{
+ const {run,messages}=setup();
+ run("globalThis.extra={status:'assigned',is_unpaid:true,separate_addons:['Мойка дивана','<матрас>']}");
+ assert.equal(run('debtClass(extra)'), 'unpaid separate');
+ const html=run('debtLabel(extra)');
+ assert.match(html,/Не оплачен/);
+ assert.match(html,/Мойка дивана · &lt;матрас&gt;/);
+ assert.equal(run("debtClass({status:'assigned',separate_addons:[]})"),'');
+ run("navigate('notifications')");
+ assert.equal(messages.at(-1).action,'inbox');
+});

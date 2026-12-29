@@ -3,6 +3,7 @@ import 'kaspi_cashier.dart';
 import '../../quality/admin_quality.dart';
 import '../../ui/admin_gift_certificates_setting.dart';
 import '../../utils/notification_destination.dart';
+import '../common/notifications_screen.dart';
 import 'admin_finance_screen.dart';
 import 'admin_certificates_screen.dart';
 import 'package:flutter/foundation.dart';
@@ -63,6 +64,14 @@ class AdminWebDashboardScreen extends StatefulWidget {
 
 class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
   final _data = FirestoreDataService.instance;
+  late final _inboxCount = _data.userUnreadNotificationCountStream();
+
+  Future<void> _openInbox() async {
+    final target = await Navigator.of(context).push<Uri>(MaterialPageRoute(
+      builder: (_) => const NotificationsScreen(surface: NotificationSurface.admin),
+    ));
+    if (mounted && target != null) await _openAdminNotificationTarget(target);
+  }
   final _photoUploadService = PhotoUploadService();
   static final List<Map<String, dynamic>> _legalInfoContentDefaults = [
     {
@@ -359,6 +368,18 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           style: TextStyle(fontWeight: FontWeight.w700, fontSize: MediaQuery.sizeOf(context).width < 600 ? 16 : 20),
         ),
         actions: [
+          StreamBuilder<int>(
+            stream: _inboxCount,
+            builder: (_, snapshot) => IconButton(
+              tooltip: 'Уведомления'.tr(),
+              onPressed: _openInbox,
+              icon: Badge.count(
+                count: snapshot.data ?? 0,
+                isLabelVisible: (snapshot.data ?? 0) > 0,
+                child: const Icon(Icons.notifications_outlined),
+              ),
+            ),
+          ),
           if (MediaQuery.sizeOf(context).width >= 900) Container(
             margin: const EdgeInsets.only(right: 12, top: 10, bottom: 10),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -406,6 +427,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
           if (isWide) _buildSidebar(compact: true),
           Expanded(
             child: referencePlanner ? Builder(builder:(plannerContext)=>AdminReferencePlanner(
+              onInbox: _openInbox,
               onOpenOrder:(order)=>_openOrderDetails(context,mapAdminOrder(order),orderDisplayId(order),showInOrders:true),
               onNavigate:(section){if(section=='logout'){_handleSignOut();}else{_dashboardNavigate(section);}},
               onMenu:()=>Scaffold.of(plannerContext).openDrawer(),

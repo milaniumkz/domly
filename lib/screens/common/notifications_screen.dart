@@ -9,7 +9,7 @@ import '../../localization/translation_controller.dart';
 import '../../services/firestore_data_service.dart';
 import '../../ui/domly_ui.dart';
 
-enum NotificationSurface { client, cleaner }
+enum NotificationSurface { client, cleaner, admin }
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen(
@@ -370,6 +370,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       return;
     }
 
+    if (widget.surface == NotificationSurface.admin) {
+      final route = Uri.parse(adminNotificationRoute(item));
+      if (route.queryParameters.containsKey('section')) {
+        Navigator.pop(context, route);
+      }
+      return;
+    }
     final destination = notificationDestination(item,
         cleaner: widget.surface == NotificationSurface.cleaner);
     if (destination != null) {
