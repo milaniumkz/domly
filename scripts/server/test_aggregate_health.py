@@ -3,7 +3,7 @@ from datetime import datetime,timedelta,timezone
 import io,json,re,sys,unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
-from aggregate_health import WINS,SERVICE,STATUS_CODES,classify,pg,pg_timeout,minio,main
+from aggregate_health import WINS,SERVICE,STATUS_CODES,classify,pg,pg_timeout,pg_op,pg_query_subtype,minio,main
 
 def verified_rows(lines,scope):
  now=datetime.now(timezone.utc);allowed={'production.'+s for s in SERVICE+('server',)} if scope=='production' else {'ai-lab.server'}
@@ -68,6 +68,17 @@ class DiagnosticTests(unittest.TestCase):
   self.assertEqual(labels['TIMEOUT_UNCLASSIFIED'],1)
   self.assertEqual(pg_timeout('STATEMENT: SELECT timeout from private'), 'TIMEOUT_SQL_TEXT')
   self.assertNotIn('private',repr(c))
+ def test_only_correlated_verb_and_narrow_query_class(self):
+  start,end=WINS[0][1:];c=Counter();pending={}
+  ts='2026-12-28T10:05:00Z '
+  pg_op(ts+'2026-12-28 10:05:00 UTC [1] ERROR: canceling statement due to statement timeout',start,end,c,pending)
+  pg_op(ts+'2026-12-28 10:05:00 UTC [2] STATEMENT: DELETE from private',start,end,c,pending)
+  pg_op(ts+'2026-12-28 10:05:00 UTC [1] STATEMENT: SELECT private',start,end,c,pending)
+  pg_op(ts+'2026-12-28 10:05:00 UTC [1] STATEMENT: INSERT private',start,end,c,pending)
+  self.assertEqual(sum(c.values()),1)
+  self.assertIn('STMT_SELECT',repr(c));self.assertNotIn('private',repr(c));self.assertNotIn('STMT_DELETE',repr(c))
+  self.assertEqual(pg_query_subtype('ERROR: relation private does not exist'),'QUERY_RELATION_MISSING')
+  self.assertEqual(pg_query_subtype('ERROR: permission denied for private'),'QUERY_PERMISSION')
  def test_http_success_only_if_explicit(self):
   start,end=WINS[2][1:];c=Counter()
   for body in ('statusCode=200','successful text without code','statusCode=503','failed exception'):

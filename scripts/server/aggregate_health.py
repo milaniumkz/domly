@@ -16,7 +16,7 @@ PG_SEVERITY=re.compile(r'^(?:\d{4}-\d\d-\d\d\s+\d\d:\d\d:\d\d(?:\.\d+)?\s+(?:UTC
 STATES={'23':'CONSTRAINT','40':'TRANSACTION_CONFLICT','08':'CONNECTION','53':'RESOURCE','54':'RESOURCE','55':'LOCK','28':'AUTH','42':'QUERY_OR_ACCESS','57':'OPERATOR_OR_TIMEOUT','XX':'INTERNAL','22':'DATA_FORMAT'}
 PG_RULES=(('UNIQUE_CONSTRAINT',r'^duplicate key value violates unique constraint'),('FK_CONSTRAINT',r'^(?:insert or update|update or delete) on table .*violates foreign key constraint'),('NOT_NULL',r'^null value in column .* violates not-null constraint'),('CHECK_CONSTRAINT',r'^new row for relation .* violates check constraint'),('DEADLOCK',r'^deadlock detected'),('SERIALIZATION',r'^could not serialize access'),('LOCK',r'^(?:canceling statement due to lock timeout|could not obtain lock)'),('AUTH',r'^(?:password authentication failed|no pg_hba.conf entry|role .* does not exist)'),('QUERY_OR_ACCESS',r'^(?:permission denied|relation .* does not exist|column .* does not exist|syntax error)'),('DATA_FORMAT',r'^(?:invalid input syntax|value too long|numeric field overflow)'),('RESOURCE',r'^(?:could not extend file|no space left|out of memory|remaining connection slots|too many clients)'),('CONNECTION',r'^(?:could not receive data from client|connection .* lost|terminating connection due to administrator command)'),('OPERATOR_OR_TIMEOUT',r'^canceling statement due to statement timeout'),('TRANSACTION_ABORTED',r'^current transaction is aborted'),('QUERY_OR_ACCESS',r'^(?:function .* does not exist|operator does not exist|invalid reference to FROM-clause entry|missing FROM-clause entry|permission denied for|must be owner of|there is no unique or exclusion constraint matching|constraint .* does not exist|cannot drop .* because other objects depend on it|subquery must return only one column|more than one row returned by a subquery|there is no parameter|relation .* already exists|column .* already exists|invalid transaction termination|prepared statement .* (?:does not exist|already exists)|cached plan must not change result type|cannot execute .* in a read-only transaction|argument of .* must be|aggregate function calls cannot|for SELECT DISTINCT|query has no destination for result data)'),('DATA_FORMAT',r'^(?:invalid input value for enum|invalid byte sequence for encoding|date/time field value out of range|invalid datetime format|division by zero|integer out of range|invalid regular expression|malformed array literal|malformed record literal|invalid text representation|cannot cast type|cannot convert|operator is not unique)'),('LOCK',r'^(?:lock timeout|could not obtain lock on row)'),('REQUEST_ABORTED',r'^canceling statement due to user request'),('CONNECTION',r'^(?:unexpected EOF on client connection|could not send data to client|server closed the connection unexpectedly|connection reset by peer|terminating connection due to idle|could not connect to server)'),('INTERNAL',r'^(?:could not read block|could not write block|could not open file|could not read file|invalid page in block|missing chunk number|could not access status of transaction|unexpected data beyond EOF)'),('RESOURCE',r'^(?:could not write to file|could not create temporary file|could not resize shared memory segment|could not map anonymous shared memory|could not fork new process|temporary file size exceeds)'))
 MINIO_RULES=(('NO_SUCH_OBJECT',r'^(?:NoSuchKey\b|NoSuchObject\b|The specified key does not exist\b|Object not found\b)'),('NO_SUCH_BUCKET',r'^(?:NoSuchBucket\b|The specified bucket does not exist\b|Bucket not found\b)'),('ACCESS_DENIED',r'^(?:AccessDenied\b|Access Denied\b|SignatureDoesNotMatch\b|InvalidAccessKeyId\b)'),('NETWORK',r'^(?:connection refused\b|connection reset\b|dial tcp\b|read tcp\b|write tcp\b|i/o timeout\b|context deadline exceeded\b|net/http:.*timeout)'),('RESOURCE',r'^(?:disk full\b|no space left\b|StorageFull\b|insufficient storage\b)'),('QUORUM',r'^(?:InsufficientReadQuorum\b|InsufficientWriteQuorum\b|Read quorum\b|Write quorum\b)'),('BACKEND_UNAVAILABLE',r'^(?:ServiceUnavailable\b|SlowDown\b|InternalError\b|server not initialized\b|drive not found\b)'),('REQUEST_ABORTED',r'^(?:context canceled\b|unexpected EOF\b|request canceled\b)'),('NETWORK',r'^(?:grid:.*(?:connection refused|connection reset|disconnect|unreachable|EOF|deadline exceeded)|Post .*?(?:connection refused|connection reset|i/o timeout|context deadline exceeded)|Get .*?(?:connection refused|connection reset|i/o timeout|context deadline exceeded)|Remote peer .* disconnected|Unable to connect to .*?(?:connection refused|connection reset|timeout))'),('RESOURCE',r'^(?:write .*?: no space left on device|disk path .* insufficient space|Unable to write .*?: no space left|Drive .* does not have enough space|drive .* full)'),('QUORUM',r'^(?:Unable to .*?insufficient (?:read|write) quorum|not enough online drives|Erasure .* quorum)'),('BACKEND_UNAVAILABLE',r'^(?:Unable to initialize backend|Unable to initialize storage|drive .* is offline|storage backend .* unavailable|storage resources are insufficient)'),('STORAGE_IO',r'^(?:Unable to (?:read|write) xl.meta|Input/output error|read .*?: input/output error|write .*?: input/output error|file access denied|disk access denied|file is corrupted)'),('NO_SUCH_OBJECT',r'^(?:The specified object does not exist|Object .* does not exist|Object .* not found)'),('REQUEST_INVALID',r'^object name invalid'),('NO_SUCH_BUCKET',r'^(?:Bucket .* does not exist|Bucket .* not found|The specified bucket does not exist)'))
-STATUS_CODES={'RUNNING','STOPPED','STATE_UNAVAILABLE','READY','NOT_READY','READINESS_UNAVAILABLE','LOG_READ_OK','LOG_UNAVAILABLE','LOG_TRUNCATED','SKIP_SCOPE','CHECK_FAILED','ROWS_SCANNED','KEYWORD_ERROR_LINE','SEVERITY_ERROR_LINE','STRUCTURED_ERROR_LINE','KEYWORD_UNCLASSIFIED','UNKNOWN','HTTP_2XX','HTTP_4XX','HTTP_5XX','TIMEOUT','APP_GENERIC_ERROR','HISTORICAL_READY','TARGET_LINE_COUNT','KEYWORD_TIMEOUT_LINE','TIMEOUT_STATEMENT','TIMEOUT_LOCK','TIMEOUT_CONNECTION','TIMEOUT_IDLE','TIMEOUT_TRANSACTION','TIMEOUT_ERROR_OTHER','TIMEOUT_LOG','TIMEOUT_SQL_TEXT','TIMEOUT_DETAIL','TIMEOUT_UNCLASSIFIED'} | set(STATES.values()) | {k for k,_ in PG_RULES+MINIO_RULES}
+STATUS_CODES={'RUNNING','STOPPED','STATE_UNAVAILABLE','READY','NOT_READY','READINESS_UNAVAILABLE','LOG_READ_OK','LOG_UNAVAILABLE','LOG_TRUNCATED','SKIP_SCOPE','CHECK_FAILED','ROWS_SCANNED','KEYWORD_ERROR_LINE','SEVERITY_ERROR_LINE','STRUCTURED_ERROR_LINE','KEYWORD_UNCLASSIFIED','UNKNOWN','HTTP_2XX','HTTP_4XX','HTTP_5XX','TIMEOUT','APP_GENERIC_ERROR','HISTORICAL_READY','TARGET_LINE_COUNT','KEYWORD_TIMEOUT_LINE','TIMEOUT_STATEMENT','TIMEOUT_LOCK','TIMEOUT_CONNECTION','TIMEOUT_IDLE','TIMEOUT_TRANSACTION','TIMEOUT_ERROR_OTHER','TIMEOUT_LOG','TIMEOUT_SQL_TEXT','TIMEOUT_DETAIL','TIMEOUT_UNCLASSIFIED','QUERY_PERMISSION','QUERY_RELATION_MISSING','QUERY_COLUMN_MISSING','QUERY_SYNTAX','QUERY_FUNCTION_OR_OPERATOR','QUERY_OTHER','STMT_SELECT','STMT_WITH','STMT_INSERT','STMT_UPDATE','STMT_DELETE','STMT_DDL','STMT_CONTROL','STMT_OTHER'} | set(STATES.values()) | {k for k,_ in PG_RULES+MINIO_RULES}
 
 def iso(x):return x.isoformat()
 def split(line):
@@ -41,6 +41,41 @@ def pg(body):
  if state:
   return STATES.get(state[1][:2],'UNKNOWN')
  return known(payload,PG_RULES)
+
+def pg_query_subtype(body):
+ m=PG_SEVERITY.match(body)
+ if not m:return 'QUERY_OTHER'
+ payload=re.sub(r'^[0-9A-Z]{5}:\s+','',m[2])
+ for key,pat in (
+  ('QUERY_PERMISSION',r'^permission denied|^must be owner of'),
+  ('QUERY_RELATION_MISSING',r'^relation .* does not exist'),
+  ('QUERY_COLUMN_MISSING',r'^column .* does not exist'),
+  ('QUERY_SYNTAX',r'^syntax error'),
+  ('QUERY_FUNCTION_OR_OPERATOR',r'^(?:function .* does not exist|operator does not exist)')):
+  if re.search(pat,payload,re.I):return key
+ return 'QUERY_OTHER'
+
+PG_WITH_PID=re.compile(r'^\d{4}-\d\d-\d\d\s+\d\d:\d\d:\d\d(?:\.\d+)?\s+(?:UTC|GMT|[+-]\d{2}(?::?\d{2})?)\s+\[(\d+)\]\s+(ERROR|FATAL|PANIC|STATEMENT):\s*(.*)$',re.I)
+def pg_op(line,start,end,counts,pending):
+ # Only correlate same PID within 2 seconds in memory; never emit PID or SQL.
+ stamp,body=split(line)
+ if stamp is None or not start<=stamp<end:return
+ for key in list(pending):
+  if (stamp-pending[key]).total_seconds()>2:del pending[key]
+ m=PG_WITH_PID.match(body)
+ if not m:return
+ pid,severity,payload=m.groups()
+ if severity.upper()=='STATEMENT':
+  previous=pending.pop(pid,None)
+  if previous is None or not 0<=(stamp-previous).total_seconds()<=2:return
+  first=re.match(r'^\s*([A-Za-z]+)\b',payload)
+  token=first[1].upper() if first else ''
+  category='STMT_'+token if token in {'SELECT','WITH','INSERT','UPDATE','DELETE'} else 'STMT_DDL' if token in {'CREATE','ALTER','DROP','TRUNCATE'} else 'STMT_CONTROL' if token in {'SET','BEGIN','COMMIT','ROLLBACK','SHOW'} else 'STMT_OTHER'
+  counts[iso(previous.replace(second=0,microsecond=0)),category,'postgres']+=1
+ elif pg(body) is not None:
+  pending.pop(pid,None)
+  if pg_timeout(body)=='TIMEOUT_STATEMENT' or pg(body)=='QUERY_OR_ACCESS':
+   if len(pending)<100:pending[pid]=stamp
 
 def pg_timeout(body):
  # Classify only anchored PostgreSQL log record severity. Text labels outside
@@ -97,6 +132,7 @@ def classify(service,line,start,end,counts,storage):
    marker='SEVERITY_ERROR_LINE' if service=='postgres' else 'STRUCTURED_ERROR_LINE'
    counts[iso(m),marker,service]+=1
    counts[iso(m),classification,service]+=1
+   if service=='postgres' and classification=='QUERY_OR_ACCESS':counts[iso(m),pg_query_subtype(body),service]+=1
   elif keyword:counts[iso(m),'KEYWORD_UNCLASSIFIED',service]+=1
   if service=='postgres' and re.search(r'\bLOG:\s+database system is ready to accept connections\s*$',body,re.I):
    counts[iso(m),'HISTORICAL_READY',service]+=1
@@ -115,13 +151,14 @@ def logs(ids,service,start,end,counts,storage):
  for cid in ids:
   # Only a fixed window, time cap, line cap. stderr separate, raw payload never leaves process.
   proc=subprocess.Popen(['timeout','20s','docker','logs','--timestamps','--since',iso(start),'--until',iso(end),cid],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')
-  seen=0;truncated=False
+  seen=0;truncated=False;pending={}
   with proc:
    for line in proc.stdout:
     seen+=len(line)
     if seen>8*1024*1024:
      truncated=True;proc.kill();break
     classify(service,line,start,end,counts,storage)
+    if storage and service=='postgres':pg_op(line,start,end,counts,pending)
    proc.stdout.close();rc=proc.wait()
   counts[iso(start),'LOG_TRUNCATED' if truncated else 'LOG_READ_OK' if rc==0 else 'LOG_UNAVAILABLE',service]+=1
 
