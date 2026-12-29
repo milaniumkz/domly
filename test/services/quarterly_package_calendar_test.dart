@@ -41,6 +41,8 @@ void main() {
         data = [
           {'startTime': '10:00', 'endTime': '12:00', 'cleanersCount': 1},
         ];
+      } else if (request.url.path.endsWith('/booking-cutoff')) {
+        data = {'through': bookingDay.subtract(const Duration(days: 1)).toIso8601String().split('T').first};
       } else if (request.url.path.endsWith('/app/bootstrap')) {
         data = <String, dynamic>{};
       } else {
