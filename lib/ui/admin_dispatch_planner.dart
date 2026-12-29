@@ -223,6 +223,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 12),
+                if (_hasSeparate(v.order)) _separateLabel(v.order),
                 if (adminOrderUnpaid(v.order)) _unpaidLabel(v.order),
                 Text(
                   '${v.order['customer_name'] ?? 'Клиент'}\n${v.order['customer_phone'] ?? ''}\n${v.order['street'] ?? ''}, ${v.order['house'] ?? ''}\n${v.day} · ${calendarClockLabel(v.start)}–${calendarClockLabel(v.start + v.duration)}\n${v.area.toStringAsFixed(1)} м² · ${(v.duration / 60).toStringAsFixed(1)} ч',
@@ -297,6 +298,25 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
           ],
         ),
       );
+  static const _yellow = Color(0xFFFFF3B0);
+  static const _gold = Color(0xFFF2B705);
+  bool _hasSeparate(Map<String, dynamic> order) => (order['separate_addons'] as List?)?.isNotEmpty ?? false;
+
+  String _separateText(Map<String, dynamic> order) {
+    final titles = (order['separate_addons'] as List).whereType<String>().map((title) => title.tr());
+    return ['Отдельная оплата'.tr(), ...titles].join(' · ');
+  }
+
+  Widget _separateLabel(Map<String, dynamic> order) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFDF59),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Text(_separateText(order),
+        style: const TextStyle(color: Color(0xFF493400), fontSize: 11, fontWeight: FontWeight.w700)),
+  );
+
   Widget _unpaidLabel(Map<String,dynamic> order) => Text(order['addon_debt'] == true ? 'Есть доплата'.tr() : 'Не оплачен'.tr(),
       style: const TextStyle(color: Color(0xFFB91C1C),fontSize: 11,fontWeight: FontWeight.w800));
 
@@ -309,7 +329,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
         margin: const EdgeInsets.only(top: 6),
         padding: EdgeInsets.all(compact ? 7 : 12),
         decoration: BoxDecoration(
-          color: adminOrderUnpaid(v.order) ? const Color(0xFFFFE4E4) : v.status == 'completed'
+          color: adminOrderUnpaid(v.order) ? const Color(0xFFFFE4E4) : _hasSeparate(v.order) ? _yellow : v.status == 'completed'
               ? const Color(0xFFE3F4E9)
               : const Color(0xFFE9F0FA),
           borderRadius: BorderRadius.circular(10),
@@ -317,6 +337,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (_hasSeparate(v.order)) _separateLabel(v.order),
             if (adminOrderUnpaid(v.order)) _unpaidLabel(v.order),
             Text(
               '${calendarClockLabel(v.start)}–${calendarClockLabel(v.start + v.duration)}',
@@ -465,14 +486,15 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
       style: TextButton.styleFrom(
         padding: const EdgeInsets.all(4),
         foregroundColor: adminOrderUnpaid(order) ? const Color(0xFFB91C1C) : null,
-        backgroundColor: adminOrderUnpaid(order) ? const Color(0xFFFFE4E4) : order['status'] == 'completed'
+        backgroundColor: adminOrderUnpaid(order) ? const Color(0xFFFFE4E4) : _hasSeparate(order) ? _yellow : order['status'] == 'completed'
             ? const Color(0xFFE8F4E9)
             : const Color(0xFFE9F1FC),
       ),
       onPressed: () => widget.onOpenOrder(order),
       child: Text(
         '${calendarClockLabel(calendarClockMinutes(order['start_time']))}'
-        ' · №${order['numeric_id']}\n$status',
+        ' · №${order['numeric_id']}\n$status'
+        "${_hasSeparate(order) ? '\n' + _separateText(order) : ''}",
         textAlign: TextAlign.start,
         style: const TextStyle(fontSize: 10),
       ),
@@ -764,6 +786,7 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                               key = adminCalendarDay(d),
                               orders = _data!.ordersOn(key),
                               specials = _data!.specialOrdersOn(key),
+                              hasSeparate = [...orders, ...specials].any(_hasSeparate),
                               unpaid = [...orders,...specials].where(adminOrderUnpaid).length,
                               working = _cleaners
                                   .where(
@@ -781,12 +804,13 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                                 horizontal: 4,
                               ),
                               decoration: BoxDecoration(
-                                color: unpaid > 0 ? const Color(0xFFFFE4E4) : key == _day
+                                color: unpaid > 0 ? const Color(0xFFFFE4E4) : hasSeparate ? _yellow : key == _day
                                     ? const Color(0xFFE4F2EA)
                                     : const Color(0xFFFAFBF9),
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(
-                                  color: const Color(0xFFE1E8E3),
+                                  color: hasSeparate ? _gold : const Color(0xFFE1E8E3),
+                                  width: hasSeparate ? 2 : 1,
                                 ),
                               ),
                               child: Column(
@@ -1035,12 +1059,15 @@ class _AdminDispatchPlannerState extends State<AdminDispatchPlanner>
                 for (final o in data.unassignedOn(_day))
                   TextButton(
                     style: adminOrderUnpaid(o) ? TextButton.styleFrom(
-                      backgroundColor: const Color(0xFFFFE4E4),foregroundColor: const Color(0xFFB91C1C)) : null,
+                      backgroundColor: const Color(0xFFFFE4E4),foregroundColor: const Color(0xFFB91C1C),
+                      side: _hasSeparate(o) ? const BorderSide(color: _gold, width: 2) : null,
+                    ) : _hasSeparate(o) ? TextButton.styleFrom(backgroundColor: _yellow) : null,
                     onPressed: () => widget.onOpenOrder(o),
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
                         "${adminOrderUnpaid(o) ? '${o['addon_debt'] == true ? 'Есть доплата'.tr() : 'Не оплачен'.tr()} · ' : ''}"
+                        "${_hasSeparate(o) ? _separateText(o) + ' · ' : ''}"
                         '№${o['numeric_id']} · ${o['customer_name']} · ${o['start_time']}',
                       ),
                     ),

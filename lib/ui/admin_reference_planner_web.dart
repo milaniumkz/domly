@@ -8,6 +8,7 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../services/backend_api_service.dart';
+import '../services/firestore_data_service.dart';
 import '../utils/admin_calendar_data.dart';
 import '../utils/user_error_message.dart';
 import 'admin_calendar_assignment_dialog.dart';
@@ -23,10 +24,12 @@ class AdminReferencePlanner extends StatefulWidget {
       required this.onOpenOrder,
       required this.onNavigate,
       required this.onMenu,
+      this.onInbox,
       this.drawerOpen = false});
   final Future<void> Function(Map<String, dynamic>) onOpenOrder;
   final ValueChanged<String> onNavigate;
   final VoidCallback onMenu;
+  final Future<void> Function()? onInbox;
   final bool drawerOpen;
   @override
   State<AdminReferencePlanner> createState() => _AdminReferencePlannerState();
@@ -37,6 +40,8 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
   late final html.IFrameElement _frame;
   StreamSubscription<html.MessageEvent>? _messages;
   bool _orderDetailsOpen = false;
+  StreamSubscription<int>? _inbox;
+  int _unread = 0;
   static const _sections = {
     'logout',
     'orders',
@@ -96,6 +101,24 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
     switch (data['action']) {
       case 'ready':
         _send({'action': 'init'});
+        _send({'action': 'unread', 'count': _unread});
+        _inbox ??= FirestoreDataService.instance.userUnreadNotificationCountStream().listen((count) {
+          _unread = count;
+          if (mounted) _send({'action': 'unread', 'count': count});
+        }, onError: (Object _) {});
+        break;
+      case 'inbox':
+        if (_orderDetailsOpen || widget.onInbox == null) break;
+        _orderDetailsOpen = true;
+        _frame.style..visibility = 'hidden'..pointerEvents = 'none';
+        try {
+          await widget.onInbox!();
+        } finally {
+          _orderDetailsOpen = false;
+          if (mounted) {
+            _frame.style..visibility = 'visible'..pointerEvents = widget.drawerOpen ? 'none' : 'auto';
+          }
+        }
         break;
       case 'menu':
         _frame.style.pointerEvents = 'none';
@@ -235,6 +258,7 @@ class _AdminReferencePlannerState extends State<AdminReferencePlanner> {
   void dispose() {
     BackendApiService.instance.dataRevision.removeListener(_refresh);
     _messages?.cancel();
+    _inbox?.cancel();
     super.dispose();
   }
 

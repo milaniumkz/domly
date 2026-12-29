@@ -26,6 +26,10 @@ export function adminCalendarRouter(db:Database,notifications:NotificationServic
   const data=await db.transaction(async tx=>{
    await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
    const orders=(await tx.query(`SELECT o.*, ${debtSql} AS is_unpaid, ${addonDebtSql} AS addon_debt,COALESCE(NULLIF(o.area,0),a.verified_area,a.area,0) AS area,o.scheduled_date::text AS service_date,
+     ARRAY(SELECT DISTINCT ca.title_ru FROM order_addons oa JOIN catalog_addons ca ON ca.id=oa.addon_id
+       WHERE oa.order_id=o.id AND oa.paid_separately AND oa.quantity>0 AND oa.requires_customer_approval IS NOT TRUE
+       AND oa.payment_status NOT IN ('cancelled','rejected','refunded')
+       ORDER BY ca.title_ru) AS separate_addons,
      cu.full_name AS customer_name,cu.phone AS customer_phone,
      a.city,a.settlement,a.street,a.house,a.apartment,a.entrance,a.verified_area,
      p.name_ru AS package_name_ru,p.features->>'systemKey' AS package_system_key,cl.full_name AS cleaner_name,cl.phone AS cleaner_phone,

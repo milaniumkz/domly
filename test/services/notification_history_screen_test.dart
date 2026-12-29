@@ -7,6 +7,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('admin opens separately billed order from inbox', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    Uri? target;
+    await tester.pumpWidget(MaterialApp(theme: AppTheme.lightTheme, home: Builder(
+      builder: (context) => Scaffold(body: TextButton(
+        child: const Text('Inbox'),
+        onPressed: () async {
+          target = await Navigator.push<Uri>(context, MaterialPageRoute(
+            builder: (_) => NotificationsScreen(surface: NotificationSurface.admin,
+              historySource: (_) => Stream.value(NotificationHistoryPage(total: 1, items: [
+                {'title':'Допуслуги с оплатой по факту','body':'Заказ №33','targetType':'order',
+                 'targetId':'visit-33','read':true,'createdAt':DateTime(2026,12,29)}
+              ])))));
+        },
+      )))));
+    await tester.tap(find.text('Inbox'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Допуслуги с оплатой по факту'));
+    await tester.pumpAndSettle();
+    expect(target?.queryParameters, {'section':'orders','target':'order','id':'visit-33'});
+  });
+
   for (final surface in NotificationSurface.values) {
     testWidgets('newest stays first after read on $surface', (tester) async {
       SharedPreferences.setMockInitialValues({});
