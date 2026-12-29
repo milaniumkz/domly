@@ -41,6 +41,8 @@ void main() {
         data = [
           {'startTime': '10:00', 'endTime': '12:00', 'cleanersCount': 1},
         ];
+      } else if (request.url.path.endsWith('/booking-cutoff')) {
+        data = {'through': bookingDay.subtract(const Duration(days: 1)).toIso8601String().split('T').first};
       } else if (request.url.path.endsWith('/app/bootstrap')) {
         data = <String, dynamic>{};
       } else {
@@ -83,6 +85,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Достигнут лимит'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.ensureVisible(find.text('Без допов'));
+      await tester.pump(const Duration(milliseconds: 450));
       await tester.tap(find.text('Без допов'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

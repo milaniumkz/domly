@@ -1,3 +1,4 @@
+import {reminderCurrent} from './visitCutoff';
 import {activeDebtSql} from './orderDebt';
 import {personalGiftBalance,requiresPersonalGift} from './giftEligibility';
 import {recordAdminScheduleOverride} from './adminScheduleOverride';
@@ -156,6 +157,7 @@ export class AuthService {
 }
 
 export interface NotificationInput {
+  visitTime?:string;
   promotionSound?: boolean;
   offerExpiresAt?: string;
     userId?: string;
@@ -234,6 +236,7 @@ export class NotificationService {
 
   async deliver(row: { id: string; user_id: string | null; role: string | null }, input: NotificationInput, options: {throwOnError?: boolean} = {}) {
     try {
+      if(input.dedupeKey?.startsWith('visit-morning-') && !await reminderCurrent(this.db,input.targetId,input.dedupeKey,input.visitTime))return;
       if(input.dedupeKey?.startsWith('order-unpaid-') ||
           input.dedupeKey?.includes('-unpaid-tomorrow-')){
         const relevant=await this.db.query(`SELECT 1 FROM service_orders o WHERE o.id=$1

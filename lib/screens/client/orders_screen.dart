@@ -1,3 +1,4 @@
+import '../../ui/visit_cancellation.dart';
 import '../../ui/home_order_actions.dart' show showHomePayment;
 import '../../quality/quality.dart';
 import '../../ui/booking_availability_watch.dart';
@@ -2494,83 +2495,17 @@ class _OrdersScreenState extends State<OrdersScreen>
   }
 
   String _cancellationRuleText(Map<String, dynamic> slot) {
-    return 'Если передумали или ошиблись со временем, отмените уборку. Она вернется в доступные, и можно будет выбрать новую дату.';
+    return visitTerms;
   }
 
   Future<void> _cancelSlot(Map<String, dynamic> slot) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(dialogContext).size.height * 0.82,
-            maxWidth: 420,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Отменить уборку?'.tr(),
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: DomlyPalette.foreground(DomlyColors.foreground),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Вы действительно хотите отменить эту уборку?\n\nПосле отмены она вернется в доступные уборки пакета, и вы сможете выбрать другую дату и время.'
-                      .tr(),
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.45,
-                    color: DomlyPalette.foreground(DomlyColors.foreground),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    SizedBox(
-                      width: 150,
-                      child: DomlySecondaryButton(
-                        label: 'Нет',
-                        onPressed: () => Navigator.pop(dialogContext, false),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 170,
-                      child: DomlyPrimaryButton(
-                        label: 'Да, отменить',
-                        onPressed: () => Navigator.pop(dialogContext, true),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-
-    if (confirmed != true) {
-      return;
-    }
-
     final slotId = (slot['id'] ?? '').toString().trim();
-    if (slotId.isEmpty) {
-      return;
-    }
+    if (slotId.isEmpty) return;
+    final policy = await confirmVisitCancellation(context, _data, slotId);
+    if (!mounted || policy == null) return;
     setState(() => _locallyCancelledSlotIds.add(slotId));
     try {
-      final result = await _data.cancelScheduleSlot(slotId: slotId);
+      final result = await _data.cancelScheduleSlot(slotId: slotId, policy: policy);
       if (!mounted) {
         return;
       }
@@ -2580,7 +2515,7 @@ class _OrdersScreenState extends State<OrdersScreen>
         title: 'Уборка отменена',
         subtitle: penaltyApplied
             ? 'Уборка списана по правилам отмены.'
-            : 'Уборка вернулась в доступные.',
+            : policy['reserved'] == true ? 'Уборка вернулась в доступные.' : 'Заказ отменён.',
         type:
             penaltyApplied ? DomlySnackBarType.info : DomlySnackBarType.success,
       );
@@ -3170,9 +3105,20 @@ class _OrdersScreenState extends State<OrdersScreen>
         time: selectedTime ?? slot['time']?.toString(),
         addons: nextAddonsDetailed,
       ) || !mounted) return;
+      Map<String,dynamic>? movePolicy;
+      if(!addonsOnly && (selectedDate!=null || selectedTime!=null)){
+        movePolicy=await _data.visitCancellationPolicy(slot['id'].toString());
+        if(!mounted)return;
+        final day=selectedDate?.toIso8601String().split('T').first;
+        final start=selectedTime?.split(' - ').first;
+        if(movePolicy['late']==true && ((day!=null && day!=movePolicy['day']) || (start!=null && start!=movePolicy['time']))){
+          if(!await confirmExtraVisit(context) || !mounted)return;
+        }
+      }
       final saved = await PaymentLinkService.runBlocking(
         context,
         task: () => _data.updateScheduledCleaning(
+          movePolicy: movePolicy,
           slotId: slot['id'].toString(),
           date: addonsOnly ? null : selectedDate,
           time: addonsOnly ? null : selectedTime,

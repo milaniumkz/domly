@@ -1,3 +1,4 @@
+import {morningVisits,visitPolicy} from '../modules/visitCutoff';
 import {earliestSpecialCleaningDate,fullSpecialCleaningDates} from '../modules/bookingValidation';
 import {dispatchWeek} from '../modules/adminDispatch';
 import {freezePackage} from '../modules/packageFreeze';
@@ -386,7 +387,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         assert.equal(swap.status,200,JSON.stringify(swap.json));
         assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[0]])).rows[0].cleaner_id,workers[1]);
         assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[1]])).rows[0].cleaner_id,workers[2]);
-        assert.equal((await db.query("SELECT count(*)::int n FROM notifications WHERE target_id=$1",[orders[0]])).rows[0].n,countBefore+3);
+        assert.equal((await db.query("SELECT count(*)::int n FROM notifications WHERE target_id=$1",[orders[0]])).rows[0].n,countBefore+4);
         const denied=await request('/admin/calendar/transfer','POST',{orderId:orders[0],fromCleanerId:workers[1],toCleanerId:workers[3]});
         assert.equal(denied.status,409);
         assert.equal((await db.query('SELECT cleaner_id FROM service_orders WHERE id=$1',[orders[0]])).rows[0].cleaner_id,workers[1]);
@@ -1790,6 +1791,53 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM app_users WHERE id=$1',[owner]);
       }
     });
+    await t.test('Astana reminder, cutoff and explicit forfeiture',async()=>{
+      const order=randomUUID(),catalog=randomUUID(),pack=randomUUID();
+      const at=(t:string)=>new Date('2035-02-02T'+t+':00+05:00');
+      try{
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'Квартиры',4,100)",[catalog]);
+        await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,4,3,'active')",[pack,customer,catalog]);
+        await db.query("INSERT INTO service_orders(id,customer_id,customer_package_id,status,scheduled_date,start_time,end_time) VALUES($1,$2,$3,'assigned','2035-02-03','10:00','12:00')",[order,customer,pack]);
+        const count=async()=> (await db.query("SELECT count(*)::int n FROM notifications WHERE target_id=$1",[order])).rows[0].n;
+        await morningVisits(db,notifications,at('08:59'));
+        assert.equal(await count(),0);
+        for(const t of ['09:00','09:01']) await morningVisits(db,notifications,at(t));
+        assert.equal(await count(),1);
+        assert.equal((await visitPolicy(db,order,false,at('16:59'))).late,false);
+        assert.equal((await visitPolicy(db,order,false,at('17:00'))).late,true);
+        await db.query("UPDATE service_orders SET scheduled_date=(now() AT TIME ZONE 'Asia/Almaty')::date WHERE id=$1",[order]);
+        const url='/orders/'+order;
+        const p=(await request(url+'/cancellation-policy','GET',undefined,true)).json.data;
+        assert.equal(p.late,true);
+        const cancel=(body:object)=>request(url+'/cancel','POST',body,true);
+        assert.equal((await cancel({})).status,409);
+        assert.equal((await cancel({confirmForfeit:true,revision:'old'})).status,409);
+        const target=(await db.query("SELECT ((now() AT TIME ZONE 'Asia/Almaty')::date+3)::text d")).rows[0].d;
+        const move=(fields:object)=>request(url+'/reschedule','POST',{date:target,time:'13:00',...fields},true);
+        assert.equal((await move({})).status,409);
+        const accepted={confirmExtraVisit:true,revision:p.revision};
+        await db.query('UPDATE customer_packages SET available_cleanings=0 WHERE id=$1',[pack]);
+        assert.equal((await move(accepted)).status,409);
+        await db.query('UPDATE customer_packages SET available_cleanings=3 WHERE id=$1',[pack]);
+        const moved=await move(accepted);
+        assert.equal(moved.status,200,JSON.stringify(moved.json));
+        assert.equal((await move(accepted)).status,409);
+        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[pack])).rows[0].available_cleanings,2);
+        await db.query("UPDATE service_orders SET scheduled_date=(now() AT TIME ZONE 'Asia/Almaty')::date WHERE id=$1",[order]);
+        const fresh=(await request(url+'/cancellation-policy','GET',undefined,true)).json.data;
+        const result=await cancel({confirmForfeit:true,revision:fresh.revision});
+        assert.equal(result.status,200,JSON.stringify(result.json));
+        assert.equal(result.json.data.penaltyApplied,true);
+        assert.equal((await cancel({})).status,404);
+        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[pack])).rows[0].available_cleanings,2);
+      }finally{
+        await db.query('DELETE FROM notifications WHERE target_id=$1',[order]);
+        await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+        await db.query('DELETE FROM customer_packages WHERE id=$1',[pack]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[catalog]);
+      }
+    });
+
     await t.test('rescheduling and cancellation notify both parties and retain history',async()=>{
       const order=randomUUID();
       await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,status,scheduled_date,start_time,end_time,estimated_duration_minutes) VALUES($1,$2,$3,'assigned','2031-01-01','10:00','12:00',120)",[order,customer,cleaner]);

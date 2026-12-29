@@ -1,3 +1,4 @@
+import 'visit_cancellation.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -31,6 +32,7 @@ Future<({String date, String startTime})?> showSpecialCleaningBookingPicker(
         (day != lastDate || lastDateTimes.isNotEmpty),
   );
   if (!context.mounted || day == null) return null;
+  if (!await checkBookingDay(context,day.toIso8601String().split('T').first) || !context.mounted) return null;
 
   final times = day == lastDate
       ? lastDateTimes
@@ -74,6 +76,7 @@ Future<({String date, String startTime})?> showSingleCleaningBookingPicker(
       lastDate: last,
     );
     if (!context.mounted || day == null) return null;
+  if (!await checkBookingDay(context,day.toIso8601String().split('T').first) || !context.mounted) return null;
     selectedDay = day;
     final date = day.toIso8601String().split('T').first;
     final result = await api.getMap(path, query: {

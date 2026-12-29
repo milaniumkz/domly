@@ -1,3 +1,4 @@
+import '../../ui/visit_cancellation.dart';
 import '../../quality/quality.dart';
 import '../../ui/booking_availability_watch.dart';
 import '../../utils/calendar_availability.dart';
@@ -2101,6 +2102,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
     }
 
     try {
+      if (!_selectedTimes.containsKey(dateKey) && (!await checkBookingDay(context,dateKey) || !mounted)) return;
       setState(() {
         _loadingSlotsDateKey = dateKey;
         if (movePendingBookingAddons(

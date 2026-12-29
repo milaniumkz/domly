@@ -1,3 +1,4 @@
+import {visitPolicy,notifyAssignmentTerms} from '../../modules/visitCutoff';
 import {checkDeadlines} from '../../modules/directDeadline';
 import {canCloseRemote,kaspiWeb} from '../../modules/kaspiWeb';
 import {requirePreviousReview,qualityConfig,validateQuality,scopeFor,checkTransition} from '../../modules/quality';
@@ -2107,6 +2108,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       targetType: 'order',
       targetId: (row as any).id,
     });
+    if((row as any).status==='assigned')await notifyAssignmentTerms(deps.db,deps.notifications,(row as any).id);
     ok(res, row);
   }));
 
@@ -2148,6 +2150,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       targetType: 'order',
       targetId: String(req.params.id),
     });
+    if((row as any).status==='assigned')await notifyAssignmentTerms(deps.db,deps.notifications,(row as any).id);
     ok(res, row);
   }));
 
@@ -2256,23 +2259,48 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     ok(res, { order, addons, payments });
   }));
 
+  router.get('/booking-cutoff',auth(['customer']),asyncHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    ok(res,(await deps.db.query(`SELECT (local_now::date + CASE WHEN local_now::time>=time '17:00' THEN 1 ELSE 0 END)::text AS through
+      FROM (SELECT now() AT TIME ZONE 'Asia/Almaty' AS local_now) t`)).rows[0]);
+  }));
+
+  router.get('/orders/:id/cancellation-policy',auth(['customer']),asyncHandler(async(req,res)=>{
+    await getVisibleOrder(deps.db,String(req.params.id),req.user!);
+    const p=await visitPolicy(deps.db,String(req.params.id));
+    res.set('Cache-Control','no-store');
+    ok(res,{late:p.late,revision:p.revision,day:p.day,time:p.at_time,deadline:p.deadline,reserved:p.reserved});
+  }));
+
   const cancelOrder = async (req: any, res: any) => {
     const previous = await getVisibleOrder(deps.db, String(req.params.id), req.user!);
-    const {order, refundedPayments} = await deps.db.atomic(async () => {
+    const {order, refundedPayments, penaltyApplied} = await deps.db.atomic(async () => {
     const tx = deps.db;
     // Match payment creation: customer balance before order/payment locks.
     await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE', [(previous as any).customer_id]);
     if((previous as any).customer_package_id)await refreshPackageUsage(deps.db,(previous as any).customer_package_id);
+    const policy=await visitPolicy(tx,String(req.params.id),true);
+    if(['cancelled','completed','canceled'].includes(policy.status))throw new ApiError(404,'not_found','Заказ уже закрыт.');
+    if(policy.customer_package_id!==(previous as any).customer_package_id)throw new ApiError(409,'order_changed','Обновите заказ.');
+    const penaltyApplied=req.user!.role==='customer' && policy.late;
+    if(req.user!.role==='customer'){
+      if(['in_progress','start_pending'].includes(policy.status))throw new ApiError(409,'invalid_transition','Уборка уже началась. Обратитесь в поддержку.');
+      if(req.body?.revision && req.body.revision!==policy.revision)
+        throw new ApiError(409,'order_changed','Условия отмены изменились. Откройте заказ и подтвердите отмену заново.');
+      if(penaltyApplied && (req.body?.confirmForfeit!==true || req.body.revision!==policy.revision))
+        throw new ApiError(409,'late_confirmation_required','С 17:00 накануне уборка не возвращается в пакет. Для подтверждения откройте обновлённую версию DomLY.');
+    }
     await ensureCheckoutCanBeEdited(tx,previous);
+    const reason=penaltyApplied?'Клиент подтвердил позднюю отмену без возврата уборки':req.body?.reason??null;
     const order = first<{ id: string; customer_id: string; cleaner_id: string | null; customer_package_id: string | null; bonus_spent: string }>((await tx.query(
-      `UPDATE service_orders SET status='cancelled', cancelled_by=$2, cancellation_reason=$3, updated_at=NOW()
+      `UPDATE service_orders SET status='cancelled', cancelled_by=$2, cancellation_reason=$3, visit_forfeited_at=CASE WHEN $4 THEN clock_timestamp() END, updated_at=NOW()
        WHERE id=$1 AND status NOT IN ('completed','cancelled') RETURNING *`,
-      [req.params.id, req.user!.id, req.body.reason ?? null],
+      [req.params.id, req.user!.id, reason,penaltyApplied],
     )).rows);
     if (!order) throw new ApiError(404, 'not_found', 'Заказ не найден или уже отменён.');
-    await tx.query(`INSERT INTO order_status_history(order_id,old_status,new_status,actor_id,comment) VALUES($1,$2,'cancelled',$3,$4)`, [order.id,(previous as any).status,req.user!.id,req.body.reason ?? null]);
+    await tx.query(`INSERT INTO order_status_history(order_id,old_status,new_status,actor_id,comment) VALUES($1,$2,'cancelled',$3,$4)`, [order.id,policy.status,req.user!.id,reason]);
     if (order.customer_package_id) {
-      await tx.query(
+      if(!penaltyApplied)await tx.query(
         `UPDATE customer_packages SET available_cleanings=available_cleanings+1, updated_at=NOW() WHERE id=$1`,
         [order.customer_package_id],
       );
@@ -2284,7 +2312,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     await deps.notifications.create({
       userId: order.customer_id,
       titleRu: 'Заказ отменён',
-      bodyRu: 'Заказ отменён. Бонусы и доп. услуги обновлены.',
+      bodyRu: penaltyApplied?'Уборка отменена после срока бесплатной отмены и не возвращена в пакет.':'Заказ отменён. Бонусы и доп. услуги обновлены.',
       targetType: 'order',
       targetId: order.id,
       dedupeKey: `order-cancelled-${order.id}-customer`,
@@ -2307,9 +2335,9 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       targetId: order.id,
       dedupeKey: `order-cancelled-${order.id}-admin`,
     });
-    return {order, refundedPayments};
+    return {order, refundedPayments, penaltyApplied};
     });
-    ok(res, { order, refundedPayments });
+    ok(res, { order, refundedPayments, penaltyApplied });
   };
   router.post('/orders/:id/cancel', auth(['customer','admin','superadmin']), asyncHandler(cancelOrder));
 
@@ -2457,6 +2485,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         targetId: String(req.params.id),
       });
       await deps.notifications.create({userId: (order as any).customer_id, titleRu:'Уборщица назначена', bodyRu:'Уборщица назначена на ваш заказ.', targetType:'order', targetId:String(req.params.id)});
+      await notifyAssignmentTerms(deps.db,deps.notifications,String(req.params.id));
       ok(res, row);
       return;
     }
@@ -2498,6 +2527,15 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       if (!(current.manual_dispatch && current.status === 'confirmed') && !['pending_assignment', 'waiting_cleaner', 'assigned', 'pending_payment'].includes(current.status)) throw new ApiError(409, 'invalid_transition', 'Этот заказ уже нельзя перенести.');
       const date = req.body.date ?? req.body.scheduledDate ?? (current.scheduled_date instanceof Date ? current.scheduled_date.toISOString().slice(0,10) : String(current.scheduled_date).slice(0,10));
       const startTime = req.body.time ?? req.body.startTime ?? current.start_time;
+      let debit=false;
+      if(!admin){
+        const policy=await visitPolicy(tx,current.id);
+        if(req.body.revision && req.body.revision!==policy.revision)
+          throw new ApiError(409,'order_changed','Условия изменились. Проверьте заказ заново.');
+        debit=policy.late && (String(date).slice(0,10)!==policy.day || String(startTime).slice(0,5)!==policy.at_time);
+        if(debit && (req.body.confirmExtraVisit!==true || req.body.revision!==policy.revision))
+          throw new ApiError(409,'late_reschedule','Подтвердите списание ещё одной уборки за перенос.');
+      }
       const tariff=await purchaseTariff(tx,current.customer_package_id);
       const manualDispatch = current.manual_dispatch || isManuallyDispatchedCleaning(tariff);
       const recordedException=Object.values(current.schedule_overrides??{}).some((approval:any)=>
@@ -2508,7 +2546,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         checkBookingLimit(String(date),await readBookingLimit(deps.db));
       }
       if (current.customer_package_id) {
-        await validatePackagePeriod(deps.db,current.customer_package_id,String(date),String(startTime),current.id);
+        await validatePackagePeriod(deps.db,current.customer_package_id,String(date),String(startTime),debit?undefined:current.id);
         const pkg = (await tx.query('SELECT freeze_until::text AS freeze_until FROM customer_packages WHERE id=$1 FOR UPDATE',[current.customer_package_id])).rows[0];
         if (pkg?.freeze_until && String(date).slice(0,10)<pkg.freeze_until) throw new ApiError(409,'package_frozen','Пакет заморожен на выбранную дату.');
       }
@@ -2549,9 +2587,15 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         const exception=overlap&&await adminScheduleOverrideApplies(tx,current.id,current.cleaner_id,date,startTime,endTime,duration);
         if (overlap&&!exception) throw new ApiError(400,'cleaner_unavailable','Уборщица занята на это время. Выберите другое время.');
       }
+      if(debit){
+        const charged=await tx.query("UPDATE customer_packages SET available_cleanings=available_cleanings-1 WHERE id=$1 AND status='active' AND available_cleanings>0 RETURNING id",[current.customer_package_id]);
+        if(!charged.rows.length)throw new ApiError(409,'package_cleanings_used','Для переноса нужна ещё одна доступная уборка. Заказ сохранён без изменений.');
+        // Keep the original slot counted in its month when the order moves.
+        await tx.query('UPDATE customer_package_periods SET legacy_used=legacy_used+1 WHERE id=$1',[current.usage_period_id]);
+      }
       const updated = first((await tx.query(`UPDATE service_orders SET scheduled_date=$2,start_time=$3,end_time=$4,estimated_duration_minutes=$5,usage_period_id=NULL,updated_at=NOW() WHERE id=$1 RETURNING *`,[current.id,date,startTime,endTime,duration])).rows);
       if(current.customer_package_id)await refreshPackageUsage(deps.db,current.customer_package_id);
-      await tx.query(`INSERT INTO order_status_history(order_id,old_status,new_status,actor_id,comment) VALUES($1,$2,$2,$3,$4)`,[current.id,current.status,req.user!.id,req.body.comment ?? 'Дата и время уборки изменены']);
+      await tx.query(`INSERT INTO order_status_history(order_id,old_status,new_status,actor_id,comment) VALUES($1,$2,$2,$3,$4)`,[current.id,current.status,req.user!.id,debit?'Клиент подтвердил поздний перенос со списанием ещё одной уборки':req.body.comment ?? 'Дата и время уборки изменены']);
       return req.body.addonsDetailed!==undefined?{order:updated,payableAmount:addonsResult.payableAmount}:updated;
     }));
     await deps.notifications.create({userId:order.customer_id,titleRu:'Время уборки изменено',bodyRu:'Дата или время вашего заказа изменены.',targetType:'order',targetId:String(req.params.id)});

@@ -374,7 +374,9 @@ export const openApiSpec = {
         requestBody: jsonBody({ provider: 'kaspi', useBonus: true, requestedBonus: 5000, invoicePhone: '77052597368' }),
       },
     },
-    '/orders/{id}/cancel': { post: { ...secured('Отменить заказ с возвратом оплат/бонусов'), parameters: [path('id')] } },
+    '/booking-cutoff': {get:secured('Последний день с истёкшим сроком бесплатной отмены')},
+    '/orders/{id}/cancellation-policy': { get: { ...secured('Условия отмены и версия заказа для подтверждения'),parameters:[path('id')] } },
+    '/orders/{id}/cancel': { post: { ...secured('Отмена заказа. При поздней отмене клиент передаёт revision и confirmForfeit=true'), parameters: [path('id')] } },
     '/orders/{id}/confirm-start': {
       post: {
         ...secured('Клиент: подтвердить или отклонить старт уборки'),

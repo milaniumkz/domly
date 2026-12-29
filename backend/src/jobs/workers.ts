@@ -1,3 +1,4 @@
+import {morningVisits} from '../modules/visitCutoff';
 import {processInvoiceRevocations} from '../modules/moonRevocation';
 import {checkUnpaidOrders} from '../modules/unpaidOrders';
 import {metaEnabled,processMeta} from "../modules/metaPurchase";
@@ -105,6 +106,7 @@ workers.push(new Worker('payments', async (job) => {
 }, { connection }));
 
 workers.push(new Worker('maintenance', async (job) => {
+  if(job.name==='morning-visits'){await morningVisits(db,notificationService);return;}
   if(job.name==='check-unpaid-orders'){await checkUnpaidOrders(db,notificationService);return;}
   if(job.name==='expire-bcc-sessions'){await expireBccSessions(db,notificationService,new PaymentGatewayService());return;}
   if(job.name==='expire-kaspi-invoices'){await expireKaspiInvoices(db,notificationService);return;}
@@ -202,6 +204,7 @@ workers.push(new Worker('maintenance', async (job) => {
   }
 }, { connection }));
 
+void maintenanceQueue.add('morning-visits', {}, {jobId:'morning-visits',repeat:{every:60000},removeOnComplete:true});
 void maintenanceQueue.add('check-unpaid-orders', {}, {jobId:'check-unpaid-orders',repeat:{every:60000},removeOnComplete:true});
 void maintenanceQueue.add('expire-order-offers', {}, {
   jobId: 'expire-order-offers',
