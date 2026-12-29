@@ -5,6 +5,7 @@ services:
       DOMLY_KASPI_WEB: "true"
       MTAXI_KASPI_POS_KEY_FILE: /run/domly-kaspi/key
       MTAXI_KASPI_POS_STATE_DIR: /var/lib/domly-kaspi
+      DOMLY_OTP_SESSION_DIR: /var/lib/domly-otp/session
       OTP_PROVIDER: moonai
       MOON_AI_OTP_CHANNEL_ID: ${MOON_AI_OTP_CHANNEL_ID:-cdc43649-3ea7-4ed5-82e1-482c7e807873}
       OTP_SHOW_CODE: "false"
@@ -13,6 +14,7 @@ services:
       args:
         DOMLY_RELEASE_SHA: ${DOMLY_RELEASE_SHA:-unknown}
     volumes:
+      - otp_state:/var/lib/domly-otp
       - kaspi_state:/var/lib/domly-kaspi
       - kaspi_key:/run/domly-kaspi
       - ${TECH_STATUS_DIR:-./backend/technical-status}:/run/domly-status:ro
@@ -130,6 +132,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  otp_state:
   kaspi_state:
   kaspi_key:
   postgres_data:

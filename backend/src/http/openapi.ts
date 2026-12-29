@@ -468,6 +468,7 @@ export const openApiSpec = {
     '/cleaner/offers': { get: secured('Активные предложения уборщицы') },
     '/cleaner/offers/{id}/accept': { post: { ...secured('Принять предложение'), parameters: [path('id')] } },
     '/cleaner/offers/{id}/decline': { post: { ...secured('Отклонить предложение'), parameters: [path('id')] } },
+    '/admin/otp-whatsapp/{action}': { post: { ...secured('Суперадмин управляет WhatsApp для кодов входа'), parameters: [path('action')], description:'status, qr, code (phone), cancel, enable, disable. QR и код доступны только инициатору.' } },
     '/admin/kaspi-cashier/{action}': { post: { ...secured('Суперадмин управляет кассой и доступом к прямым платежам на сайте'), parameters: [path('action')], description:'getStatus, startLogin, verifyLogin, selectOrganization, checkConnection, configure, disconnect. Код подтверждения и данные сессии банка не включаются в ответ.' } },
     '/kaspi-web/ready': { get: secured('Доступность прямой оплаты Kaspi для текущего клиента сайта') },
     '/kaspi-web/{id}/issue': { post: { ...secured('Создать ссылку или удалённый счёт по собственному платежу'), parameters: [path('id')] } },

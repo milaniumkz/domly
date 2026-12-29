@@ -10,8 +10,10 @@ import { ApiError } from '../common/api';
 import { bccConfig, bccReady, bccSign, bccTimestamp, bccNonce, bccPaymentHtml } from './bcc';
 
 export class WapiOtpService {
+  linked?: import('./otpWhatsApp').OtpWhatsApp;
   async sendOtp(phone: string, code: string): Promise<void> {
     if (!/^\+?7\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) throw new ApiError(400,'invalid_otp_payload','Укажите корректный номер и шестизначный код.');
+    if (await this.linked?.send(phone,code)) return;
     if (!otpDeliveryReady()) throw new ApiError(503, 'integration_error', 'Сервис отправки кодов не настроен.');
     try {
       if (env.otpProvider==='moonai') {

@@ -8,7 +8,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
+        options: [otp-link-check, new-year-theme-on, new-year-theme-off, package-expiry-promotion-start, package-expiry-promotion-stop, status, logs, restart, redeploy, rollback, bonus-audit, bonus-refund, publish-offer, quarterly-rate-95, whatsapp-template-inspect, whatsapp-welcome-template, kaspi-status-audit, kaspi-callback-configure]
       report_public_key_b64:
         description: Public RSA key for the encrypted reconciliation report
         required: false
@@ -83,6 +83,12 @@ jobs:
             scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/create_whatsapp_welcome.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/create_whatsapp_welcome.cjs"
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
               "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node < '$DEPLOY_PATH/shared/create_whatsapp_welcome.cjs'"
+            exit 0
+          fi
+          if [ "$ACTION" = "otp-link-check" ]; then
+            scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes scripts/server/check_otp_link.cjs "$VPS_USER@$VPS_HOST:$DEPLOY_PATH/shared/check_otp_link.cjs"
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$VPS_USER@$VPS_HOST" \
+              "set -eu; cd '$DEPLOY_PATH/current'; docker compose -p domly-backend exec -T api node < '$DEPLOY_PATH/shared/check_otp_link.cjs'"
             exit 0
           fi
           if [ "$ACTION" = "whatsapp-template-inspect" ]; then

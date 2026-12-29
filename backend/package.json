@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@firebase/app-types": "^0.9.3",
+    "baileys": "7.3.1",
     "bcryptjs": "^2.4.3",
     "bullmq": "^5.15.1",
     "cors": "^2.8.5",
@@ -36,6 +37,8 @@
     "node-fetch": "^2.7.0",
     "pdf-lib": "^1.17.1",
     "pg": "^8.12.0",
+    "pino": "9.14.0",
+    "qrcode": "1.5.4",
     "sharp": "^0.35.5",
     "swagger-ui-express": "^5.0.1",
     "uuid": "^11.0.3",
