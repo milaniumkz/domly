@@ -2351,14 +2351,15 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query("INSERT INTO order_offers(order_id,cleaner_id,status,expires_at) VALUES($1,$2,'offered',NOW()+INTERVAL '10 minutes')",[jobs[3],c]);
         await db.query("UPDATE app_users SET status='blocked' WHERE id=$1",[b]);
         await db.query("INSERT INTO catalog_addons(id,title_ru) VALUES($1,'Химчистка матрасов Одноместный')",[mattress]);
-        await db.query("INSERT INTO order_addons(order_id,addon_id,payment_status,requires_customer_approval) VALUES($1,$4,'paid',false),($2,$4,'cancelled',false),($3,$4,'draft',true)",[jobs[0],jobs[1],jobs[3],mattress]);
+        await db.query("INSERT INTO order_addons(order_id,addon_id,payment_status,requires_customer_approval,paid_separately) VALUES($1,$4,'draft',false,true),($2,$4,'cancelled',false,true),($3,$4,'draft',true,true),($5,$4,'paid',false,false)",[jobs[0],jobs[1],jobs[3],mattress,jobs[4]]);
         const url='/admin/calendar?from=2044-06-01&to=2044-06-30';
         assert.equal((await request(url,'GET',undefined,true)).status,403);
         const denied=await fetch(base+url,{headers:{Authorization:'Bearer '+signAccessToken({id:a,role:'cleaner',phone:'fixture'})}});assert.equal(denied.status,403);
         assert.equal((await fetch(base+url)).status,401);
         const response=await request(url);assert.equal(response.status,200,JSON.stringify(response.json));
         const data=response.json.data,own=data.orders.filter((o:any)=>jobs.includes(o.id));
-        assert.deepEqual(own.filter((o:any)=>o.mattress_cleaning).map((o:any)=>o.id),[jobs[0]]);
+        assert.deepEqual(own.filter((o:any)=>o.separate_addons.length).map((o:any)=>o.id),[jobs[0]]);
+        assert.deepEqual(own.find((o:any)=>o.id===jobs[0]).separate_addons,['Химчистка матрасов Одноместный']);
         assert.equal(own.length,5);assert.ok(own.every((o:any)=>o.customer_name&&o.service_date));
         assert.equal(data.areaNorm,220);assert.equal(data.areaMaximum,230);
         assert.equal(data.assignments.filter((m:any)=>m.order_id===jobs[0]).length,2);
