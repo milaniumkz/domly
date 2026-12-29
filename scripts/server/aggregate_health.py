@@ -18,6 +18,9 @@ PG_RULES=(('UNIQUE_CONSTRAINT',r'^duplicate key value violates unique constraint
 MINIO_RULES=(('NO_SUCH_OBJECT',r'^(?:NoSuchKey\b|NoSuchObject\b|The specified key does not exist\b|Object not found\b)'),('NO_SUCH_BUCKET',r'^(?:NoSuchBucket\b|The specified bucket does not exist\b|Bucket not found\b)'),('ACCESS_DENIED',r'^(?:AccessDenied\b|Access Denied\b|SignatureDoesNotMatch\b|InvalidAccessKeyId\b)'),('NETWORK',r'^(?:connection refused\b|connection reset\b|dial tcp\b|read tcp\b|write tcp\b|i/o timeout\b|context deadline exceeded\b|net/http:.*timeout)'),('RESOURCE',r'^(?:disk full\b|no space left\b|StorageFull\b|insufficient storage\b)'),('QUORUM',r'^(?:InsufficientReadQuorum\b|InsufficientWriteQuorum\b|Read quorum\b|Write quorum\b)'),('BACKEND_UNAVAILABLE',r'^(?:ServiceUnavailable\b|SlowDown\b|InternalError\b|server not initialized\b|drive not found\b)'),('REQUEST_ABORTED',r'^(?:context canceled\b|unexpected EOF\b|request canceled\b)'),('NETWORK',r'^(?:grid:.*(?:connection refused|connection reset|disconnect|unreachable|EOF|deadline exceeded)|Post .*?(?:connection refused|connection reset|i/o timeout|context deadline exceeded)|Get .*?(?:connection refused|connection reset|i/o timeout|context deadline exceeded)|Remote peer .* disconnected|Unable to connect to .*?(?:connection refused|connection reset|timeout))'),('RESOURCE',r'^(?:write .*?: no space left on device|disk path .* insufficient space|Unable to write .*?: no space left|Drive .* does not have enough space|drive .* full)'),('QUORUM',r'^(?:Unable to .*?insufficient (?:read|write) quorum|not enough online drives|Erasure .* quorum)'),('BACKEND_UNAVAILABLE',r'^(?:Unable to initialize backend|Unable to initialize storage|drive .* is offline|storage backend .* unavailable|storage resources are insufficient)'),('STORAGE_IO',r'^(?:Unable to (?:read|write) xl.meta|Input/output error|read .*?: input/output error|write .*?: input/output error|file access denied|disk access denied|file is corrupted)'),('NO_SUCH_OBJECT',r'^(?:The specified object does not exist|Object .* does not exist|Object .* not found)'),('REQUEST_INVALID',r'^object name invalid'),('NO_SUCH_BUCKET',r'^(?:Bucket .* does not exist|Bucket .* not found|The specified bucket does not exist)'))
 STATUS_CODES={'RUNNING','STOPPED','STATE_UNAVAILABLE','READY','NOT_READY','READINESS_UNAVAILABLE','LOG_READ_OK','LOG_UNAVAILABLE','LOG_TRUNCATED','SKIP_SCOPE','CHECK_FAILED','ROWS_SCANNED','KEYWORD_ERROR_LINE','SEVERITY_ERROR_LINE','STRUCTURED_ERROR_LINE','KEYWORD_UNCLASSIFIED','UNKNOWN','HTTP_2XX','HTTP_4XX','HTTP_5XX','TIMEOUT','APP_GENERIC_ERROR','HISTORICAL_READY','TARGET_LINE_COUNT','KEYWORD_TIMEOUT_LINE','TIMEOUT_STATEMENT','TIMEOUT_LOCK','TIMEOUT_CONNECTION','TIMEOUT_IDLE','TIMEOUT_TRANSACTION','TIMEOUT_ERROR_OTHER','TIMEOUT_LOG','TIMEOUT_SQL_TEXT','TIMEOUT_DETAIL','TIMEOUT_UNCLASSIFIED','QUERY_PERMISSION','QUERY_RELATION_MISSING','QUERY_COLUMN_MISSING','QUERY_SYNTAX','QUERY_FUNCTION_OR_OPERATOR','QUERY_OTHER','STMT_SELECT','STMT_WITH','STMT_INSERT','STMT_UPDATE','STMT_DELETE','STMT_DDL','STMT_CONTROL','STMT_OTHER'} | set(STATES.values()) | {k for k,_ in PG_RULES+MINIO_RULES}
 
+RELATION_ALLOWLIST=['account_deletion_requests', 'addon_groups', 'addons', 'admin_customer_crm', 'admin_customer_notes', 'admin_notice_reviews', 'admin_push_campaigns', 'apartments', 'api_idempotency', 'app_settings', 'app_users', 'area_package_adjustments', 'assignment_config', 'assignments', 'assistant_installation_tokens', 'assistant_installations', 'audit_logs', 'auth_otp_codes', 'banners', 'bonus_transactions', 'bot_area_events', 'bot_ordering_requests', 'catalog_addons', 'catalog_packages', 'chat_messages', 'chat_participants', 'chats', 'checklist_report_items', 'checklist_reports', 'checklist_template_items', 'checklist_templates', 'city_directory', 'cleaner_documents', 'cleaner_monthly_stats', 'cleaner_profiles', 'cleaner_status_history', 'cleaner_verification_drafts', 'cleaner_work_schedule_requests', 'cleaner_working_days', 'cleaner_zones', 'cleaners', 'cleaning_slots', 'closed_days', 'columns', 'complaints', 'connected_houses', 'content_pages', 'custom_package_drafts', 'custom_packages', 'customer_addresses', 'customer_package_periods', 'customer_packages', 'device_tokens', 'domly_schema_versions', 'files', 'gift_certificate_campaign_awards', 'gift_certificate_campaign_deliveries', 'gift_certificate_campaigns', 'gift_certificates', 'house_waitlist', 'kaspi_web_audit', 'kaspi_web_config', 'kaspi_web_operations', 'legacy_firestore_documents', 'meta_purchase_outbox', 'mobile_first_opens', 'moon_ai_outbox', 'moon_ai_payment_callbacks', 'moon_invoice_revocations', 'notification_deliveries', 'notification_push_acceptances', 'notification_push_attempts', 'notification_reads', 'notifications', 'order_addons', 'order_offers', 'order_status_history', 'order_team_members', 'orders', 'package_plans', 'payment_events', 'payments', 'payouts', 'pg_attribute', 'pg_class', 'pg_database', 'pg_indexes', 'pg_locks', 'pg_namespace', 'pg_settings', 'pg_stat_activity', 'pg_stat_statements', 'pg_stat_user_indexes', 'pg_stat_user_tables', 'pg_tables', 'photo_reports', 'preorders', 'promotion_redemptions', 'promotions', 'quality_check_requests', 'quality_events', 'refresh_sessions', 'reviews', 'scheduled_cleanings', 'service_address_requests', 'service_orders', 'service_zones', 'status_config', 'tables', 'team_photo_reports', 'tech_accounts', 'tech_audit', 'tech_audit_archives', 'tech_events', 'tech_files', 'tech_heartbeats', 'tech_login_attempts', 'tech_notifications', 'tech_problem_comments', 'tech_problems', 'tech_push_deliveries', 'tech_push_subscriptions', 'tech_rules', 'tech_sessions', 'training_videos', 'translations', 'user_packages', 'user_referrals', 'video_views']
+STATUS_CODES |= {'REL_'+name.upper() for name in RELATION_ALLOWLIST} | {'REL_UNKNOWN','MISSING_RELATION_KNOWN','MISSING_RELATION_UNKNOWN','QUERY_CATALOG','QUERY_APP','QUERY_UNCLASSIFIED'}
+
 def iso(x):return x.isoformat()
 def split(line):
  t,sep,body=line.partition(' ')
@@ -71,7 +74,17 @@ def pg_op(line,start,end,counts,pending):
   first=re.match(r'^\s*([A-Za-z]+)\b',payload)
   token=first[1].upper() if first else ''
   category='STMT_'+token if token in {'SELECT','WITH','INSERT','UPDATE','DELETE'} else 'STMT_DDL' if token in {'CREATE','ALTER','DROP','TRUNCATE'} else 'STMT_CONTROL' if token in {'SET','BEGIN','COMMIT','ROLLBACK','SHOW'} else 'STMT_OTHER'
-  counts[iso(previous.replace(second=0,microsecond=0)),category,'postgres']+=1
+  minute=iso(previous.replace(second=0,microsecond=0))
+  counts[minute,category,'postgres']+=1
+  if category=='STMT_SELECT':
+   # Only leading FROM identifier with exact source-derived allowlist; raw SQL stays in memory.
+   match=re.search(r'\bFROM\s+(?:(pg_catalog|information_schema|public)\.)?"?([a-z_][a-z0-9_]*)"?\b',payload,re.I)
+   namespace=match[1].lower() if match and match[1] else ''
+   relation=match[2].lower() if match else ''
+   if relation in RELATION_ALLOWLIST:
+    counts[minute,'REL_'+relation.upper(),'postgres']+=1
+    counts[minute,'QUERY_CATALOG' if namespace in {'pg_catalog','information_schema'} or relation.startswith('pg_') else 'QUERY_APP','postgres']+=1
+   else:counts[minute,'QUERY_UNCLASSIFIED','postgres']+=1
  elif pg(body) is not None:
   pending.pop(pid,None)
   if pg_timeout(body)=='TIMEOUT_STATEMENT' or pg(body)=='QUERY_OR_ACCESS':
@@ -132,7 +145,15 @@ def classify(service,line,start,end,counts,storage):
    marker='SEVERITY_ERROR_LINE' if service=='postgres' else 'STRUCTURED_ERROR_LINE'
    counts[iso(m),marker,service]+=1
    counts[iso(m),classification,service]+=1
-   if service=='postgres' and classification=='QUERY_OR_ACCESS':counts[iso(m),pg_query_subtype(body),service]+=1
+   if service=='postgres' and classification=='QUERY_OR_ACCESS':
+    subtype=pg_query_subtype(body);counts[iso(m),subtype,service]+=1
+    if subtype=='QUERY_RELATION_MISSING':
+     severity=PG_SEVERITY.match(body)
+     payload=re.sub(r'^[0-9A-Z]{5}:\s+','',severity[2]) if severity else ''
+     relation=re.match(r'^relation "(?:public\.)?([a-z_][a-z0-9_]*)" does not exist',payload,re.I)
+     known_relation=relation[1].lower() if relation and relation[1].lower() in RELATION_ALLOWLIST else None
+     counts[iso(m),'MISSING_RELATION_KNOWN' if known_relation else 'MISSING_RELATION_UNKNOWN',service]+=1
+     if known_relation:counts[iso(m),'REL_'+known_relation.upper(),service]+=1
   elif keyword:counts[iso(m),'KEYWORD_UNCLASSIFIED',service]+=1
   if service=='postgres' and re.search(r'\bLOG:\s+database system is ready to accept connections\s*$',body,re.I):
    counts[iso(m),'HISTORICAL_READY',service]+=1
