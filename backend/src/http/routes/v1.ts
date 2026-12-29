@@ -2528,14 +2528,6 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       const date = req.body.date ?? req.body.scheduledDate ?? (current.scheduled_date instanceof Date ? current.scheduled_date.toISOString().slice(0,10) : String(current.scheduled_date).slice(0,10));
       const startTime = req.body.time ?? req.body.startTime ?? current.start_time;
       let debit=false;
-      if(!admin){
-        const policy=await visitPolicy(tx,current.id);
-        if(req.body.revision && req.body.revision!==policy.revision)
-          throw new ApiError(409,'order_changed','Условия изменились. Проверьте заказ заново.');
-        debit=policy.late && (String(date).slice(0,10)!==policy.day || String(startTime).slice(0,5)!==policy.at_time);
-        if(debit && (req.body.confirmExtraVisit!==true || req.body.revision!==policy.revision))
-          throw new ApiError(409,'late_reschedule','Подтвердите списание ещё одной уборки за перенос.');
-      }
       const tariff=await purchaseTariff(tx,current.customer_package_id);
       const manualDispatch = current.manual_dispatch || isManuallyDispatchedCleaning(tariff);
       const recordedException=Object.values(current.schedule_overrides??{}).some((approval:any)=>
@@ -2544,6 +2536,14 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       else if(!recordedException){
         validateBookingStart(date, startTime);
         checkBookingLimit(String(date),await readBookingLimit(deps.db));
+      }
+      if(!admin){
+        const policy=await visitPolicy(tx,current.id);
+        if(req.body.revision && req.body.revision!==policy.revision)
+          throw new ApiError(409,'order_changed','Условия изменились. Проверьте заказ заново.');
+        debit=policy.late && (String(date).slice(0,10)!==policy.day || String(startTime).slice(0,5)!==policy.at_time);
+        if(debit && (req.body.confirmExtraVisit!==true || req.body.revision!==policy.revision))
+          throw new ApiError(409,'late_reschedule','Подтвердите списание ещё одной уборки за перенос.');
       }
       if (current.customer_package_id) {
         await validatePackagePeriod(deps.db,current.customer_package_id,String(date),String(startTime),debit?undefined:current.id);
