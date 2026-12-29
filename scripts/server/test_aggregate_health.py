@@ -3,11 +3,11 @@ from datetime import datetime,timedelta,timezone
 import io,json,re,sys,unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
-from aggregate_health import WINS,SERVICE,STATUS_CODES,classify,pg,minio,main
+from aggregate_health import WINS,SERVICE,STATUS_CODES,classify,pg,pg_timeout,minio,main
 
 def verified_rows(lines,scope):
  now=datetime.now(timezone.utc);allowed={'production.'+s for s in SERVICE+('server',)} if scope=='production' else {'ai-lab.server'}
- historical=[(a,b) for _,a,b in WINS]+[(WINS[0][1],WINS[1][2]+timedelta(minutes=15)),(WINS[2][1],WINS[2][2]+timedelta(minutes=15))]
+ historical=[(a,b) for _,a,b in WINS]+[(start,end+timedelta(minutes=15)) for _,start,end in WINS]
  seen=set();num=0
  for raw in lines:
   num+=1
@@ -29,18 +29,18 @@ def verified_rows(lines,scope):
 
 class DiagnosticTests(unittest.TestCase):
  def test_pg_severity_and_privacy(self):
-  t='2026-12-27T09:05:00Z ';start,end=WINS[0][1:];c=Counter()
-  for body in ('2026-12-27 09:05:00.100 UTC [1] ERROR: duplicate key value violates unique constraint "private_id"','DETAIL: sensitive key data hidden','2026-12-27 09:05:01 UTC [1] ERROR: 40P01: secret text','ordinary LOG failed quote contains user=secret','2026-12-27 09:05:03 UTC [1] LOG: database system is ready to accept connections'):
+  t='2026-12-28T10:05:00Z ';start,end=WINS[0][1:];c=Counter()
+  for body in ('2026-12-28 10:05:00.100 UTC [1] ERROR: duplicate key value violates unique constraint "private_id"','DETAIL: sensitive key data hidden','2026-12-28 10:05:01 UTC [1] ERROR: 40P01: secret text','ordinary LOG failed quote contains user=secret','2026-12-28 10:05:03 UTC [1] LOG: database system is ready to accept connections'):
    classify('postgres',t+body,start,end,c,True)
   labels={k[1]:v for k,v in c.items()}
   self.assertEqual(labels['KEYWORD_ERROR_LINE'],3);self.assertEqual(labels['SEVERITY_ERROR_LINE'],2);self.assertEqual(labels['UNIQUE_CONSTRAINT'],1);self.assertEqual(labels['TRANSACTION_CONFLICT'],1);self.assertEqual(labels['KEYWORD_UNCLASSIFIED'],1);self.assertEqual(labels['HISTORICAL_READY'],1);self.assertNotIn('secret',repr(c))
   self.assertEqual(pg('ERROR: unexpected synthetic case'),'UNKNOWN')
  def test_minio_text_json_no_leak_and_boundaries(self):
-  start,end=WINS[1][1:];c=Counter()
-  classify('minio','2026-12-27T10:01:00Z Error: NoSuchKey bucket=private/key=SECRET',start,end,c,True)
-  classify('minio','2026-12-27T10:02:00Z {"level":"error","error":{"code":"AccessDenied","key":"SECRET"}}',start,end,c,True)
-  classify('minio','2026-12-27T10:03:00Z error text in unrelated message SECRET',start,end,c,True)
-  classify('minio','2026-12-27T11:00:00Z Error: NoSuchKey',start,end,c,True)
+  start,end=WINS[2][1:];c=Counter()
+  classify('minio','2026-12-28T20:01:00Z Error: NoSuchKey bucket=private/key=SECRET',start,end,c,True)
+  classify('minio','2026-12-28T20:02:00Z {"level":"error","error":{"code":"AccessDenied","key":"SECRET"}}',start,end,c,True)
+  classify('minio','2026-12-28T20:03:00Z error text in unrelated message SECRET',start,end,c,True)
+  classify('minio','2026-12-28T21:00:00Z Error: NoSuchKey',start,end,c,True)
   labels=Counter()
   for k,v in c.items():labels[k[1]]+=v
   self.assertEqual(labels['ROWS_SCANNED'],3);self.assertEqual(labels['KEYWORD_ERROR_LINE'],3);self.assertEqual(labels['STRUCTURED_ERROR_LINE'],2);self.assertEqual(labels['KEYWORD_UNCLASSIFIED'],1);self.assertEqual(labels['NO_SUCH_OBJECT'],1);self.assertEqual(labels['ACCESS_DENIED'],1);self.assertNotIn('SECRET',repr(c))
@@ -51,17 +51,34 @@ class DiagnosticTests(unittest.TestCase):
   self.assertEqual(minio("Error: grid: PRIVATE connection reset by peer"),"NETWORK")
   self.assertEqual(minio("Error: unknown SECRET"),"UNKNOWN")
   self.assertEqual(pg("ERROR: user payload includes current transaction is aborted"),"UNKNOWN")
+ def test_timeout_severity_separates_actual_failures_from_keyword(self):
+  start,end=WINS[0][1:];c=Counter();stamp='2026-12-28T10:05:00Z '
+  for body in ('2026-12-28 10:05:00 UTC [1] ERROR: canceling statement due to statement timeout',
+   '2026-12-28 10:05:00 UTC [1] STATEMENT: SET statement_timeout=20; private query',
+   '2026-12-28 10:05:00 UTC [1] LOG: checkpoint complete timeout',
+   '2026-12-28 10:05:00 UTC [1] FATAL: terminating connection due to idle-in-transaction timeout',
+   'unclassified timeout private'):
+   classify('postgres',stamp+body,start,end,c,True)
+  labels=Counter()
+  for k,v in c.items():labels[k[1]]+=v
+  self.assertEqual(labels['KEYWORD_TIMEOUT_LINE'],4) # underscores are not keyword boundaries
+  self.assertEqual(labels['TIMEOUT_STATEMENT'],1)
+  self.assertEqual(labels['TIMEOUT_IDLE'],1)
+  self.assertEqual(labels['TIMEOUT_LOG'],1)
+  self.assertEqual(labels['TIMEOUT_UNCLASSIFIED'],1)
+  self.assertEqual(pg_timeout('STATEMENT: SELECT timeout from private'), 'TIMEOUT_SQL_TEXT')
+  self.assertNotIn('private',repr(c))
  def test_http_success_only_if_explicit(self):
   start,end=WINS[2][1:];c=Counter()
   for body in ('statusCode=200','successful text without code','statusCode=503','failed exception'):
-   classify('api','2026-12-28T01:05:00Z '+body,start,end,c,False)
+   classify('api','2026-12-28T20:05:00Z '+body,start,end,c,False)
   labels={k[1]:v for k,v in c.items()};self.assertEqual(labels['HTTP_2XX'],1);self.assertEqual(labels['HTTP_5XX'],1);self.assertEqual(labels['APP_GENERIC_ERROR'],1)
  def test_skip_scope_no_access(self):
   buf=io.StringIO()
   with patch('aggregate_health.cmd',side_effect=AssertionError('no read')),redirect_stdout(buf):self.assertEqual(main('ai-lab','/any'),0)
   rows=list(verified_rows(buf.getvalue().splitlines(),'ai-lab'));self.assertEqual(rows[0]['code'],'SKIP_SCOPE')
  def test_verifier_fail_closed(self):
-  a={'time':'2026-12-27T09:00:00+00:00','code':'KEYWORD_ERROR_LINE','component':'production.postgres','count':2}
+  a={'time':'2026-12-28T10:00:00+00:00','code':'KEYWORD_ERROR_LINE','component':'production.postgres','count':2}
   self.assertEqual(list(verified_rows([json.dumps(a)],'production')),[a])
   for changes in ({'raw':'secret'},{'component':'production.private'},{'code':'secret'},{'count':True},{'time':'2026-12-26T00:00:00+00:00'}):
    with self.assertRaises(ValueError):list(verified_rows([json.dumps(dict(a,**changes))],'production'))

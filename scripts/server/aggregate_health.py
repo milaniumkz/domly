@@ -4,9 +4,9 @@ from datetime import datetime,timedelta,timezone
 import http.client, ipaddress, json, os, re, subprocess, sys
 UTC=timezone.utc
 WINS=tuple((s,datetime.fromisoformat(a+'+00:00'),datetime.fromisoformat(b+'+00:00')) for s,a,b in (
- ('postgres','2026-12-27T09:00:00','2026-12-27T10:00:00'),
- ('minio','2026-12-27T10:00:00','2026-12-27T11:00:00'),
- ('minio','2026-12-28T01:00:00','2026-12-28T02:00:00')))
+ ('postgres','2026-12-28T10:00:00','2026-12-28T13:00:00'),
+ ('postgres','2026-12-28T15:00:00','2026-12-28T16:00:00'),
+ ('minio','2026-12-28T20:00:00','2026-12-28T21:00:00')))
 SERVICE=('postgres','minio','api','worker')
 ERROR=re.compile(r'\b(error|exception|traceback|failed|fatal|panic)\b',re.I)
 TIMEOUT=re.compile(r'\b(timeout|timed out|etimedout)\b',re.I)
@@ -16,7 +16,7 @@ PG_SEVERITY=re.compile(r'^(?:\d{4}-\d\d-\d\d\s+\d\d:\d\d:\d\d(?:\.\d+)?\s+(?:UTC
 STATES={'23':'CONSTRAINT','40':'TRANSACTION_CONFLICT','08':'CONNECTION','53':'RESOURCE','54':'RESOURCE','55':'LOCK','28':'AUTH','42':'QUERY_OR_ACCESS','57':'OPERATOR_OR_TIMEOUT','XX':'INTERNAL','22':'DATA_FORMAT'}
 PG_RULES=(('UNIQUE_CONSTRAINT',r'^duplicate key value violates unique constraint'),('FK_CONSTRAINT',r'^(?:insert or update|update or delete) on table .*violates foreign key constraint'),('NOT_NULL',r'^null value in column .* violates not-null constraint'),('CHECK_CONSTRAINT',r'^new row for relation .* violates check constraint'),('DEADLOCK',r'^deadlock detected'),('SERIALIZATION',r'^could not serialize access'),('LOCK',r'^(?:canceling statement due to lock timeout|could not obtain lock)'),('AUTH',r'^(?:password authentication failed|no pg_hba.conf entry|role .* does not exist)'),('QUERY_OR_ACCESS',r'^(?:permission denied|relation .* does not exist|column .* does not exist|syntax error)'),('DATA_FORMAT',r'^(?:invalid input syntax|value too long|numeric field overflow)'),('RESOURCE',r'^(?:could not extend file|no space left|out of memory|remaining connection slots|too many clients)'),('CONNECTION',r'^(?:could not receive data from client|connection .* lost|terminating connection due to administrator command)'),('OPERATOR_OR_TIMEOUT',r'^canceling statement due to statement timeout'),('TRANSACTION_ABORTED',r'^current transaction is aborted'),('QUERY_OR_ACCESS',r'^(?:function .* does not exist|operator does not exist|invalid reference to FROM-clause entry|missing FROM-clause entry|permission denied for|must be owner of|there is no unique or exclusion constraint matching|constraint .* does not exist|cannot drop .* because other objects depend on it|subquery must return only one column|more than one row returned by a subquery|there is no parameter|relation .* already exists|column .* already exists|invalid transaction termination|prepared statement .* (?:does not exist|already exists)|cached plan must not change result type|cannot execute .* in a read-only transaction|argument of .* must be|aggregate function calls cannot|for SELECT DISTINCT|query has no destination for result data)'),('DATA_FORMAT',r'^(?:invalid input value for enum|invalid byte sequence for encoding|date/time field value out of range|invalid datetime format|division by zero|integer out of range|invalid regular expression|malformed array literal|malformed record literal|invalid text representation|cannot cast type|cannot convert|operator is not unique)'),('LOCK',r'^(?:lock timeout|could not obtain lock on row)'),('REQUEST_ABORTED',r'^canceling statement due to user request'),('CONNECTION',r'^(?:unexpected EOF on client connection|could not send data to client|server closed the connection unexpectedly|connection reset by peer|terminating connection due to idle|could not connect to server)'),('INTERNAL',r'^(?:could not read block|could not write block|could not open file|could not read file|invalid page in block|missing chunk number|could not access status of transaction|unexpected data beyond EOF)'),('RESOURCE',r'^(?:could not write to file|could not create temporary file|could not resize shared memory segment|could not map anonymous shared memory|could not fork new process|temporary file size exceeds)'))
 MINIO_RULES=(('NO_SUCH_OBJECT',r'^(?:NoSuchKey\b|NoSuchObject\b|The specified key does not exist\b|Object not found\b)'),('NO_SUCH_BUCKET',r'^(?:NoSuchBucket\b|The specified bucket does not exist\b|Bucket not found\b)'),('ACCESS_DENIED',r'^(?:AccessDenied\b|Access Denied\b|SignatureDoesNotMatch\b|InvalidAccessKeyId\b)'),('NETWORK',r'^(?:connection refused\b|connection reset\b|dial tcp\b|read tcp\b|write tcp\b|i/o timeout\b|context deadline exceeded\b|net/http:.*timeout)'),('RESOURCE',r'^(?:disk full\b|no space left\b|StorageFull\b|insufficient storage\b)'),('QUORUM',r'^(?:InsufficientReadQuorum\b|InsufficientWriteQuorum\b|Read quorum\b|Write quorum\b)'),('BACKEND_UNAVAILABLE',r'^(?:ServiceUnavailable\b|SlowDown\b|InternalError\b|server not initialized\b|drive not found\b)'),('REQUEST_ABORTED',r'^(?:context canceled\b|unexpected EOF\b|request canceled\b)'),('NETWORK',r'^(?:grid:.*(?:connection refused|connection reset|disconnect|unreachable|EOF|deadline exceeded)|Post .*?(?:connection refused|connection reset|i/o timeout|context deadline exceeded)|Get .*?(?:connection refused|connection reset|i/o timeout|context deadline exceeded)|Remote peer .* disconnected|Unable to connect to .*?(?:connection refused|connection reset|timeout))'),('RESOURCE',r'^(?:write .*?: no space left on device|disk path .* insufficient space|Unable to write .*?: no space left|Drive .* does not have enough space|drive .* full)'),('QUORUM',r'^(?:Unable to .*?insufficient (?:read|write) quorum|not enough online drives|Erasure .* quorum)'),('BACKEND_UNAVAILABLE',r'^(?:Unable to initialize backend|Unable to initialize storage|drive .* is offline|storage backend .* unavailable|storage resources are insufficient)'),('STORAGE_IO',r'^(?:Unable to (?:read|write) xl.meta|Input/output error|read .*?: input/output error|write .*?: input/output error|file access denied|disk access denied|file is corrupted)'),('NO_SUCH_OBJECT',r'^(?:The specified object does not exist|Object .* does not exist|Object .* not found)'),('REQUEST_INVALID',r'^object name invalid'),('NO_SUCH_BUCKET',r'^(?:Bucket .* does not exist|Bucket .* not found|The specified bucket does not exist)'))
-STATUS_CODES={'RUNNING','STOPPED','STATE_UNAVAILABLE','READY','NOT_READY','READINESS_UNAVAILABLE','LOG_READ_OK','LOG_UNAVAILABLE','LOG_TRUNCATED','SKIP_SCOPE','CHECK_FAILED','ROWS_SCANNED','KEYWORD_ERROR_LINE','SEVERITY_ERROR_LINE','STRUCTURED_ERROR_LINE','KEYWORD_UNCLASSIFIED','UNKNOWN','HTTP_2XX','HTTP_4XX','HTTP_5XX','TIMEOUT','APP_GENERIC_ERROR','HISTORICAL_READY','TARGET_LINE_COUNT'} | set(STATES.values()) | {k for k,_ in PG_RULES+MINIO_RULES}
+STATUS_CODES={'RUNNING','STOPPED','STATE_UNAVAILABLE','READY','NOT_READY','READINESS_UNAVAILABLE','LOG_READ_OK','LOG_UNAVAILABLE','LOG_TRUNCATED','SKIP_SCOPE','CHECK_FAILED','ROWS_SCANNED','KEYWORD_ERROR_LINE','SEVERITY_ERROR_LINE','STRUCTURED_ERROR_LINE','KEYWORD_UNCLASSIFIED','UNKNOWN','HTTP_2XX','HTTP_4XX','HTTP_5XX','TIMEOUT','APP_GENERIC_ERROR','HISTORICAL_READY','TARGET_LINE_COUNT','KEYWORD_TIMEOUT_LINE','TIMEOUT_STATEMENT','TIMEOUT_LOCK','TIMEOUT_CONNECTION','TIMEOUT_IDLE','TIMEOUT_TRANSACTION','TIMEOUT_ERROR_OTHER','TIMEOUT_LOG','TIMEOUT_SQL_TEXT','TIMEOUT_DETAIL','TIMEOUT_UNCLASSIFIED'} | set(STATES.values()) | {k for k,_ in PG_RULES+MINIO_RULES}
 
 def iso(x):return x.isoformat()
 def split(line):
@@ -42,6 +42,29 @@ def pg(body):
   return STATES.get(state[1][:2],'UNKNOWN')
  return known(payload,PG_RULES)
 
+def pg_timeout(body):
+ # Classify only anchored PostgreSQL log record severity. Text labels outside
+ # diagnostic severity are NOT proof of a timed-out database operation.
+ m=PG_SEVERITY.match(body)
+ if m:
+  payload=m.group(2)
+  payload=re.sub(r'^[0-9A-Z]{5}:\s+','',payload)
+  for key,pattern in (
+   ('TIMEOUT_STATEMENT',r'^canceling statement due to statement timeout'),
+   ('TIMEOUT_LOCK',r'^canceling statement due to lock timeout'),
+   ('TIMEOUT_IDLE',r'^terminating connection due to idle(?:-in-transaction| session)? timeout'),
+   ('TIMEOUT_TRANSACTION',r'^terminating connection due to transaction timeout'),
+   ('TIMEOUT_CONNECTION',r'^(?:could not receive data from client|could not send data to client|connection .*|could not connect to server).*timed out')):
+   if re.search(pattern,payload,re.I):return key
+  return 'TIMEOUT_ERROR_OTHER'
+ m=re.match(r'^(?:\d{4}-\d\d-\d\d\s+\d\d:\d\d:\d\d(?:\.\d+)?\s+(?:UTC|GMT|[+-]\d{2}(?::?\d{2})?)\s+(?:\[\d+\]\s+)?)?(LOG|STATEMENT|DETAIL|HINT|CONTEXT|WARNING|NOTICE):\s*(.*)$',body,re.I)
+ if m:
+  severity=m[1].upper()
+  if severity=='STATEMENT':return 'TIMEOUT_SQL_TEXT'
+  if severity in {'DETAIL','HINT','CONTEXT'}:return 'TIMEOUT_DETAIL'
+  return 'TIMEOUT_LOG'
+ return 'TIMEOUT_UNCLASSIFIED'
+
 def minio(body):
  m=re.match(r'^\s*(?:ERROR|Error):\s*(.*)$',body,re.I)
  if m:return known(m[1],MINIO_RULES)
@@ -66,6 +89,9 @@ def classify(service,line,start,end,counts,storage):
   # Reproduce original generic classification, then discriminate actual severity/event lines.
   keyword=bool(ERROR.search(body) and not TIMEOUT.search(body) and not HTTP_STATUS.search(body))
   if keyword:counts[iso(m),'KEYWORD_ERROR_LINE',service]+=1
+  if service=='postgres' and TIMEOUT.search(body):
+   counts[iso(m),'KEYWORD_TIMEOUT_LINE',service]+=1
+   counts[iso(m),pg_timeout(body),service]+=1
   classification=pg(body) if service=='postgres' else minio(body)
   if classification is not None:
    marker='SEVERITY_ERROR_LINE' if service=='postgres' else 'STRUCTURED_ERROR_LINE'
@@ -136,7 +162,7 @@ def main(scope,path):
    else:counts[iso(start),'LOG_UNAVAILABLE',storage]+=1
   # Only historical log windows (plus a short post-window interval) for app-level follow-up; no requests replayed.
   for service in ('api','worker'):
-   for start,end in [(WINS[0][1],WINS[1][2]+timedelta(minutes=15)),(WINS[2][1],WINS[2][2]+timedelta(minutes=15))]:
+   for start,end in [(start,end+timedelta(minutes=15)) for _,start,end in WINS]:
     if ids[service]:logs(ids[service],service,start,end,counts,False)
     else:counts[iso(start),'LOG_UNAVAILABLE',service]+=1
   for (t,c,s),n in sorted(counts.items()):emit(t,c,s,n)
