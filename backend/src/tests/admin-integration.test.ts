@@ -1,4 +1,4 @@
-import {morningVisits,visitPolicy} from '../modules/visitCutoff';
+import {morningVisits,visitPolicy,refreshUpcomingPolicyNotices} from '../modules/visitCutoff';
 import {earliestSpecialCleaningDate,fullSpecialCleaningDates} from '../modules/bookingValidation';
 import {dispatchWeek} from '../modules/adminDispatch';
 import {freezePackage} from '../modules/packageFreeze';
@@ -37,7 +37,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
   let failPush=false;
   const notifications=new NotificationService(db,{send:async()=>{if(failPush)throw Error('Provider offline');return {sent:0};}} as any);
   const app=express();
-  app.use(express.json(),buildV1Router({db,notifications,paymentGateway:new PaymentGatewayService(),payments:{createPayment:(input:any)=>new PaymentService(db,new BonusService(db)).createPayment(input),refundOrderPayments:async()=>[],markPaid:(id:string,actor:string)=>new PaymentService(db,new BonusService(db)).markPaid(id,actor)},scheduling:new SchedulingService(db),addressSearch:{externalSuggestions:async()=>[]},storage:{uploadBuffer:async(key:string)=>env.minioPublicUrl.replace(/\/$/,'')+'/'+key,client:{getObject:async()=>Readable.from([Buffer.from('test image')])}}} as any),errorHandler);
+  app.use(express.json(),buildV1Router({db,notifications,paymentGateway:new PaymentGatewayService(),payments:{createPayment:(input:any)=>new PaymentService(db,new BonusService(db)).createPayment(input),refundOrderPayments:async(id:string,reason:string,tx:any,options:any)=>options?.preservePaid?new PaymentService(db,new BonusService(db)).refundOrderPayments(id,reason,tx,options):[],markPaid:(id:string,actor:string)=>new PaymentService(db,new BonusService(db)).markPaid(id,actor)},scheduling:new SchedulingService(db),addressSearch:{externalSuggestions:async()=>[]},storage:{uploadBuffer:async(key:string)=>env.minioPublicUrl.replace(/\/$/,'')+'/'+key,client:{getObject:async()=>Readable.from([Buffer.from('test image')])}}} as any),errorHandler);
   const server=app.listen(0,'127.0.0.1');
   await new Promise<void>(resolve=>server.once('listening',resolve));
   const base='http://127.0.0.1:'+(server.address() as AddressInfo).port;
@@ -1838,6 +1838,60 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       }
     });
 
+    await t.test('paid one-off cancellation forfeits payment and cannot be transferred without paying again',async()=>{
+      const catalog=randomUUID(),pack=randomUUID();
+      const ids:string[]=[],paymentIds:string[]=[];
+      try{
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,months,base_price) VALUES($1,'Разовая уборка',1,1,500)",[catalog]);
+        await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,1,0,'active')",[pack,customer,catalog]);
+        for(const purchase of [pack,null]){
+          const order=randomUUID(),payment=randomUUID();ids.push(order);paymentIds.push(payment);
+          await db.query("INSERT INTO service_orders(id,customer_id,customer_package_id,status,scheduled_date,start_time,end_time) VALUES($1,$2,$3,'assigned',(now() AT TIME ZONE 'Asia/Almaty')::date,'15:30','17:30')",[order,customer,purchase]);
+          await db.query("INSERT INTO payments(id,customer_id,order_id,provider,status,amount) VALUES($1,$2,$3,'manual','paid',500)",[payment,customer,order]);
+          const p=(await request('/orders/'+order+'/cancellation-policy','GET',undefined,true)).json.data;
+          assert.equal(p.oneOff,true);assert.equal(p.late,true);
+          assert.equal((await request('/orders/'+order+'/cancel','POST',{},true)).status,409);
+          const date=(await db.query("SELECT ((now() AT TIME ZONE 'Asia/Almaty')::date+3)::text d")).rows[0].d;
+          const moved=await request('/orders/'+order+'/reschedule','POST',{date,time:'13:00',confirmExtraVisit:true,revision:p.revision},true);
+          assert.equal(moved.status,409);assert.equal(moved.json.code,'one_off_repayment_required');
+          assert.equal((await db.query('SELECT status FROM service_orders WHERE id=$1',[order])).rows[0].status,'assigned');
+          const unpaid=randomUUID();paymentIds.push(unpaid);
+          await db.query("INSERT INTO payments(id,customer_id,order_id,provider,status,amount) VALUES($1,$2,$3,'manual','invoice_requested',200)",[unpaid,customer,order]);
+          const cancelled=await request('/orders/'+order+'/cancel','POST',{confirmForfeit:true,revision:p.revision},true);
+          assert.equal(cancelled.status,200,JSON.stringify(cancelled.json));assert.equal(cancelled.json.data.penaltyApplied,true);
+          assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[payment])).rows[0].status,'paid');
+          assert.equal((await db.query('SELECT status FROM payments WHERE id=$1',[unpaid])).rows[0].status,'cancelled');
+          assert.equal((await request('/orders/'+order+'/cancel','POST',{confirmForfeit:true,revision:p.revision},true)).status,404);
+        }
+        assert.equal((await db.query('SELECT available_cleanings FROM customer_packages WHERE id=$1',[pack])).rows[0].available_cleanings,0);
+      }finally{
+        await db.query('DELETE FROM payments WHERE id=ANY($1::uuid[])',[paymentIds]);
+        await db.query('DELETE FROM notifications WHERE target_id=ANY($1::text[])',[ids]);
+        await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[ids]);
+        await db.query('DELETE FROM customer_packages WHERE id=$1',[pack]);await db.query('DELETE FROM catalog_packages WHERE id=$1',[catalog]);
+      }
+    });
+    await t.test('upcoming legacy notices are reformatted without a second notification or losing read state',async()=>{
+      const order=randomUUID(),notice=randomUUID(),stale=randomUUID();
+      try{
+        await db.query("INSERT INTO service_orders(id,customer_id,status,scheduled_date,start_time,end_time) VALUES($1,$2,'assigned',(now() AT TIME ZONE 'Asia/Almaty')::date+3,'15:30','17:30')",[order,customer]);
+        const p=await visitPolicy(db,order);
+        const old=`Уборка ${p.day.split('-').reverse().join('.')} в 15:30. Отменить или перенести уборку без потери можно до 17:00 ${p.deadline} по времени Астаны. С 17:00 для переноса нужна ещё одна уборка, при отмене уборка не вернётся в пакет.`;
+        await db.query("INSERT INTO notifications(id,user_id,title_ru,body_ru,target_type,target_id,read_at) VALUES($1,$2,'Условия отмены и переноса',$3,'order',$4,now()),($5,$2,'Условия отмены и переноса','Уборка 01.01.2001 в 10:00. Старое время.','order',$4,NULL)",[notice,customer,old,order,stale]);
+        const before=(await db.query('SELECT read_at,created_at FROM notifications WHERE id=$1',[notice])).rows[0];
+        await refreshUpcomingPolicyNotices(db);await refreshUpcomingPolicyNotices(db);
+        const after=(await db.query('SELECT title_ru,body_ru,read_at,created_at FROM notifications WHERE id=$1',[notice])).rows[0];
+        assert.equal(after.title_ru,'Условия отмены и переноса уборки');
+        assert.match(after.body_ru,/Перенос требует повторной оплаты/);
+        assert.ok(after.body_ru.includes(p.deadline));
+        assert.equal(String(after.read_at),String(before.read_at));assert.equal(String(after.created_at),String(before.created_at));
+        assert.equal((await db.query('SELECT count(*)::int n FROM notifications WHERE target_id=$1',[order])).rows[0].n,2);
+        assert.equal((await db.query('SELECT count(*)::int n FROM notification_deliveries WHERE notification_id=$1',[notice])).rows[0].n,0);
+        assert.equal((await db.query('SELECT title_ru FROM notifications WHERE id=$1',[stale])).rows[0].title_ru,'Условия отмены и переноса');
+      }finally{
+        await db.query('DELETE FROM notifications WHERE target_id=$1',[order]);await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+      }
+    });
     await t.test('rescheduling and cancellation notify both parties and retain history',async()=>{
       const order=randomUUID();
       await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,status,scheduled_date,start_time,end_time,estimated_duration_minutes) VALUES($1,$2,$3,'assigned','2031-01-01','10:00','12:00',120)",[order,customer,cleaner]);

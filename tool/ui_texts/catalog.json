@@ -1098,8 +1098,8 @@
     ]
   },
   {
-    "key": "t_f5d509a10e4777c5",
-    "source": "Бесплатная отмена до 17:00 {date} по времени Астаны.",
+    "key": "t_362d0ed2d5e77757",
+    "source": "Бесплатно отменить или перенести уборку можно до 17:00 {date} (по времени Астаны).",
     "locations": [
       "lib/ui/visit_cancellation.dart"
     ]
@@ -2052,10 +2052,24 @@
     ]
   },
   {
+    "key": "t_8719d37092e8c788",
+    "source": "Вы подтверждаете отмену на этих условиях?",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_891b8ca8e916e3bb",
     "source": "Вы точно хотите отклонить этот заказ?",
     "locations": [
       "lib/screens/cleaner/cleaner_orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_a05c44f4956b54e5",
+    "source": "Вы точно хотите отменить?",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -7516,6 +7530,13 @@
     ]
   },
   {
+    "key": "t_914426e806d53577",
+    "source": "Нет, оставить уборку",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_c4637e7957f5a72b",
     "source": "Низкий гонг",
     "locations": [
@@ -8706,8 +8727,8 @@
     ]
   },
   {
-    "key": "t_abcd85ee214e6658",
-    "source": "Отмена и перенос без потери уборки доступны до 17:00 накануне по времени Астаны. С 17:00 для переноса нужна ещё одна уборка, а при отмене уборка не возвращается в пакет.",
+    "key": "t_7258a87032c86daf",
+    "source": "Отмена и перенос без потерь доступны до 17:00 накануне по времени Астаны. После 17:00 при отмене уборка сгорает. Перенос разовой уборки требует повторной оплаты, а перенос уборки из пакета — ещё одной уборки.",
     "locations": [
       "lib/screens/common/purchase_terms_dialog.dart",
       "lib/ui/visit_cancellation.dart"
@@ -8750,6 +8771,13 @@
     ]
   },
   {
+    "key": "t_e8b992d3cf0c9c1b",
+    "source": "Отменить без возврата оплаты",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_8fbbf372f8f94216",
     "source": "Отменить заказ",
     "locations": [
@@ -8770,6 +8798,13 @@
     "source": "Отменить заявку",
     "locations": [
       "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
+    "key": "t_5a8f48d981b6fd73",
+    "source": "Отменить и оформить заново",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -9378,6 +9413,20 @@
   {
     "key": "t_e2de6e5ae2a2fd69",
     "source": "Перенести и списать ещё одну уборку",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
+    "key": "t_9efb7eafbb1f75f0",
+    "source": "Перенос разовой уборки требует повторной оплаты нового заказа.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
+    "key": "t_51dd0df5744728ec",
+    "source": "Перенос с повторной оплатой",
     "locations": [
       "lib/ui/visit_cancellation.dart"
     ]
@@ -10349,6 +10398,13 @@
     ]
   },
   {
+    "key": "t_602b72e22b61205f",
+    "source": "После 17:00 {date}:",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_550765e895915cd3",
     "source": "После входа нужно выбрать подключенный дом и параметры квартиры, чтобы заказать уборку.",
     "locations": [
@@ -10650,6 +10706,27 @@
   {
     "key": "t_f0df72faf770ca89",
     "source": "При отмене сейчас уборка вернётся в пакет.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
+    "key": "t_166431f56009dce1",
+    "source": "При отмене уборки после этого срока услуга сгорает. Оплаченная сумма не возвращается и не переносится на другую дату.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
+    "key": "t_c3ace7a31c39e34b",
+    "source": "При отмене уборки сейчас услуга сгорает. Оплаченная сумма не возвращается и не переносится на другую дату.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
+    "key": "t_f1dba73d8df4c9f7",
+    "source": "При переносе из пакета списывается ещё одна уборка.",
     "locations": [
       "lib/ui/visit_cancellation.dart"
     ]
@@ -11584,6 +11661,13 @@
     ]
   },
   {
+    "key": "t_89c7667ca22970f0",
+    "source": "Сейчас уборку можно отменить без потери оплаты.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_1f7b3cfbca3bfa21",
     "source": "Сентябрь",
     "locations": [
@@ -11978,13 +12062,6 @@
     ]
   },
   {
-    "key": "t_6d963dd306ad9337",
-    "source": "Согласен на списание и отмену",
-    "locations": [
-      "lib/ui/visit_cancellation.dart"
-    ]
-  },
-  {
     "key": "t_fbea99007edb2f61",
     "source": "Согласование доп. услуг",
     "locations": [
@@ -12222,15 +12299,15 @@
     ]
   },
   {
-    "key": "t_35e314142766040d",
-    "source": "Срок бесплатной отмены для выбранной даты уже прошёл. Вы можете отменить заказ, но уборка не вернётся в пакет. При переносе спишется ещё одна уборка.",
+    "key": "t_42ab51b892e46119",
+    "source": "Срок бесплатной отмены для выбранной даты уже прошёл. При отмене уборка сгорает. Перенос разовой уборки требует повторной оплаты, а уборки из пакета — ещё одной уборки.",
     "locations": [
       "lib/ui/visit_cancellation.dart"
     ]
   },
   {
-    "key": "t_7ba07411e1f3e558",
-    "source": "Срок бесплатной отмены истёк. Заказ будет отменён, а уборка не вернётся в пакет. Вы согласны потерять одну уборку?",
+    "key": "t_6ae2561360b42251",
+    "source": "Срок бесплатной отмены и переноса истёк в 17:00 {date} (по времени Астаны).",
     "locations": [
       "lib/ui/visit_cancellation.dart"
     ]
@@ -12552,6 +12629,13 @@
     ]
   },
   {
+    "key": "t_6f2b80e70cddec57",
+    "source": "Текущая запись будет аннулирована без возврата оплаты. После подтверждения откроется оформление новой уборки с повторной оплатой.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_50eb9ae7ae7e995d",
     "source": "Текущая и следующая недели",
     "locations": [
@@ -12840,6 +12924,13 @@
     "source": "Уборка балкона",
     "locations": [
       "lib/services/app_config_service.dart"
+    ]
+  },
+  {
+    "key": "t_10652db2f5be4f7f",
+    "source": "Уборка будет отменена. Продолжить?",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -13282,6 +13373,13 @@
     "source": "Условия действуют и для ранее выданных подарков компании. Купленные сертификаты не меняются.",
     "locations": [
       "lib/ui/company_gift_policy.dart"
+    ]
+  },
+  {
+    "key": "t_bce863b3e6fe23e5",
+    "source": "Условия изменились. Проверьте заказ заново.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {

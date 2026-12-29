@@ -2269,7 +2269,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     await getVisibleOrder(deps.db,String(req.params.id),req.user!);
     const p=await visitPolicy(deps.db,String(req.params.id));
     res.set('Cache-Control','no-store');
-    ok(res,{late:p.late,revision:p.revision,day:p.day,time:p.at_time,deadline:p.deadline,reserved:p.reserved});
+    ok(res,{late:p.late,revision:p.revision,day:p.day,time:p.at_time,deadline:p.deadline,reserved:p.reserved,oneOff:p.one_off,packageId:p.package_id});
   }));
 
   const cancelOrder = async (req: any, res: any) => {
@@ -2288,7 +2288,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       if(req.body?.revision && req.body.revision!==policy.revision)
         throw new ApiError(409,'order_changed','Условия отмены изменились. Откройте заказ и подтвердите отмену заново.');
       if(penaltyApplied && (req.body?.confirmForfeit!==true || req.body.revision!==policy.revision))
-        throw new ApiError(409,'late_confirmation_required','С 17:00 накануне уборка не возвращается в пакет. Для подтверждения откройте обновлённую версию DomLY.');
+        throw new ApiError(409,'late_confirmation_required','Срок бесплатной отмены истёк. При отмене услуга сгорает, оплаченная сумма не возвращается. Подтвердите отмену в обновлённом окне.');
     }
     await ensureCheckoutCanBeEdited(tx,previous);
     const reason=penaltyApplied?'Клиент подтвердил позднюю отмену без возврата уборки':req.body?.reason??null;
@@ -2306,13 +2306,16 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       );
       await refreshPackageUsage(deps.db,order.customer_package_id);
     }
-    await tx.query(`UPDATE order_addons SET payment_status='cancelled' WHERE order_id=$1`, [order.id]);
+    await tx.query(`UPDATE order_addons SET payment_status='cancelled' WHERE order_id=$1
+      AND ($2::boolean=FALSE OR payment_status::text IS DISTINCT FROM 'paid')`, [order.id,penaltyApplied]);
     await tx.query(`UPDATE order_offers SET status='expired' WHERE order_id=$1 AND status='offered'`, [order.id]);
-    const refundedPayments = await deps.payments.refundOrderPayments(order.id, 'Возврат за отменённый заказ', tx);
+    const refundedPayments = await deps.payments.refundOrderPayments(order.id,
+      penaltyApplied ? 'Поздняя отмена без возврата оплаты' : 'Возврат за отменённый заказ', tx,
+      {preservePaid:penaltyApplied});
     await deps.notifications.create({
       userId: order.customer_id,
       titleRu: 'Заказ отменён',
-      bodyRu: penaltyApplied?'Уборка отменена после срока бесплатной отмены и не возвращена в пакет.':'Заказ отменён. Бонусы и доп. услуги обновлены.',
+      bodyRu: penaltyApplied?'Уборка отменена после срока бесплатной отмены. Услуга сгорает. Оплаченная сумма не возвращается и не переносится на другую дату.':'Заказ отменён. Бонусы и доп. услуги обновлены.',
       targetType: 'order',
       targetId: order.id,
       dedupeKey: `order-cancelled-${order.id}-customer`,
@@ -2330,7 +2333,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     await deps.notifications.createAdminEvent({
       event: 'new_order',
       titleRu: 'Заказ отменён',
-      bodyRu: 'Проверьте платежи и возвраты по отменённому заказу.',
+      bodyRu: penaltyApplied ? 'Клиент подтвердил позднюю отмену без возврата оплаты. Неоплаченные счета закрыты.' : 'Проверьте платежи и возвраты по отменённому заказу.',
       targetType: 'order',
       targetId: order.id,
       dedupeKey: `order-cancelled-${order.id}-admin`,
@@ -2542,6 +2545,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         if(req.body.revision && req.body.revision!==policy.revision)
           throw new ApiError(409,'order_changed','Условия изменились. Проверьте заказ заново.');
         debit=policy.late && (String(date).slice(0,10)!==policy.day || String(startTime).slice(0,5)!==policy.at_time);
+        if(debit && policy.one_off)
+          throw new ApiError(409,'one_off_repayment_required','После 17:00 накануне перенос разовой уборки требует повторной оплаты. Отмените текущую уборку без возврата оплаты и оформите новый заказ.');
         if(debit && (req.body.confirmExtraVisit!==true || req.body.revision!==policy.revision))
           throw new ApiError(409,'late_reschedule','Подтвердите списание ещё одной уборки за перенос.');
       }

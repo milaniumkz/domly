@@ -26,7 +26,7 @@ void main() {
       expect(find.text(lateVisitWarning), findsOneWidget);
       expect(find.text('02.01.2031 · 10:00'), findsOneWidget);
       await tester
-          .tap(find.text(accept ? 'Согласен на списание и отмену' : 'Нет'));
+          .tap(find.text(accept ? 'Отменить без возврата оплаты' : 'Нет'));
       await tester.pumpAndSettle();
       expect(answer, accept);
     }

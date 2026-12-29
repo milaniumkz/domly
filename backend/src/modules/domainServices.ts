@@ -501,7 +501,7 @@ export class PaymentService {
     )).rows);
   }
 
-  async refundOrderPayments(orderId: string, reasonRu: string, transaction?: Queryable) {
+  async refundOrderPayments(orderId: string, reasonRu: string, transaction?: Queryable, options: {preservePaid?: boolean} = {}) {
     const work = async (tx: Queryable) => {
     const owner = (await tx.query<{customer_id: string}>(
       'SELECT customer_id FROM service_orders WHERE id=$1', [orderId])).rows[0];
@@ -512,6 +512,7 @@ export class PaymentService {
     const allPayments = (await tx.query<{
       id: string; customer_id: string; status: string; amount: string; bonus_amount: string; provider: string;
     }>('SELECT id,customer_id,status,amount,bonus_amount,provider FROM payments WHERE order_id=$1 ORDER BY id FOR UPDATE', [orderId])).rows;
+    if (!options.preservePaid) {
     const ledger = (await tx.query<{type: string; amount: string; payment_id: string | null}>(
       "SELECT type,amount,payment_id FROM bonus_transactions WHERE order_id=$1 AND user_id=$2 AND type IN ('spend','refund')",
       [orderId, owner.customer_id])).rows;
@@ -531,7 +532,10 @@ export class PaymentService {
       }
     }
     if (remaining > 0) await this.bonus.refund(owner.customer_id, remaining, reasonRu, orderId, undefined, tx);
-    const payments = allPayments.filter(payment => ['pending','invoice_requested','paid'].includes(payment.status));
+    }
+    // Late cancellation retains settled money/bonuses, but unpaid invoices must still close.
+    const payments = allPayments.filter(payment => ['pending','invoice_requested'].includes(payment.status)
+      || (!options.preservePaid && payment.status === 'paid'));
     for (const payment of payments) {
       const nextStatus = payment.status === 'paid' && Number(payment.amount) > 0 ? 'refunded' : 'cancelled';
       await tx.query(
