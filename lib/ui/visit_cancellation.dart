@@ -5,16 +5,24 @@ import '../services/backend_api_service.dart';
 import 'domly_ui.dart';
 
 const visitTerms =
-    'Отмена и перенос без потери уборки доступны до 17:00 накануне по времени Астаны. С 17:00 для переноса нужна ещё одна уборка, а при отмене уборка не возвращается в пакет.';
+    'Отмена и перенос без потерь доступны до 17:00 накануне по времени Астаны. После 17:00 при отмене уборка сгорает. Перенос разовой уборки требует повторной оплаты, а перенос уборки из пакета — ещё одной уборки.';
 const lateVisitWarning =
-    'Срок бесплатной отмены истёк. Заказ будет отменён, а уборка не вернётся в пакет. Вы согласны потерять одну уборку?';
+    'При отмене уборки сейчас услуга сгорает. Оплаченная сумма не возвращается и не переносится на другую дату.';
 
 Future<Map<String, dynamic>?> confirmVisitCancellation(
-    BuildContext context, FirestoreDataService data, String id) async {
+    BuildContext context, FirestoreDataService data, String id,
+    {bool rebook = false}) async {
   try {
     final policy = await data.visitCancellationPolicy(id);
     if (!context.mounted) return null;
-    final accepted = await showVisitConfirmation(context, policy);
+    if (rebook && (policy['late'] != true || policy['oneOff'] != true)) {
+      showDomlySnackBar(context,
+          title: 'Условия изменились. Проверьте заказ заново.',
+          type: DomlySnackBarType.error);
+      return null;
+    }
+    final accepted = await confirmVisitCancellationPolicy(
+        context, {...policy, 'rebook': rebook});
     return accepted == true ? policy : null;
   } catch (_) {
     if (context.mounted)
@@ -25,15 +33,50 @@ Future<Map<String, dynamic>?> confirmVisitCancellation(
   }
 }
 
+Future<bool> confirmVisitCancellationPolicy(
+    BuildContext context, Map<String, dynamic> policy) async {
+  if (await showVisitConfirmation(context, policy) != true || !context.mounted)
+    return false;
+  final late = policy['late'] == true;
+  return await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: Text('Вы точно хотите отменить?'.tr()),
+          content: Text(
+              (late ? lateVisitWarning : 'Уборка будет отменена. Продолжить?')
+                  .tr(),
+              style: late
+                  ? TextStyle(
+                      color: Theme.of(dialog).colorScheme.error,
+                      fontWeight: FontWeight.bold)
+                  : null),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text('Нет, оставить уборку'.tr())),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text('Да, отменить'.tr())),
+          ],
+        ),
+      ) ??
+      false;
+}
+
 Future<bool?> showVisitConfirmation(
     BuildContext context, Map<String, dynamic> policy) {
   final late = policy['late'] == true;
+  final oneOff = policy['oneOff'] == true;
+  final rebook = policy['rebook'] == true;
   final date = (policy['day'] as String?)?.split('-').reversed.join('.');
   return showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
             scrollable: true,
-            title: Text('Отменить уборку?'.tr()),
+            title: Text(
+                (rebook ? 'Перенос с повторной оплатой' : 'Отменить уборку?')
+                    .tr()),
             content:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (date != null)
@@ -41,16 +84,43 @@ Future<bool?> showVisitConfirmation(
                     [date, if (policy['time'] != null) policy['time']]
                         .join(' · '),
                     style: const TextStyle(fontWeight: FontWeight.bold)),
-              if (policy['reserved'] == true && policy['deadline'] != null)
-                Text('Бесплатная отмена до 17:00 {date} по времени Астаны.'
+              if (policy['deadline'] != null) ...[
+                const SizedBox(height: 12),
+                Text((late
+                        ? 'Срок бесплатной отмены и переноса истёк в 17:00 {date} (по времени Астаны).'
+                        : 'Бесплатно отменить или перенести уборку можно до 17:00 {date} (по времени Астаны).')
                     .tr(params: {'date': policy['deadline']})),
+                const SizedBox(height: 12),
+                Text(
+                    'После 17:00 {date}:'
+                        .tr(params: {'date': policy['deadline']}),
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Text(
+                    (late
+                            ? lateVisitWarning
+                            : 'При отмене уборки после этого срока услуга сгорает. Оплаченная сумма не возвращается и не переносится на другую дату.')
+                        .tr(),
+                    style: TextStyle(
+                        color: Theme.of(dialog).colorScheme.error,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text((oneOff
+                        ? 'Перенос разовой уборки требует повторной оплаты нового заказа.'
+                        : 'При переносе из пакета списывается ещё одна уборка.')
+                    .tr()),
+              ],
               const SizedBox(height: 12),
               Text(
-                  (late
-                          ? lateVisitWarning
-                          : policy['reserved'] == true
-                              ? 'При отмене сейчас уборка вернётся в пакет.'
-                              : 'Вы уверены, что хотите отменить заказ?')
+                  (rebook
+                          ? 'Текущая запись будет аннулирована без возврата оплаты. После подтверждения откроется оформление новой уборки с повторной оплатой.'
+                          : late
+                              ? 'Вы подтверждаете отмену на этих условиях?'
+                              : policy['reserved'] == true
+                                  ? oneOff
+                                      ? 'Сейчас уборку можно отменить без потери оплаты.'
+                                      : 'При отмене сейчас уборка вернётся в пакет.'
+                                  : 'Вы уверены, что хотите отменить заказ?')
                       .tr(),
                   style: late
                       ? TextStyle(
@@ -64,9 +134,12 @@ Future<bool?> showVisitConfirmation(
                   child: Text('Нет'.tr())),
               FilledButton(
                   onPressed: () => Navigator.pop(dialog, true),
-                  child: Text(
-                      (late ? 'Согласен на списание и отмену' : 'Да, отменить')
-                          .tr())),
+                  child: Text((rebook
+                          ? 'Отменить и оформить заново'
+                          : late
+                              ? 'Отменить без возврата оплаты'
+                              : 'Да, отменить')
+                      .tr())),
             ],
           ));
 }
@@ -84,7 +157,7 @@ Future<bool> checkBookingDay(BuildContext context, String day) async {
     if (day.compareTo(policy['through'] as String) > 0) return true;
     return _choice(
         context,
-        'Срок бесплатной отмены для выбранной даты уже прошёл. Вы можете отменить заказ, но уборка не вернётся в пакет. При переносе спишется ещё одна уборка.',
+        'Срок бесплатной отмены для выбранной даты уже прошёл. При отмене уборка сгорает. Перенос разовой уборки требует повторной оплаты, а уборки из пакета — ещё одной уборки.',
         'Продолжить оформление');
   } catch (_) {
     if (context.mounted) {

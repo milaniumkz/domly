@@ -2498,16 +2498,16 @@ class _OrdersScreenState extends State<OrdersScreen>
     return visitTerms;
   }
 
-  Future<void> _cancelSlot(Map<String, dynamic> slot) async {
+  Future<bool> _cancelSlot(Map<String, dynamic> slot, {bool rebook = false}) async {
     final slotId = (slot['id'] ?? '').toString().trim();
-    if (slotId.isEmpty) return;
-    final policy = await confirmVisitCancellation(context, _data, slotId);
-    if (!mounted || policy == null) return;
+    if (slotId.isEmpty) return false;
+    final policy = await confirmVisitCancellation(context, _data, slotId, rebook: rebook);
+    if (!mounted || policy == null) return false;
     setState(() => _locallyCancelledSlotIds.add(slotId));
     try {
       final result = await _data.cancelScheduleSlot(slotId: slotId, policy: policy);
       if (!mounted) {
-        return;
+        return true;
       }
       final penaltyApplied = result['penaltyApplied'] == true;
       showDomlySnackBar(
@@ -2519,9 +2519,16 @@ class _OrdersScreenState extends State<OrdersScreen>
         type:
             penaltyApplied ? DomlySnackBarType.info : DomlySnackBarType.success,
       );
+      if (rebook && mounted) {
+        await Navigator.of(context).pushNamed('/client/packages', arguments: {
+          if (policy['packageId'] != null) 'preselectedPackageId': policy['packageId'],
+          'openSpecialCheckout': true,
+        });
+      }
+      return true;
     } catch (error) {
       if (!mounted) {
-        return;
+        return false;
       }
       setState(() => _locallyCancelledSlotIds.remove(slotId));
       showDomlySnackBar(
@@ -2530,6 +2537,7 @@ class _OrdersScreenState extends State<OrdersScreen>
         subtitle: _friendlyError(error),
         type: DomlySnackBarType.error,
       );
+      return false;
     }
   }
 
@@ -3112,6 +3120,10 @@ class _OrdersScreenState extends State<OrdersScreen>
         final day=selectedDate?.toIso8601String().split('T').first;
         final start=selectedTime?.split(' - ').first;
         if(movePolicy['late']==true && ((day!=null && day!=movePolicy['day']) || (start!=null && start!=movePolicy['time']))){
+          if (movePolicy['oneOff'] == true) {
+            await _cancelSlot(slot, rebook: true);
+            return;
+          }
           if(!await confirmExtraVisit(context) || !mounted)return;
         }
       }
