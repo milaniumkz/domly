@@ -85,6 +85,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Достигнут лимит'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.ensureVisible(find.text('Без допов'));
+      await tester.pump(const Duration(milliseconds: 450));
       await tester.tap(find.text('Без допов'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
