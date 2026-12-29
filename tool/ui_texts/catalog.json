@@ -2052,6 +2052,20 @@
     ]
   },
   {
+    "key": "t_45c8aa4b9db4c798",
+    "source": "Вы ознакомились с условиями отмены и переноса и хотите продолжить оформление уборки на {date}?",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
+    "key": "t_aa6d329dc1c96344",
+    "source": "Вы оформляете уборку на завтра после 17:00.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_8719d37092e8c788",
     "source": "Вы подтверждаете отмену на этих условиях?",
     "locations": [
@@ -2429,7 +2443,8 @@
     "key": "t_027ba9b81a2a148d",
     "source": "Выбрать другую дату",
     "locations": [
-      "lib/ui/special_cleaning_booking_picker.dart"
+      "lib/ui/special_cleaning_booking_picker.dart",
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -2823,6 +2838,13 @@
     "locations": [
       "lib/screens/client/orders_screen.dart",
       "lib/ui/home_order_actions.dart",
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
+    "key": "t_47d4fc27049f6fb5",
+    "source": "Да, продолжить",
+    "locations": [
       "lib/ui/visit_cancellation.dart"
     ]
   },
@@ -7809,6 +7831,13 @@
     ]
   },
   {
+    "key": "t_e8f562c161a3d0f6",
+    "source": "Обратите внимание",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_46d9d905452fc807",
     "source": "Обращение передано менеджеру и находится в работе.",
     "locations": [
@@ -10454,6 +10483,20 @@
     ]
   },
   {
+    "key": "t_895b44e8a76f2cb6",
+    "source": "После оформления заказа при его отмене уборка не возвращается в пакет. При переносе списывается ещё одна уборка.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
+    "key": "t_60ac84b20d66fbce",
+    "source": "После оформления заказа при отмене разовой уборки оплата не возвращается. Для переноса потребуется повторная оплата.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_3573fe7b7f48b95d",
     "source": "После оформления подписки",
     "locations": [
@@ -11096,6 +11139,13 @@
     ]
   },
   {
+    "key": "t_b55d518a68ad319e",
+    "source": "Продолжить оформление?",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_b054b8645c77f4bf",
     "source": "Пройти обучение",
     "locations": [
@@ -11651,6 +11701,13 @@
     "source": "Сейф-бокс",
     "locations": [
       "lib/screens/client/client_home_screen.dart"
+    ]
+  },
+  {
+    "key": "t_c5b21acecd0602c3",
+    "source": "Сейчас заказ ещё не оформлен, никаких списаний не произошло.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -12296,13 +12353,6 @@
     "source": "Средняя оценка по завершенным уборкам.",
     "locations": [
       "lib/screens/client/profile_screen.dart"
-    ]
-  },
-  {
-    "key": "t_42ab51b892e46119",
-    "source": "Срок бесплатной отмены для выбранной даты уже прошёл. При отмене уборка сгорает. Перенос разовой уборки требует повторной оплаты, а уборки из пакета — ещё одной уборки.",
-    "locations": [
-      "lib/ui/visit_cancellation.dart"
     ]
   },
   {

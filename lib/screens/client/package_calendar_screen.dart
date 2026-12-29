@@ -833,6 +833,7 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
                                                 _handleDateTap(
                                               date,
                                               effectiveRequiredSelections,
+                                              _includedVisits(subscription) == 1,
                                             ),
                                             onDisplayedMonthChanged: (month) {
                                               final normalized = DateTime(
@@ -2068,11 +2069,11 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
     }
   }
 
-  Future<void> _handleDateTap(DateTime date, int requiredSelections) async {
-    return _handleDateKeyTap(_toDateKey(date), requiredSelections);
+  Future<void> _handleDateTap(DateTime date, int requiredSelections, bool oneOff) async {
+    return _handleDateKeyTap(_toDateKey(date), requiredSelections, oneOff);
   }
 
-  Future<void> _handleDateKeyTap(String dateKey, int requiredSelections) async {
+  Future<void> _handleDateKeyTap(String dateKey, int requiredSelections, bool oneOff) async {
     if (_loadingSlotsDateKey != null) {
       return;
     }
@@ -2102,9 +2103,10 @@ class _PackageCalendarScreenState extends State<PackageCalendarScreen> {
     }
 
     try {
-      if (!_selectedTimes.containsKey(dateKey) && (!await checkBookingDay(context,dateKey) || !mounted)) return;
+      setState(() => _loadingSlotsDateKey = dateKey);
+      if (!_selectedTimes.containsKey(dateKey) &&
+          (await checkBookingDay(context, dateKey, oneOff: oneOff) != true || !mounted)) return;
       setState(() {
-        _loadingSlotsDateKey = dateKey;
         if (movePendingBookingAddons(
           fromDateKey: _pendingAddonDateKey,
           toDateKey: dateKey,
