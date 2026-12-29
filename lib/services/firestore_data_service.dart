@@ -10106,8 +10106,14 @@ class FirestoreDataService {
     await BackendApiService.instance.postMap('/orders/$offerId/offers/decline');
   }
 
+  Future<Map<String, dynamic>> visitCancellationPolicy(String id) async {
+    if (_isTemporaryCustomerSession || _isDebugCustomer) return {'late':false,'reserved':true};
+    return BackendApiService.instance.getMap('/orders/$id/cancellation-policy');
+  }
+
   Future<Map<String, dynamic>> cancelScheduleSlot({
     required String slotId,
+    Map<String,dynamic>? policy,
   }) async {
     if (_isTemporaryCustomerSession) {
       final now = Timestamp.now();
@@ -10296,9 +10302,11 @@ class FirestoreDataService {
     }
     final result = await BackendApiService.instance.postMap(
       '/orders/$slotId/cancel',
-      body: {'reason': 'Отменено клиентом'},
+      body: {'reason': 'Отменено клиентом',
+        if (policy?['revision'] != null) 'revision':policy!['revision'],
+        if (policy?['late'] == true) 'confirmForfeit':true},
     );
-    return {'ok': true, 'slotId': slotId, 'order': result};
+    return {'ok': true, 'slotId': slotId, 'order': result, 'penaltyApplied':result['penaltyApplied']==true};
   }
 
   Future<Map<String, dynamic>> getAvailableDates({

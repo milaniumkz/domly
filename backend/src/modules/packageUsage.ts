@@ -34,13 +34,13 @@ export async function appendGiftMonths(db:Database,packageId:string,redemptionId
 
 async function usageRows(db: Database, id: string,paused=false) {
   const periods=(await db.query(`SELECT pp.*,COUNT(o.id)::int AS used FROM customer_package_periods pp
-    LEFT JOIN service_orders o ON o.usage_period_id=pp.id AND o.status NOT IN ('cancelled','canceled')
+    LEFT JOIN service_orders o ON o.usage_period_id=pp.id AND (o.status NOT IN ('cancelled','canceled') OR o.visit_forfeited_at IS NOT NULL)
     WHERE pp.customer_package_id=$1 GROUP BY pp.id ORDER BY pp.period_index`,[id])).rows;
   if(!periods.length)return periods;
   // Preserve the credit's expiry when an order is cancelled later. Never
   // reshuffle already allocated visits into another month's remaining credits.
   const pending=(await db.query(`SELECT id,scheduled_date::text AS date,start_time::text AS time FROM service_orders
-    WHERE customer_package_id=$1 AND usage_period_id IS NULL AND status NOT IN ('cancelled','canceled')
+    WHERE customer_package_id=$1 AND usage_period_id IS NULL AND (status NOT IN ('cancelled','canceled') OR visit_forfeited_at IS NOT NULL)
     ORDER BY created_at,id`,[id])).rows;
   const quarterly=periods.filter(p=>!p.promotion_redemption_id).length===3;
   for(const order of pending){
@@ -84,7 +84,7 @@ export async function refreshPackageUsage(db: Database, id: string, now = Date.n
       const months=Math.max(1,Math.min(120,Math.trunc(Number(pkg.months)||1)));
       const total=Math.max(0,Number(pkg.total_cleanings));
       const known=Number((await db.query(`SELECT COUNT(*)::int n FROM service_orders
-        WHERE customer_package_id=$1 AND status NOT IN ('cancelled','canceled')`,[id])).rows[0].n);
+        WHERE customer_package_id=$1 AND (status NOT IN ('cancelled','canceled') OR visit_forfeited_at IS NOT NULL)`,[id])).rows[0].n);
       let legacy=Math.max(0,total-Number(pkg.available_cleanings)-known);
       // Preserve any extension granted by the existing freeze feature.
       const oldStart=new Date(pkg.period_start);

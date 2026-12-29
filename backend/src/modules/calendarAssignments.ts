@@ -1,3 +1,4 @@
+import {notifyAssignmentTerms} from './visitCutoff';
 import {recordAdminScheduleOverride} from './adminScheduleOverride';
 import {ApiError} from '../common/api';
 import {Database} from '../infrastructure/db/Database';
@@ -77,6 +78,7 @@ export async function moveCalendarAssignments(db:Database,notifications:Notifica
    await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,$2,'order',$3,$4::jsonb)",[actorId,moves.length===2?'order.cleaners_swapped':'order.transferred',o.id,JSON.stringify({...m,override:options.override===true,reason:options.reason??null})]);
    for(const [userId,title,body] of [[m.fromCleanerId,'Заказ передан','Ваш заказ передан другой уборщице.'],[m.toCleanerId,'Вам передан заказ','Администратор назначил вам заказ. Проверьте дату и время.'],[o.customer_id,'Изменился исполнитель','На вашу уборку назначена другая уборщица. Дата и время сохранены.']])
     await notifications.create({userId,titleRu:title,bodyRu:`${body} Заказ №${o.numeric_id}, ${o.service_date}, ${String(o.start_time).slice(0,5)}.`,targetType:'order',targetId:o.id});
+   await notifyAssignmentTerms(db,notifications,o.id);
   }
   return {changed:true,orders:items.map(i=>i.order.id)};
  });

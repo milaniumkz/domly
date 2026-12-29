@@ -1098,6 +1098,13 @@
     ]
   },
   {
+    "key": "t_f5d509a10e4777c5",
+    "source": "Бесплатная отмена до 17:00 {date} по времени Астаны.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_3cf656241fc61470",
     "source": "Ближайшие планы уборок",
     "locations": [
@@ -2016,13 +2023,6 @@
     ]
   },
   {
-    "key": "t_49ed5fc7f4246666",
-    "source": "Вы действительно хотите отменить эту уборку? После отмены она вернется в доступные уборки пакета, и вы сможете выбрать другую дату и время.",
-    "locations": [
-      "lib/screens/client/orders_screen.dart"
-    ]
-  },
-  {
     "key": "t_b81847558cc2bad8",
     "source": "Вы достигли максимального статуса.",
     "locations": [
@@ -2069,6 +2069,13 @@
     "source": "Вы уверены, что уборщица не начала уборку?",
     "locations": [
       "lib/screens/client/orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_a90b192c46a25334",
+    "source": "Вы уверены, что хотите отменить заказ?",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -2799,9 +2806,9 @@
     "key": "t_c03241a87858da71",
     "source": "Да, отменить",
     "locations": [
-      "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart",
-      "lib/ui/home_order_actions.dart"
+      "lib/ui/home_order_actions.dart",
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -3802,13 +3809,6 @@
     ]
   },
   {
-    "key": "t_4d5edee1e7745350",
-    "source": "Если передумали или ошиблись со временем, отмените уборку. Она вернется в доступные, и можно будет выбрать новую дату.",
-    "locations": [
-      "lib/screens/client/orders_screen.dart"
-    ]
-  },
-  {
     "key": "t_3df9414034dac7ea",
     "source": "Если потребуется уточнение, менеджер свяжется с вами отдельно.",
     "locations": [
@@ -4173,6 +4173,14 @@
     "source": "Заказ отменен",
     "locations": [
       "lib/screens/cleaner/cleaner_orders_screen.dart",
+      "lib/screens/client/orders_screen.dart"
+    ]
+  },
+  {
+    "key": "t_2536c903828f0cd8",
+    "source": "Заказ отменён.",
+    "locations": [
+      "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart"
     ]
   },
@@ -7219,6 +7227,13 @@
     ]
   },
   {
+    "key": "t_3276365467248dc6",
+    "source": "Не удалось проверить условия отмены. Попробуйте ещё раз.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_cb0241fba15e5e65",
     "source": "Не удалось распределить выбранные даты по активным пакетам. Обновите экран.",
     "locations": [
@@ -7379,10 +7394,10 @@
     "source": "Нет",
     "locations": [
       "lib/quality/quality.dart",
-      "lib/screens/client/client_home_screen.dart",
       "lib/screens/client/orders_screen.dart",
       "lib/screens/common/notifications_screen.dart",
-      "lib/ui/home_order_actions.dart"
+      "lib/ui/home_order_actions.dart",
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -8682,6 +8697,14 @@
     ]
   },
   {
+    "key": "t_fa6b0ae0321c7d39",
+    "source": "Отмена и перенос без потери уборки доступны до 17:00 накануне по времени Астаны. С 17:00 перенос недоступен, а при отмене уборка не возвращается в пакет.",
+    "locations": [
+      "lib/screens/common/purchase_terms_dialog.dart",
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_ac740653a628bc9c",
     "source": "Отменена",
     "locations": [
@@ -8765,8 +8788,7 @@
     "key": "t_f2b7a95bac4b7314",
     "source": "Отменить уборку?",
     "locations": [
-      "lib/screens/client/client_home_screen.dart",
-      "lib/screens/client/orders_screen.dart"
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -10360,13 +10382,6 @@
     ]
   },
   {
-    "key": "t_aae49585eed66c18",
-    "source": "После отмены уборка вернется в доступные, и вы сможете выбрать другую дату и время.",
-    "locations": [
-      "lib/screens/client/client_home_screen.dart"
-    ]
-  },
-  {
     "key": "t_3573fe7b7f48b95d",
     "source": "После оформления подписки",
     "locations": [
@@ -10614,6 +10629,13 @@
     "source": "При определённых условиях",
     "locations": [
       "lib/quality/quality.dart"
+    ]
+  },
+  {
+    "key": "t_f0df72faf770ca89",
+    "source": "При отмене сейчас уборка вернётся в пакет.",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -11933,6 +11955,13 @@
     ]
   },
   {
+    "key": "t_6d963dd306ad9337",
+    "source": "Согласен на списание и отмену",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
+    ]
+  },
+  {
     "key": "t_fbea99007edb2f61",
     "source": "Согласование доп. услуг",
     "locations": [
@@ -12167,6 +12196,13 @@
     "source": "Средняя оценка по завершенным уборкам.",
     "locations": [
       "lib/screens/client/profile_screen.dart"
+    ]
+  },
+  {
+    "key": "t_7ba07411e1f3e558",
+    "source": "Срок бесплатной отмены истёк. Заказ будет отменён, а уборка не вернётся в пакет. Вы согласны потерять одну уборку?",
+    "locations": [
+      "lib/ui/visit_cancellation.dart"
     ]
   },
   {
@@ -15051,13 +15087,6 @@
     "source": "• {p0} — {p1} ₸",
     "locations": [
       "lib/screens/client/calculator_screen.dart"
-    ]
-  },
-  {
-    "key": "t_349456a049a4fe87",
-    "source": "• бесплатная отмена — за 12 часов до визита;",
-    "locations": [
-      "lib/screens/common/purchase_terms_dialog.dart"
     ]
   },
   {

@@ -1,3 +1,4 @@
+import '../../ui/visit_cancellation.dart';
 import '../../services/support_whatsapp.dart';
 import '../../quality/quality.dart';
 import 'gift_certificates_screen.dart';
@@ -3261,32 +3262,10 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
       );
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Отменить уборку?'.tr()),
-        content: Text(
-          'После отмены уборка вернется в доступные, и вы сможете выбрать другую дату и время.'
-              .tr(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text('Нет'.tr()),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text('Да, отменить'.tr()),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) {
-      return;
-    }
+    final policy = await confirmVisitCancellation(context, _data, slotId);
+    if (!mounted || policy == null) return;
     try {
-      final result = await _data.cancelScheduleSlot(slotId: slotId);
+      final result = await _data.cancelScheduleSlot(slotId: slotId, policy: policy);
       if (!mounted) {
         return;
       }
@@ -3296,7 +3275,7 @@ class _ClientHomeScreenState extends State<ClientHomeScreen> {
         title: 'Уборка отменена',
         subtitle: penaltyApplied
             ? 'Уборка списана по правилам отмены.'
-            : 'Уборка вернулась в доступные.',
+            : policy['reserved'] == true ? 'Уборка вернулась в доступные.' : 'Заказ отменён.',
         type:
             penaltyApplied ? DomlySnackBarType.info : DomlySnackBarType.success,
       );
