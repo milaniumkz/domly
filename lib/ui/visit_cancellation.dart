@@ -149,24 +149,78 @@ Future<bool> confirmExtraVisit(BuildContext context) => _choice(
     'За перенос после 17:00 из пакета спишется ещё одна уборка. Если новое время недоступно, заказ останется без изменений.',
     'Перенести и списать ещё одну уборку');
 
-Future<bool> checkBookingDay(BuildContext context, String day) async {
+// false means choose another day, null means stop (dismissal or API failure).
+Future<bool?> checkBookingDay(BuildContext context, String day,
+    {bool oneOff = false}) async {
   if (DebugSession.enabled) return true;
   try {
     final policy = await BackendApiService.instance.getMap('/booking-cutoff');
-    if (!context.mounted) return false;
+    if (!context.mounted) return null;
     if (day.compareTo(policy['through'] as String) > 0) return true;
-    return _choice(
-        context,
-        'Срок бесплатной отмены для выбранной даты уже прошёл. При отмене уборка сгорает. Перенос разовой уборки требует повторной оплаты, а уборки из пакета — ещё одной уборки.',
-        'Продолжить оформление');
+    return confirmLateBooking(context, day, oneOff: oneOff);
   } catch (_) {
     if (context.mounted) {
       showDomlySnackBar(context,
           title: 'Не удалось проверить условия отмены. Попробуйте ещё раз.',
           type: DomlySnackBarType.error);
     }
-    return false;
+    return null;
   }
+}
+
+Future<bool?> confirmLateBooking(BuildContext context, String day,
+    {bool oneOff = false}) async {
+  final date = day.split('-').reversed.join('.');
+  while (context.mounted) {
+    final proceed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+                scrollable: true,
+                title: Text('Обратите внимание'.tr()),
+                content: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Вы оформляете уборку на завтра после 17:00.'.tr()),
+                      const SizedBox(height: 12),
+                      Text(oneOff
+                          ? 'После оформления заказа при отмене разовой уборки оплата не возвращается. Для переноса потребуется повторная оплата.'
+                              .tr()
+                          : 'После оформления заказа при его отмене уборка не возвращается в пакет. При переносе списывается ещё одна уборка.'
+                              .tr()),
+                      const SizedBox(height: 12),
+                      Text(
+                          'Сейчас заказ ещё не оформлен, никаких списаний не произошло.'
+                              .tr()),
+                    ]),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(dialog, false),
+                      child: Text('Выбрать другую дату'.tr())),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(dialog, true),
+                      child: Text('Продолжить оформление'.tr())),
+                ]));
+    if (proceed != true || !context.mounted) return proceed;
+    final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialog) => AlertDialog(
+                scrollable: true,
+                title: Text('Продолжить оформление?'.tr()),
+                content: Text(
+                    'Вы ознакомились с условиями отмены и переноса и хотите продолжить оформление уборки на {date}?'
+                        .tr(params: {'date': date})),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(dialog, false),
+                      child: Text('Назад'.tr())),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(dialog, true),
+                      child: Text('Да, продолжить'.tr())),
+                ]));
+    if (confirmed != false) return confirmed;
+  }
+  return null;
 }
 
 Future<bool> _choice(BuildContext context, String text, String action) async {

@@ -3,6 +3,43 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final oneOff in [false, true]) {
+    testWidgets('late booking needs a second confirmation, oneOff=$oneOff',
+        (tester) async {
+      bool? answer;
+      await tester.pumpWidget(MaterialApp(
+          home: Builder(
+              builder: (context) => Scaffold(
+                  body: TextButton(
+                      onPressed: () async {
+                        answer = await confirmLateBooking(context, '2031-01-02',
+                            oneOff: oneOff);
+                      },
+                      child: const Text('Open'))))));
+      Future<void> tap(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      await tap('Open');
+      expect(
+          find.textContaining(
+              oneOff ? 'повторная оплата' : 'не возвращается в пакет'),
+          findsOneWidget);
+      await tap('Выбрать другую дату');
+      expect(answer, false);
+      answer = null;
+      await tap('Open');
+      await tap('Продолжить оформление');
+      expect(answer, isNull);
+      expect(find.textContaining('02.01.2031'), findsOneWidget);
+      await tap('Назад');
+      expect(answer, isNull);
+      await tap('Продолжить оформление');
+      await tap('Да, продолжить');
+      expect(answer, true);
+    });
+  }
   testWidgets('late cancellation requires a separate explicit choice',
       (tester) async {
     bool? answer;

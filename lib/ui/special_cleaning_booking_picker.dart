@@ -18,40 +18,48 @@ Future<({String date, String startTime})?> showSpecialCleaningBookingPicker(
   final lastDate = DateTime.parse(options['lastDate'] as String);
   final lastDateTimes = (options['lastDateStartTimes'] as List).cast<String>();
   final unavailable = (options['unavailableDates'] as List? ?? const [])
-      .whereType<String>().toSet();
-  final day = await showDatePicker(
-    context: context,
-    helpText: unavailable.contains('2026-12-26')
-        ? '26 декабря — всё занято'.tr()
-        : 'Выберите дату уборки'.tr(),
-    initialDate: firstDate,
-    firstDate: firstDate,
-    lastDate: lastDate,
-    selectableDayPredicate: (day) =>
-        !unavailable.contains(day.toIso8601String().split('T').first) &&
-        (day != lastDate || lastDateTimes.isNotEmpty),
-  );
-  if (!context.mounted || day == null) return null;
-  if (!await checkBookingDay(context,day.toIso8601String().split('T').first) || !context.mounted) return null;
+      .whereType<String>()
+      .toSet();
+  while (context.mounted) {
+    final day = await showDatePicker(
+      context: context,
+      helpText: unavailable.contains('2026-12-26')
+          ? '26 декабря — всё занято'.tr()
+          : 'Выберите дату уборки'.tr(),
+      initialDate: firstDate,
+      firstDate: firstDate,
+      lastDate: lastDate,
+      selectableDayPredicate: (day) =>
+          !unavailable.contains(day.toIso8601String().split('T').first) &&
+          (day != lastDate || lastDateTimes.isNotEmpty),
+    );
+    if (!context.mounted || day == null) return null;
+    final proceed = await checkBookingDay(
+        context, day.toIso8601String().split('T').first,
+        oneOff: true);
+    if (!context.mounted || proceed == null) return null;
+    if (!proceed) continue;
 
-  final times = day == lastDate
-      ? lastDateTimes
-      : (options['startTimes'] as List).cast<String>();
-  final time = await showDialog<String>(
-    context: context,
-    builder: (dialogContext) => SimpleDialog(
-      title: Text('Выбрать время'.tr()),
-      children: [
-        for (final time in times)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(dialogContext, time),
-            child: Text(time),
-          ),
-      ],
-    ),
-  );
-  if (time == null) return null;
-  return (date: day.toIso8601String().split('T').first, startTime: time);
+    final times = day == lastDate
+        ? lastDateTimes
+        : (options['startTimes'] as List).cast<String>();
+    final time = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text('Выбрать время'.tr()),
+        children: [
+          for (final time in times)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, time),
+              child: Text(time),
+            ),
+        ],
+      ),
+    );
+    if (time == null) return null;
+    return (date: day.toIso8601String().split('T').first, startTime: time);
+  }
+  return null;
 }
 
 Future<({String date, String startTime})?> showSingleCleaningBookingPicker(
@@ -76,7 +84,11 @@ Future<({String date, String startTime})?> showSingleCleaningBookingPicker(
       lastDate: last,
     );
     if (!context.mounted || day == null) return null;
-  if (!await checkBookingDay(context,day.toIso8601String().split('T').first) || !context.mounted) return null;
+    final proceed = await checkBookingDay(
+        context, day.toIso8601String().split('T').first,
+        oneOff: true);
+    if (!context.mounted || proceed == null) return null;
+    if (!proceed) continue;
     selectedDay = day;
     final date = day.toIso8601String().split('T').first;
     final result = await api.getMap(path, query: {
