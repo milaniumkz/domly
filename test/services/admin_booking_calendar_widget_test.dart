@@ -23,6 +23,21 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final unpaid in [true, false]) {
+    testWidgets('mattress visit keeps payment priority unpaid=$unpaid', (tester) async {
+      final data = adminCalendarFixture();
+      data['orders'][0]['mattress_cleaning'] = true;
+      data['orders'][0]['is_unpaid'] = unpaid;
+      await mount(tester, load: (_, __) async => data);
+      final card = find.byKey(const ValueKey('calendar-order-team-a'));
+      expect(find.descendant(of: card, matching: find.text('Химчистка матрасов')), findsOneWidget);
+      final box = tester.widget<Container>(find.descendant(of: card, matching: find.byType(Container)).first);
+      expect((box.decoration as BoxDecoration).color,
+          unpaid ? const Color(0xFFFFE4E4) : const Color(0xFFFFF3B0));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
       'week includes off-duty staff and order opens exact record through details',
       (tester) async {

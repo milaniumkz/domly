@@ -2337,7 +2337,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
       }
     });
     await t.test('calendar is an admin-only consistent month of complete jobs, team shares and approved schedules',async()=>{
-      const a=randomUUID(),b=randomUUID(),c=randomUUID(),jobs=[randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()],day='2044-06-03';
+      const a=randomUUID(),b=randomUUID(),c=randomUUID(),mattress=randomUUID(),jobs=[randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()],day='2044-06-03';
       try{
         for(const id of [a,b,c]){
           await db.query("INSERT INTO app_users(id,phone,role,status,full_name) VALUES($1,$2,'cleaner','approved','Calendar fixture')",[id,'calendar-'+id]);
@@ -2350,12 +2350,15 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query("INSERT INTO service_orders(id,customer_id,cleaner_id,scheduled_date,start_time,end_time,estimated_duration_minutes,status,area) VALUES($1,$5,$6,$7,'14:00','15:00',60,'completed',30),($2,$5,$6,$7,'15:00','16:00',60,'cancelled',999),($3,$5,NULL,$7,'16:00','17:00',60,'waiting_cleaner',80),($4,$5,$6,'2044-05-31','18:00','12:00',1080,'assigned',15)",[jobs[1],jobs[2],jobs[3],jobs[4],customer,a,day]);
         await db.query("INSERT INTO order_offers(order_id,cleaner_id,status,expires_at) VALUES($1,$2,'offered',NOW()+INTERVAL '10 minutes')",[jobs[3],c]);
         await db.query("UPDATE app_users SET status='blocked' WHERE id=$1",[b]);
+        await db.query("INSERT INTO catalog_addons(id,title_ru) VALUES($1,'Химчистка матрасов Одноместный')",[mattress]);
+        await db.query("INSERT INTO order_addons(order_id,addon_id,payment_status,requires_customer_approval) VALUES($1,$4,'paid',false),($2,$4,'cancelled',false),($3,$4,'draft',true)",[jobs[0],jobs[1],jobs[3],mattress]);
         const url='/admin/calendar?from=2044-06-01&to=2044-06-30';
         assert.equal((await request(url,'GET',undefined,true)).status,403);
         const denied=await fetch(base+url,{headers:{Authorization:'Bearer '+signAccessToken({id:a,role:'cleaner',phone:'fixture'})}});assert.equal(denied.status,403);
         assert.equal((await fetch(base+url)).status,401);
         const response=await request(url);assert.equal(response.status,200,JSON.stringify(response.json));
         const data=response.json.data,own=data.orders.filter((o:any)=>jobs.includes(o.id));
+        assert.deepEqual(own.filter((o:any)=>o.mattress_cleaning).map((o:any)=>o.id),[jobs[0]]);
         assert.equal(own.length,5);assert.ok(own.every((o:any)=>o.customer_name&&o.service_date));
         assert.equal(data.areaNorm,220);assert.equal(data.areaMaximum,230);
         assert.equal(data.assignments.filter((m:any)=>m.order_id===jobs[0]).length,2);
@@ -2369,6 +2372,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         const unchanged=(await db.query('SELECT status,area FROM service_orders WHERE id=$1',[jobs[0]])).rows[0];assert.equal(unchanged.status,'in_progress');assert.equal(Number(unchanged.area),400);
       }finally{
         await db.query('DELETE FROM service_orders WHERE id=ANY($1::uuid[])',[jobs]);
+        await db.query('DELETE FROM catalog_addons WHERE id=$1',[mattress]);
         await db.query('DELETE FROM app_users WHERE id=ANY($1::uuid[])',[[a,b,c]]);
       }
     });
