@@ -1,3 +1,4 @@
+import './schema-deploy-gate-integration';
 import {earliestSpecialCleaningDate,fullSpecialCleaningDates} from '../modules/bookingValidation';
 import {dispatchWeek} from '../modules/adminDispatch';
 import {freezePackage} from '../modules/packageFreeze';
