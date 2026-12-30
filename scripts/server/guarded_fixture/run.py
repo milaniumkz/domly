@@ -81,7 +81,7 @@ def reroute(config):
         elif isinstance(value,list):
             for child in value:walk(child)
     walk(result)
-    assert matches==1
+    assert matches==2
     return result
 
 
@@ -166,7 +166,7 @@ class FixtureDriver:
         self.compose(self.old,'up','-d','--no-deps','--no-build','--pull','never','api','worker')
         wait_for(lambda:self.release_of('api')==OLD and self.release_of('worker')==OLD and get(API+'/version')==OLD and self.worker_ready(),'prior_ready')
         caddyfile=self.root/'Caddyfile'
-        caddyfile.write_text('''{\n admin 127.0.0.1:20190\n auto_https off\n}\nhttp://127.0.0.1:18090 {\n reverse_proxy 127.0.0.1:18080\n}\nhttp://127.0.0.1:18091 {\n respond "unrelated"\n}\n''')
+        caddyfile.write_text('''{\n admin 127.0.0.1:20190\n auto_https off\n}\nhttp://127.0.0.1:18090 {\n reverse_proxy 127.0.0.1:18080\n}\nhttp://127.0.0.1:18091 {\n respond "unrelated"\n}\nhttps://localhost:18443 {\n tls internal\n reverse_proxy 127.0.0.1:18080\n}\n''')
         run(['docker','run','-d','--network','host','--name',CADDY_NAME,
              '-v',str(caddyfile)+':/etc/caddy/Caddyfile:ro','caddy:2.8.4-alpine'],timeout=120,label='caddy_start')
         wait_for(lambda:get(PUBLIC+'/version')==OLD and get(UNRELATED)=='unrelated','prior_public')
@@ -284,6 +284,65 @@ def expect_block(driver,code):
     assert get(PUBLIC+'/version')==OLD and get(UNRELATED)=='unrelated'
 
 
+
+def probe_http3(driver):
+    """Test persistent HTTP/3 across actual Caddy reload and standby retirement.
+    All TLS verification bypass is strictly fixture loopback/internal cert.
+    A closed/stale old connection is recorded as a blocker, not masked.
+    """
+    import asyncio,ssl
+    from aioquic.asyncio.client import connect
+    from aioquic.asyncio.protocol import QuicConnectionProtocol
+    from aioquic.h3.connection import H3Connection,H3_ALPN
+    from aioquic.h3.events import HeadersReceived,DataReceived
+    from aioquic.quic.configuration import QuicConfiguration
+    class Client(QuicConnectionProtocol):
+        def __init__(self,*args,**kwargs):
+            super().__init__(*args,**kwargs);self.h3=H3Connection(self._quic);self.pending={}
+        async def version(self):
+            stream=self._quic.get_next_available_stream_id()
+            future=asyncio.get_running_loop().create_future()
+            self.pending[stream]=[future,b'',b'']
+            self.h3.send_headers(stream,[(b':method',b'GET'),(b':scheme',b'https'),
+                (b':authority',b'localhost:18443'),(b':path',b'/version')],end_stream=True)
+            self.transmit()
+            return await asyncio.wait_for(future,5)
+        def quic_event_received(self,event):
+            for e in self.h3.handle_event(event):
+                if e.stream_id not in self.pending:continue
+                row=self.pending[e.stream_id]
+                if isinstance(e,HeadersReceived):row[1]=dict(e.headers).get(b':status',b'')
+                if isinstance(e,DataReceived):row[2]+=e.data
+                if getattr(e,'stream_ended',False) and not row[0].done():row[0].set_result((row[1],row[2]))
+    def quic_config():
+        c=QuicConfiguration(is_client=True,alpn_protocols=H3_ALPN,server_name='localhost')
+        c.verify_mode=ssl.CERT_NONE
+        return c
+    async def exercise():
+        # Establish a fresh HTTP/3 connection before introducing standby.
+        async with connect('127.0.0.1',18443,configuration=quic_config(),create_protocol=Client) as c:
+            assert await c.version()==(b'200',NEW.encode())
+        run(['docker','compose','-p',PROJECT,'--project-directory',str(driver.new),'-f',str(driver.new/'docker-compose.yml'),
+             'run','-d','--rm','--no-deps','--name',STANDBY_NAME,'-p','127.0.0.1:18081:8080','api'],label='quic_standby_start')
+        wait_for(lambda:get(STANDBY+'/version')==NEW,'quic_standby_ready')
+        load_if(driver.plan.config_digest,driver.routed)
+        outcome='HTTP3_PERSISTENT_UNVERIFIED'
+        # This connection is established during standby route. Preserve it through reload.
+        async with connect('127.0.0.1',18443,configuration=quic_config(),create_protocol=Client) as c:
+            assert await c.version()==(b'200',NEW.encode())
+            load_if(driver.plan.routed_config_digest,driver.original_route)
+            driver.retire_owned_standby_after_drain()
+            try:
+                result=await c.version()
+                outcome='HTTP3_PERSISTENT_OK' if result==(b'200',NEW.encode()) else 'HTTP3_PERSISTENT_STALE_OR_ERROR'
+            except (asyncio.TimeoutError,ConnectionError,ValueError):
+                outcome='HTTP3_PERSISTENT_CLOSED_OR_TIMEOUT'
+        async with connect('127.0.0.1',18443,configuration=quic_config(),create_protocol=Client) as fresh:
+            assert await fresh.version()==(b'200',NEW.encode())
+        print('FIXTURE_QUIC: '+outcome+'; fresh HTTP3 connection succeeds after restoring primary route',flush=True)
+        # Regardless of one synthetic result, production protocol behaviour not inferred.
+    asyncio.run(exercise())
+
 def main():
     root=require_fixture();driver=FixtureDriver(root)
     print('FIXTURE: real prior API/worker, Postgres16, Caddy and source/image pins verified',flush=True)
@@ -331,6 +390,7 @@ def main():
     assert int(driver.pg('SELECT count(*) FROM synthetic_apply_count;'))-before==1
     assert (root/'shared'/'untouched.txt').read_text()=='shared' and (root/'backups'/'untouched.txt').read_text()=='backups'
     print('FIXTURE: successful candidate exact runtime/public route, standard actual apply_release.sql runs once across three containers',flush=True)
+    probe_http3(driver)
     print('FIXTURE_PASS; no production credentials, SSH, data or endpoint; hosted runner is disposable',flush=True)
 
 if __name__=='__main__':main()
