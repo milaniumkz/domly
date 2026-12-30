@@ -3,6 +3,15 @@ import 'package:domly/utils/order_display.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('return visit action requires an unused package booking', () {
+    final order = mapAdminOrder({'status':'assigned','customer_package_id':'pack'});
+    expect(canAdminKeepVisit(order), isTrue);
+    expect(canAdminKeepVisit({'status':'assigned'}), isFalse);
+    expect(canAdminKeepVisit({...order,'type':'package_purchase'}), isFalse);
+    for (final status in ['cancelled','completed','in_progress','start_pending']) {
+      expect(canAdminKeepVisit({...order,'orderStatus':status}), isFalse);
+    }
+  });
   test('unassigned counter follows actual staff, including unpaid bookings and incomplete teams', () {
     final unpaid = mapAdminOrder({'id': 'visit', 'status': 'pending_payment', 'scheduled_date': '2030-01-02', 'payable_amount': '1500', 'cleaner_id': null});
     expect(adminOrderNeedsAssignment(unpaid), isTrue);

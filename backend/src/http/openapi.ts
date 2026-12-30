@@ -376,7 +376,7 @@ export const openApiSpec = {
     },
     '/booking-cutoff': {get:secured('Последний день с истёкшим сроком бесплатной отмены')},
     '/orders/{id}/cancellation-policy': { get: { ...secured('Условия отмены и версия заказа для подтверждения'),parameters:[path('id')] } },
-    '/orders/{id}/cancel': { post: { ...secured('Отмена заказа. При поздней отмене клиент передаёт revision и confirmForfeit=true'), parameters: [path('id')] } },
+    '/orders/{id}/cancel': { post: { ...secured('Отмена заказа. При поздней отмене клиент передаёт revision и confirmForfeit=true. Для возврата уборки администратор передаёт keepVisit=true и packageId купленного пакета'), parameters: [path('id')] } },
     '/orders/{id}/confirm-start': {
       post: {
         ...secured('Клиент: подтвердить или отклонить старт уборки'),

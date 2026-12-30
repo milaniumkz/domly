@@ -2813,6 +2813,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                   : 'Переназначить уборщицу')
               .tr()),
         ),
+        if (canAdminKeepVisit(data)) _keepVisitButton(data),
         if (canAdminCancelOrder(data))
           TextButton.icon(
             onPressed: () => _handleSelectedOrdersStatusAction(
@@ -3015,7 +3016,13 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     await _openEntityDetails(
       context,
       title: 'Заказ $displayId',
-      attachment: showInOrders ? Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: () { Navigator.of(context, rootNavigator: true).pop(); _dashboardNavigate('orders'); setState(() => _calendarFocusedOrderId = '${data['id']}'); }, icon: const Icon(Icons.open_in_new), label: const Text('Открыть в заказах — все действия'))) : null,
+      attachment: showInOrders || canAdminKeepVisit(data) ? Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showInOrders) Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: () { Navigator.of(context, rootNavigator: true).pop(); _dashboardNavigate('orders'); setState(() => _calendarFocusedOrderId = '${data['id']}'); }, icon: const Icon(Icons.open_in_new), label: const Text('Открыть в заказах — все действия'))),
+          if (canAdminKeepVisit(data)) Builder(builder: (detailsContext) => _keepVisitButton(data, detailsContext: detailsContext)),
+        ],
+      ) : null,
       sections: [
         _detailSection('Основное', {
           'Статус': _adminOrderLabel(data),
@@ -11456,6 +11463,48 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
       ),
     );
   }
+
+  final _returningVisits = <String>{};
+
+  Widget _keepVisitButton(Map<String, dynamic> data, {BuildContext? detailsContext}) =>
+      OutlinedButton.icon(
+        icon: const Icon(Icons.event_repeat_outlined),
+        label: Text('Отменить без потери уборки'.tr()),
+        onPressed: () async {
+          final id = data['id'].toString();
+          if (!_returningVisits.add(id)) return;
+          try {
+            final accepted = await showDialog<bool>(
+              context: context,
+              builder: (dialog) => AdminFormDialog(
+                title: Text('Отменить без потери уборки?'.tr()),
+                content: Text('Заказ {order} будет отменён. В пакет вернётся одна уборка. Оплата пакета сохранится. Допуслуги отменятся по обычным правилам.'
+                    .tr(params: {'order': orderDisplayId(data, fallback: id)})),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text('Назад'.tr())),
+                  FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text('Отменить и сохранить уборку'.tr())),
+                ],
+              ),
+            );
+            if (accepted != true || !mounted) return;
+            final response = await BackendApiService.instance.postMap('/orders/$id/cancel', body: {
+              'keepVisit': true,
+              'packageId': data['subscriptionId'] ?? data['customer_package_id'],
+            });
+            if (!mounted) return;
+            if (detailsContext != null && detailsContext.mounted && ModalRoute.of(detailsContext)?.isCurrent == true) {
+              Navigator.of(detailsContext).pop();
+            }
+            setState(() => _selectedOrderIds.remove(id));
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+                response['visitReturned'] == true ? 'Заказ отменён. Одна уборка возвращена в пакет.'.tr() : 'Заказ отменён.'.tr())));
+          } catch (error) {
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(UserErrorMessage.message(error))));
+          } finally {
+            _returningVisits.remove(id);
+          }
+        },
+      );
 
   Future<void> _bulkUpdateOrders(Set<String> orderIds, String status) async {
     if (orderIds.isEmpty) {

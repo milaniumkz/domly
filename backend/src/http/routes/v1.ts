@@ -2274,6 +2274,9 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
 
   const cancelOrder = async (req: any, res: any) => {
     const previous = await getVisibleOrder(deps.db, String(req.params.id), req.user!);
+    const keepVisit=req.body?.keepVisit===true;
+    if(keepVisit && !['admin','superadmin'].includes(req.user!.role))
+      throw new ApiError(403,'forbidden','Действие доступно только администратору.');
     const {order, refundedPayments, penaltyApplied} = await deps.db.atomic(async () => {
     const tx = deps.db;
     // Match payment creation: customer balance before order/payment locks.
@@ -2282,6 +2285,19 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     const policy=await visitPolicy(tx,String(req.params.id),true);
     if(['cancelled','completed','canceled'].includes(policy.status))throw new ApiError(404,'not_found','Заказ уже закрыт.');
     if(policy.customer_package_id!==(previous as any).customer_package_id)throw new ApiError(409,'order_changed','Обновите заказ.');
+    let beforeCredit=0;
+    if(keepVisit){
+      const pack=(await tx.query(`SELECT cp.available_cleanings FROM customer_packages cp
+        JOIN service_orders o ON o.customer_package_id=cp.id AND o.customer_id=cp.customer_id
+        WHERE o.id=$1 AND cp.id=$2 AND cp.status='active' AND cp.available_cleanings<cp.total_cleanings
+        AND o.status IN ('assigned','confirmed','waiting_cleaner','pending_assignment','pending_payment')
+        AND o.started_at IS NULL AND o.completed_at IS NULL AND o.visit_forfeited_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM order_team_members m WHERE m.order_id=o.id AND (m.started_at IS NOT NULL OR m.status IN ('in_progress','completed')))
+        FOR UPDATE OF cp`,[policy.id,policy.customer_package_id])).rows[0];
+      if(!pack || req.body.packageId!==policy.customer_package_id)
+        throw new ApiError(409,'visit_unavailable','Не удалось сохранить уборку. Проверьте статус заказа и пакет.');
+      beforeCredit=Number(pack.available_cleanings);
+    }
     const penaltyApplied=req.user!.role==='customer' && policy.late;
     if(req.user!.role==='customer'){
       if(['in_progress','start_pending'].includes(policy.status))throw new ApiError(409,'invalid_transition','Уборка уже началась. Обратитесь в поддержку.');
@@ -2291,7 +2307,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         throw new ApiError(409,'late_confirmation_required','Срок бесплатной отмены истёк. При отмене услуга сгорает, оплаченная сумма не возвращается. Подтвердите отмену в обновлённом окне.');
     }
     await ensureCheckoutCanBeEdited(tx,previous);
-    const reason=penaltyApplied?'Клиент подтвердил позднюю отмену без возврата уборки':req.body?.reason??null;
+    const reason=keepVisit?'Отмена администратором без потери уборки':penaltyApplied?'Клиент подтвердил позднюю отмену без возврата уборки':req.body?.reason??null;
     const order = first<{ id: string; customer_id: string; cleaner_id: string | null; customer_package_id: string | null; bonus_spent: string }>((await tx.query(
       `UPDATE service_orders SET status='cancelled', cancelled_by=$2, cancellation_reason=$3, visit_forfeited_at=CASE WHEN $4 THEN clock_timestamp() END, updated_at=NOW()
        WHERE id=$1 AND status NOT IN ('completed','cancelled') RETURNING *`,
@@ -2305,6 +2321,11 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
         [order.customer_package_id],
       );
       await refreshPackageUsage(deps.db,order.customer_package_id);
+      if(keepVisit){
+        const after=(await tx.query("SELECT available_cleanings FROM customer_packages WHERE id=$1 AND status='active'",[order.customer_package_id])).rows[0];
+        if(Number(after?.available_cleanings)!==beforeCredit+1)
+          throw new ApiError(409,'visit_unavailable','Уборка не вернулась в пакет. Отмена не выполнена.');
+      }
     }
     await tx.query(`UPDATE order_addons SET payment_status='cancelled' WHERE order_id=$1
       AND ($2::boolean=FALSE OR payment_status::text IS DISTINCT FROM 'paid')`, [order.id,penaltyApplied]);
@@ -2315,7 +2336,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     await deps.notifications.create({
       userId: order.customer_id,
       titleRu: 'Заказ отменён',
-      bodyRu: penaltyApplied?'Уборка отменена после срока бесплатной отмены. Услуга сгорает. Оплаченная сумма не возвращается и не переносится на другую дату.':'Заказ отменён. Бонусы и доп. услуги обновлены.',
+      bodyRu: keepVisit?'Уборка возвращена в пакет. Вы можете выбрать другую дату без повторной оплаты уборки.':penaltyApplied?'Уборка отменена после срока бесплатной отмены. Услуга сгорает. Оплаченная сумма не возвращается и не переносится на другую дату.':'Заказ отменён. Бонусы и доп. услуги обновлены.',
       targetType: 'order',
       targetId: order.id,
       dedupeKey: `order-cancelled-${order.id}-customer`,
@@ -2333,14 +2354,14 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     await deps.notifications.createAdminEvent({
       event: 'new_order',
       titleRu: 'Заказ отменён',
-      bodyRu: penaltyApplied ? 'Клиент подтвердил позднюю отмену без возврата оплаты. Неоплаченные счета закрыты.' : 'Проверьте платежи и возвраты по отменённому заказу.',
+      bodyRu: keepVisit?'Администратор отменил заказ без потери уборки. В пакет возвращена одна уборка.':penaltyApplied ? 'Клиент подтвердил позднюю отмену без возврата оплаты. Неоплаченные счета закрыты.' : 'Проверьте платежи и возвраты по отменённому заказу.',
       targetType: 'order',
       targetId: order.id,
       dedupeKey: `order-cancelled-${order.id}-admin`,
     });
     return {order, refundedPayments, penaltyApplied};
     });
-    ok(res, { order, refundedPayments, penaltyApplied });
+    ok(res, { order, refundedPayments, penaltyApplied, visitReturned:keepVisit });
   };
   router.post('/orders/:id/cancel', auth(['customer','admin','superadmin']), asyncHandler(cancelOrder));
 
