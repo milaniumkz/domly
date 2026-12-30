@@ -166,9 +166,14 @@ class FixtureDriver:
         self.compose(self.old,'up','-d','--no-deps','--no-build','--pull','never','api','worker')
         wait_for(lambda:self.release_of('api')==OLD and self.release_of('worker')==OLD and get(API+'/version')==OLD and self.worker_ready(),'prior_ready')
         caddyfile=self.root/'Caddyfile'
-        caddyfile.write_text('''{\n admin 127.0.0.1:20190\n auto_https off\n}\nhttp://127.0.0.1:18090 {\n reverse_proxy 127.0.0.1:18080\n}\nhttp://127.0.0.1:18091 {\n respond "unrelated"\n}\nhttps://localhost:18443 {\n tls internal\n reverse_proxy 127.0.0.1:18080\n}\n''')
+        # Explicit synthetic TLS certificate, never a production key. Avoid
+        # relying on Caddy internal-CA bootstrap for this isolated QUIC probe.
+        run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+             '-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1',
+             '-keyout',str(self.root/'fixture.key'),'-out',str(self.root/'fixture.crt')],label='fixture_tls_key')
+        caddyfile.write_text('''{\n admin 127.0.0.1:20190\n auto_https off\n servers {\n protocols h1 h2 h3\n }\n}\nhttp://127.0.0.1:18090 {\n reverse_proxy 127.0.0.1:18080\n}\nhttp://127.0.0.1:18091 {\n respond "unrelated"\n}\nhttps://localhost:18443 {\n tls /fixture.crt /fixture.key\n reverse_proxy 127.0.0.1:18080\n}\n''')
         run(['docker','run','-d','--network','host','--name',CADDY_NAME,
-             '-v',str(caddyfile)+':/etc/caddy/Caddyfile:ro','caddy:2.8.4-alpine'],timeout=120,label='caddy_start')
+             '-v',str(caddyfile)+':/etc/caddy/Caddyfile:ro','-v',str(self.root/'fixture.crt')+':/fixture.crt:ro','-v',str(self.root/'fixture.key')+':/fixture.key:ro','caddy:2.8.4-alpine'],timeout=120,label='caddy_start')
         wait_for(lambda:get(PUBLIC+'/version')==OLD and get(UNRELATED)=='unrelated','prior_public')
         self.original_route=caddy_config();self.routed=reroute(self.original_route)
         image_ids={s:run(['docker','inspect','--format','{{.Image}}',self.cid(s)],label='prior_image') for s in g.SERVICES}
@@ -309,7 +314,7 @@ def probe_http3(driver):
             return await asyncio.wait_for(future,5)
         def quic_event_received(self,event):
             for e in self.h3.handle_event(event):
-                if e.stream_id not in self.pending:continue
+                if getattr(e,'stream_id',None) not in self.pending:continue
                 row=self.pending[e.stream_id]
                 if isinstance(e,HeadersReceived):row[1]=dict(e.headers).get(b':status',b'')
                 if isinstance(e,DataReceived):row[2]+=e.data
@@ -319,6 +324,10 @@ def probe_http3(driver):
         c.verify_mode=ssl.CERT_NONE
         return c
     async def exercise():
+        # Verify the fixture's TCP TLS endpoint first; HTTP3 handshake failure
+        # remains a distinct observed blocker rather than implying Caddy readiness.
+        with urlopen('https://localhost:18443/version',context=ssl._create_unverified_context(),timeout=5) as response:
+            assert response.read().decode()==NEW
         # Establish a fresh HTTP/3 connection before introducing standby.
         async with connect('127.0.0.1',18443,configuration=quic_config(),create_protocol=Client) as c:
             assert await c.version()==(b'200',NEW.encode())
