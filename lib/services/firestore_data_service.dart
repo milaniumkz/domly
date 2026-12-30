@@ -466,6 +466,7 @@ class FirestoreDataService {
       'email': user['email'],
       'language': user['language'] ?? 'ru',
       'rating': _num(user['rating']),
+      'hasReviews': user['has_reviews'],
       'bonusBalance': _num(user['bonus_balance']).round(),
       'giftBalance': _num(user['gift_balance']).floor(),
       'bonusPoints': _num(user['bonus_balance']).round(),
@@ -667,6 +668,10 @@ class FirestoreDataService {
       'customerName': item['customer_name'],
       'customerPhone': item['customer_phone'],
       'cleanerName': item['cleaner_name'],
+      'cleaner_stars': item['cleaner_stars'],
+      'customer_stars': item['customer_stars'],
+      'team_members': item['team_members'],
+      'visit_stars': item['visit_stars'],
       'cleanerPhotoUrl': item['cleaner_photo_url'],
       'cleanerPhone': item['cleaner_phone'],
       'date': date,
@@ -872,6 +877,7 @@ class FirestoreDataService {
       'emergencyContactRelation': profile['emergency_contact_relation'],
       'status': profile['status'],
       'rating': _num(profile['rating']),
+      'hasReviews': profile['has_reviews'],
       'verificationStatus':
           profile['verification_status'] ?? profile['verificationStatus'],
       'registrationStatus':

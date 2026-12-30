@@ -511,7 +511,7 @@ class _FormState extends State<QualityForm> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (pro)
-                        Text('Отзыв увидят только сотрудники DOMLY.'.tr()),
+                        Text('Клиент увидит звёзды. Комментарий, характеристики и ответы увидят только сотрудники DOMLY.'.tr()),
                       if (review && !pro)
                         Align(
                             alignment: Alignment.centerRight,

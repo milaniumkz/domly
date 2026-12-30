@@ -191,7 +191,7 @@ class ProfileScreen extends StatelessWidget {
                                 Expanded(
                                   child: _ProfileMetricCard(
                                     label: 'Рейтинг',
-                                    value: '${profile['rating'] ?? 5.0}',
+                                    value: profile['hasReviews'] == false ? '—' : '★ ${profile['rating'] ?? '—'}',
                                     onTap: () => _showInfo(
                                       context,
                                       'Рейтинг',

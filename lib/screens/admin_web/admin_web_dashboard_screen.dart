@@ -5199,6 +5199,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
     );
   }
 
+  String _reviewAuthor = 'all';
   Widget _reviews() {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: _data.adminReviewsStream(),
@@ -5224,6 +5225,7 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     : const <String, Map<String, dynamic>>{};
             final query = _searchQuery.trim().toLowerCase();
             final filteredReviews = baseReviews.where((review) {
+              if (_reviewAuthor != 'all' && (review['authorRole'] ?? 'customer') != _reviewAuthor) return false;
               if (!_matchesRecordDateRange(review)) {
                 return false;
               }
@@ -5256,6 +5258,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
             return _sectionScaffold(
               toolbar: Wrap(spacing: 10, runSpacing: 10,
                 children: [
+                  for (final option in {'all':'Все отзывы'.tr(), 'customer':'Клиенты о клинерах'.tr(), 'cleaner':'Клинеры о клиентах'.tr()}.entries)
+                    ChoiceChip(
+                      label: Text(option.value),
+                      selected: _reviewAuthor == option.key,
+                      onSelected: (_) => setState(() => _reviewAuthor = option.key),
+                    ),
                   OutlinedButton.icon(
                     onPressed:
                         reviews.isEmpty ? null : () => _copyReviewsCsv(reviews),
@@ -5316,6 +5324,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         'Уборщица: $cleanerName',
       ].where((item) => item.trim().isNotEmpty).join(' · '),
       badges: [
+        _statusBadge(review['authorRole']=='cleaner' ? 'Клинер → клиент'.tr() : 'Клиент → клинер'.tr(),
+            color: review['authorRole']=='cleaner' ? const Color(0xFF7042A3) : const Color(0xFF2458AB)),
         _statusBadge(
           '$rating / 5',
           color: rating >= 4
@@ -12749,6 +12759,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         'text',
         'positive_traits',
         'negative_traits',
+        'author_role',
+        'cleaner_id',
       ],
       rows: reviews
           .map(
@@ -12759,6 +12771,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
               (review['text'] ?? '').toString(),
               ((review['positiveTraits'] ?? const []) as List).join('|'),
               ((review['negativeTraits'] ?? const []) as List).join('|'),
+              (review['authorRole'] ?? 'customer').toString(),
+              (review['cleanerId'] ?? '').toString(),
             ],
           )
           .toList(),

@@ -69,7 +69,7 @@ class CleanerProfileScreen extends StatelessWidget {
             }
             final profile = snap.data ?? <String, dynamic>{};
             final menu = ((profile['menu'] ?? []) as List).cast<Map>();
-            final rating = '${profile['rating'] ?? 0}';
+            final rating = profile['hasReviews'] == false ? '—' : '${profile['rating'] ?? '—'}';
             final workStartDate = _workStartDateText(profile);
             final statusLabel =
                 (profile['cleanerStatusLabel'] ?? _loyaltyLevel(profile))
