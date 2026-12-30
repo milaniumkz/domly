@@ -92,6 +92,13 @@ class DiagnosticTests(unittest.TestCase):
   self.assertEqual(c['2026-12-29T06:51:20+00:00','LOCK_ACQUIRED_LOG','postgres'],1)
   self.assertEqual(c['2026-12-29T06:51:21+00:00','TIMEOUT_STATEMENT','postgres'],1)
   self.assertNotIn('secret',repr(c))
+ def test_column_allowlist_never_emits_unknown_identifier(self):
+  start,end=WINS[2][1:];c=Counter();prefix='2026-12-29T14:15:23Z '
+  classify('postgres',prefix+'ERROR: column u.updated_at does not exist',start,end,c,True)
+  classify('postgres',prefix+'ERROR: column "private_test_unlisted" does not exist',start,end,c,True)
+  self.assertEqual(c['2026-12-29T14:15:23+00:00','COLUMN_APP_USERS_UPDATED_AT','postgres'],1)
+  self.assertEqual(c['2026-12-29T14:15:23+00:00','COLUMN_NOT_SOURCE_ALLOWLISTED','postgres'],1)
+  self.assertNotIn('private_test_unlisted',repr(c))
  def test_http_success_only_if_explicit(self):
   start,end=WINS[2][1:];c=Counter()
   for body in ('statusCode=200','successful text without code','statusCode=503','failed exception'):

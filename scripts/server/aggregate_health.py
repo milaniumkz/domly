@@ -28,6 +28,9 @@ STATUS_CODES |= {'FN_'+name.upper() for name in FUNCTION_ALLOWLIST}
 
 STATUS_CODES |= {'LOCK_WAIT_LOG','LOCK_ACQUIRED_LOG','DURATION_LOG','CHECKPOINT_LOG'}
 
+APP_USER_COLUMN_ALLOWLIST=['auth_version', 'bonus_balance', 'created_at', 'deleted_at', 'email', 'firebase_uid', 'full_name', 'gift_balance', 'id', 'is_phone_verified', 'language', 'last_login_at', 'numeric_id', 'password_change_required', 'password_hash', 'phone', 'rating', 'settings', 'store_review_only', 'updated_at']
+STATUS_CODES |= {'COLUMN_APP_USERS_'+name.upper() for name in APP_USER_COLUMN_ALLOWLIST} | {'COLUMN_NOT_SOURCE_ALLOWLISTED'}
+
 def iso(x):return x.isoformat()
 def split(line):
  t,sep,body=line.partition(' ')
@@ -161,6 +164,12 @@ def classify(service,line,start,end,counts,storage):
    counts[iso(m),classification,service]+=1
    if service=='postgres' and classification=='QUERY_OR_ACCESS':
     subtype=pg_query_subtype(body);counts[iso(m),subtype,service]+=1
+    if subtype=='QUERY_COLUMN_MISSING':
+     severity=PG_SEVERITY.match(body)
+     payload=re.sub(r'^[0-9A-Z]{5}:\s+','',severity[2]) if severity else ''
+     missing=re.match(r'^column (?:(?:"?[a-z_][a-z0-9_]*"?\.)?)"?([a-z_][a-z0-9_]*)"? does not exist',payload,re.I)
+     column=missing[1].lower() if missing else ''
+     counts[iso(m),'COLUMN_APP_USERS_'+column.upper() if column in APP_USER_COLUMN_ALLOWLIST else 'COLUMN_NOT_SOURCE_ALLOWLISTED',service]+=1
     if subtype=='QUERY_RELATION_MISSING':
      severity=PG_SEVERITY.match(body)
      payload=re.sub(r'^[0-9A-Z]{5}:\s+','',severity[2]) if severity else ''
