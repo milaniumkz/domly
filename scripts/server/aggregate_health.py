@@ -4,9 +4,10 @@ from datetime import datetime,timedelta,timezone
 import http.client, ipaddress, json, os, re, subprocess, sys
 UTC=timezone.utc
 WINS=tuple((s,datetime.fromisoformat(a+'+00:00'),datetime.fromisoformat(b+'+00:00')) for s,a,b in (
- ('postgres','2026-12-28T10:00:00','2026-12-28T13:00:00'),
- ('postgres','2026-12-28T15:00:00','2026-12-28T16:00:00'),
- ('minio','2026-12-28T20:00:00','2026-12-28T21:00:00')))
+ ('postgres','2026-12-29T06:00:00','2026-12-29T07:00:00'),
+ ('postgres','2026-12-29T09:00:00','2026-12-29T10:00:00'),
+ ('postgres','2026-12-29T14:00:00','2026-12-29T15:00:00'),
+ ('postgres','2026-12-29T16:00:00','2026-12-29T17:00:00')))
 SERVICE=('postgres','minio','api','worker')
 ERROR=re.compile(r'\b(error|exception|traceback|failed|fatal|panic)\b',re.I)
 TIMEOUT=re.compile(r'\b(timeout|timed out|etimedout)\b',re.I)
@@ -24,6 +25,8 @@ STATUS_CODES |= {'REL_'+name.upper() for name in RELATION_ALLOWLIST} | {'REL_UNK
 
 FUNCTION_ALLOWLIST=['cleaning_end_at', 'current_setting', 'domly_address_change_guard', 'domly_address_key', 'domly_admin_schedule_exception_applies', 'domly_assert_service_address', 'domly_city_key', 'domly_cleaner_gap_allowed', 'domly_cleaner_gap_minutes', 'domly_cleaner_slot_allowed', 'domly_legacy_zone_guard', 'domly_location_in_service_zone', 'domly_normalize_address', 'domly_order_cleaner_area', 'domly_order_has_cleaner', 'domly_package_zone_guard', 'domly_payment_zone_guard', 'domly_polygon_contains', 'domly_quality_address_proof_guard', 'domly_quality_booking', 'domly_quality_transition', 'domly_queue_invoice_revocation', 'domly_reject_store_review_order_dispatch', 'domly_reject_store_review_participant', 'domly_reset_unpaid_window', 'domly_rural_service_location', 'domly_russian_address', 'domly_service_location_allowed', 'domly_service_order_zone_guard', 'domly_service_zones_enforced', 'domly_settle_invoice_revocation', 'domly_street_key', 'enqueue_quality_whatsapp', 'nextval', 'pg_advisory_lock', 'pg_advisory_unlock', 'pg_advisory_xact_lock', 'pg_sleep', 'pg_try_advisory_lock', 'pg_try_advisory_xact_lock', 'protect_tech_audit', 'setval', 'to_regclass']
 STATUS_CODES |= {'FN_'+name.upper() for name in FUNCTION_ALLOWLIST}
+
+STATUS_CODES |= {'LOCK_WAIT_LOG','LOCK_ACQUIRED_LOG','DURATION_LOG','CHECKPOINT_LOG'}
 
 def iso(x):return x.isoformat()
 def split(line):
@@ -78,7 +81,7 @@ def pg_op(line,start,end,counts,pending):
   first=re.match(r'^\s*([A-Za-z]+)\b',payload)
   token=first[1].upper() if first else ''
   category='STMT_'+token if token in {'SELECT','WITH','INSERT','UPDATE','DELETE'} else 'STMT_DDL' if token in {'CREATE','ALTER','DROP','TRUNCATE'} else 'STMT_CONTROL' if token in {'SET','BEGIN','COMMIT','ROLLBACK','SHOW'} else 'STMT_OTHER'
-  minute=iso(previous.replace(second=0,microsecond=0))
+  minute=iso(previous.replace(microsecond=0))
   counts[minute,category,'postgres']+=1
   if category=='STMT_SELECT':
    # Only leading FROM identifier with exact source-derived allowlist; raw SQL stays in memory.
@@ -142,7 +145,7 @@ def minio(body):
 def classify(service,line,start,end,counts,storage):
  stamp,body=split(line)
  if stamp is None or not start<=stamp<end:return
- m=stamp.replace(second=0,microsecond=0)
+ m=stamp.replace(microsecond=0)
  counts[iso(start),'ROWS_SCANNED',service]+=1
  if storage:
   # Reproduce original generic classification, then discriminate actual severity/event lines.
@@ -166,6 +169,16 @@ def classify(service,line,start,end,counts,storage):
      counts[iso(m),'MISSING_RELATION_KNOWN' if known_relation else 'MISSING_RELATION_UNKNOWN',service]+=1
      if known_relation:counts[iso(m),'REL_'+known_relation.upper(),service]+=1
   elif keyword:counts[iso(m),'KEYWORD_UNCLASSIFIED',service]+=1
+  if service=='postgres':
+   # Only explicit PostgreSQL diagnostic line signatures. A lack of these
+   # records does not establish that no lock wait/slow query occurred.
+   prefix=r'^(?:\d{4}-\d\d-\d\d\s+\d\d:\d\d:\d\d(?:\.\d+)?\s+(?:UTC|GMT|[+-]\d{2}(?::?\d{2})?)\s+(?:\[\d+\]\s+)?)?LOG:\s*'
+   for key,pattern in (
+    ('LOCK_WAIT_LOG',r'process \d+ still waiting for .* after [0-9.]+ ms'),
+    ('LOCK_ACQUIRED_LOG',r'process \d+ acquired .* after [0-9.]+ ms'),
+    ('DURATION_LOG',r'duration: [0-9.]+ ms'),
+    ('CHECKPOINT_LOG',r'checkpoint complete:')):
+    if re.match(prefix+pattern,body,re.I):counts[iso(m),key,service]+=1
   if service=='postgres' and re.search(r'\bLOG:\s+database system is ready to accept connections\s*$',body,re.I):
    counts[iso(m),'HISTORICAL_READY',service]+=1
  else:
