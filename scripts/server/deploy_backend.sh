@@ -11,6 +11,8 @@ SHARED_ENV="$SHARED_DIR/backend.env"
 COMMIT_SHA="${GITHUB_SHA:-$(git rev-parse HEAD)}"
 RELEASE_DIR="$RELEASES_DIR/$COMMIT_SHA"
 export DOMLY_RELEASE_SHA="$COMMIT_SHA"
+# A fresh token for every deployment, shared by standby/API/worker.
+export DOMLY_MIGRATION_RUN_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 export TECH_STATUS_DIR="$SHARED_DIR/technical-status"
 export DOMLY_BACKUP_DIR="$BACKUP_DIR/scheduled"
 mkdir -p "$TECH_STATUS_DIR" "$DOMLY_BACKUP_DIR"
@@ -97,7 +99,7 @@ if key:
 '
 fi
 
-printf 'DOMLY_RELEASE_SHA=%s\nTECH_STATUS_DIR=%s\nDOMLY_BACKUP_DIR=%s\n' "$COMMIT_SHA" "$TECH_STATUS_DIR" "$DOMLY_BACKUP_DIR" > "$RELEASE_DIR/.env"
+printf 'DOMLY_RELEASE_SHA=%s\nTECH_STATUS_DIR=%s\nDOMLY_BACKUP_DIR=%s\nDOMLY_MIGRATION_RUN_ID=%s\n' "$COMMIT_SHA" "$TECH_STATUS_DIR" "$DOMLY_BACKUP_DIR" "$DOMLY_MIGRATION_RUN_ID" > "$RELEASE_DIR/.env"
 chmod 600 "$RELEASE_DIR/.env"
 compose=(docker compose -p "$COMPOSE_PROJECT" -f "$RELEASE_DIR/docker-compose.yml" --project-directory "$RELEASE_DIR")
 "${compose[@]}" build api worker backup
