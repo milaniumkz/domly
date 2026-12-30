@@ -1791,6 +1791,32 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query('DELETE FROM app_users WHERE id=$1',[owner]);
       }
     });
+    await t.test('admin releases a paid one-off exactly once after cutoff',async()=>{
+      const order=randomUUID(),catalog=randomUUID(),pack=randomUUID();
+      try{
+        await db.query("INSERT INTO catalog_packages(id,name_ru,cleaning_count,base_price) VALUES($1,'Разовый пакет',1,100)",[catalog]);
+        await db.query("INSERT INTO customer_packages(id,customer_id,package_id,total_cleanings,available_cleanings,status) VALUES($1,$2,$3,1,0,'active')",[pack,customer,catalog]);
+        await db.query("INSERT INTO payments(customer_id,customer_package_id,provider,status,amount,paid_at) VALUES($1,$2,'manual','paid',100,now()-interval '1 day')",[customer,pack]);
+        await db.query("INSERT INTO service_orders(id,customer_id,customer_package_id,status,scheduled_date,start_time,end_time) VALUES($1,$2,$3,'assigned',(now() AT TIME ZONE 'Asia/Almaty')::date,'17:30','19:28')",[order,customer,pack]);
+        const cancel=(client=false,packageId=pack)=>request('/orders/'+order+'/cancel','POST',{keepVisit:true,packageId},client);
+        assert.equal((await cancel(true)).status,403);
+        assert.equal((await cancel(false,randomUUID())).status,409);
+        const result=await cancel();
+        assert.equal(result.status,200,JSON.stringify(result.json));
+        assert.equal(result.json.data.visitReturned,true);
+        assert.equal((await cancel()).status,404);
+        const state=(await db.query(`SELECT cp.available_cleanings,cp.status,p.status payment,o.status visit,o.visit_forfeited_at
+          FROM customer_packages cp JOIN payments p ON p.customer_package_id=cp.id JOIN service_orders o ON o.customer_package_id=cp.id WHERE cp.id=$1`,[pack])).rows[0];
+        assert.deepEqual(state,{available_cleanings:1,status:'active',payment:'paid',visit:'cancelled',visit_forfeited_at:null});
+      }finally{
+        await db.query('DELETE FROM notifications WHERE target_id=$1',[order]);
+        await db.query('DELETE FROM service_orders WHERE id=$1',[order]);
+        await db.query('DELETE FROM payments WHERE customer_package_id=$1',[pack]);
+        await db.query('DELETE FROM customer_packages WHERE id=$1',[pack]);
+        await db.query('DELETE FROM catalog_packages WHERE id=$1',[catalog]);
+      }
+    });
+
     await t.test('Astana reminder, cutoff and explicit forfeiture',async()=>{
       const order=randomUUID(),catalog=randomUUID(),pack=randomUUID();
       const at=(t:string)=>new Date('2035-02-02T'+t+':00+05:00');

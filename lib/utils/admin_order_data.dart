@@ -161,6 +161,13 @@ bool canAdminAssignOrder(Map<String, dynamic> order) =>
             0) <=
         0;
 
+bool canAdminKeepVisit(Map<String, dynamic> order) =>
+    canAdminCancelOrder(order) &&
+    (order['subscriptionId'] ?? order['customer_package_id'] ?? '').toString().isNotEmpty &&
+    order['started_at'] == null && order['completed_at'] == null &&
+    const {'assigned', 'confirmed', 'waiting_cleaner', 'pending_assignment', 'pending_payment'}
+        .contains(order['orderStatus'] ?? order['status']);
+
 bool canAdminCancelOrder(Map<String, dynamic> order) =>
     order['type'] != 'package_purchase' &&
     !{'completed', 'cancelled', 'canceled'}
