@@ -1419,6 +1419,13 @@
     ]
   },
   {
+    "key": "t_4a463c2d613f2429",
+    "source": "Ваша оценка от клинера",
+    "locations": [
+      "lib/ui/visit_stars.dart"
+    ]
+  },
+  {
     "key": "t_18a4aba6055b0a61",
     "source": "Ваша скидка: {p0}%",
     "locations": [
@@ -5457,6 +5464,13 @@
     ]
   },
   {
+    "key": "t_c987af2df8eb9c71",
+    "source": "Клиент увидит звёзды. Комментарий, характеристики и ответы увидят только сотрудники DOMLY.",
+    "locations": [
+      "lib/quality/quality.dart"
+    ]
+  },
+  {
     "key": "t_e957ccf1d5e0dcba",
     "source": "Клиент: {p0}",
     "locations": [
@@ -8525,13 +8539,6 @@
     ]
   },
   {
-    "key": "t_c156781ff3c4cac7",
-    "source": "Отзыв увидят только сотрудники DOMLY.",
-    "locations": [
-      "lib/quality/quality.dart"
-    ]
-  },
-  {
     "key": "t_c799f0351651566e",
     "source": "Отзывов пока нет",
     "locations": [
@@ -9140,6 +9147,13 @@
     "source": "Оценить уборку",
     "locations": [
       "lib/ui/customer_home_reference.dart"
+    ]
+  },
+  {
+    "key": "t_577b05f04f8482f7",
+    "source": "Оценка от клиента",
+    "locations": [
+      "lib/ui/visit_stars.dart"
     ]
   },
   {
@@ -11500,6 +11514,20 @@
       "lib/screens/cleaner/cleaner_profile_screen.dart",
       "lib/screens/cleaner/cleaner_rating_screen.dart",
       "lib/screens/client/profile_screen.dart"
+    ]
+  },
+  {
+    "key": "t_60e079f862822878",
+    "source": "Рейтинг клиента",
+    "locations": [
+      "lib/ui/visit_stars.dart"
+    ]
+  },
+  {
+    "key": "t_e2feaeccfd34efbd",
+    "source": "Рейтинг клинера",
+    "locations": [
+      "lib/ui/visit_stars.dart"
     ]
   },
   {

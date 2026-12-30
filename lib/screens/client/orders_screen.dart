@@ -1,3 +1,4 @@
+import '../../ui/visit_stars.dart';
 import '../../ui/visit_cancellation.dart';
 import '../../ui/home_order_actions.dart' show showHomePayment;
 import '../../quality/quality.dart';
@@ -1234,6 +1235,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                 ),
               ],
             ),
+            VisitStars(slot),
             OrderPaymentRetry(order: slot, data: _data),
             if (canEdit || canCancel) ...[
               const SizedBox(height: 14),
@@ -1817,7 +1819,7 @@ class _OrdersScreenState extends State<OrdersScreen>
       borderRadius: BorderRadius.circular(24),
       onTap: () => _showFigmaHistoryActions(order),
       child: Container(
-        height: 130,
+        constraints: const BoxConstraints(minHeight: 130),
         padding: const EdgeInsets.fromLTRB(28, 25, 49, 26),
         decoration: BoxDecoration(
           color: DomlyPalette.surface(Colors.white),
@@ -1864,6 +1866,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                       height: 18 / 13,
                     ),
                   ),
+                  VisitStars(order),
                 ],
               ),
             ),

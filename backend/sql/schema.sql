@@ -984,6 +984,14 @@ ALTER TABLE reviews
 
 ALTER TABLE reviews ADD COLUMN IF NOT EXISTS author_role TEXT NOT NULL DEFAULT 'customer';
 CREATE INDEX IF NOT EXISTS idx_reviews_order_author ON reviews(order_id,author_role);
+CREATE INDEX IF NOT EXISTS idx_reviews_customer_stars ON reviews(customer_id,author_role);
+CREATE INDEX IF NOT EXISTS idx_reviews_cleaner_stars ON reviews(cleaner_id,author_role);
+-- Recalculate historic customer ratings without exposing review bodies.
+UPDATE app_users u SET rating=s.average FROM (
+  SELECT customer_id,ROUND(AVG(rating)::numeric,2) AS average FROM reviews
+  WHERE author_role='cleaner' AND rating BETWEEN 1 AND 5 GROUP BY customer_id
+) s WHERE u.id=s.customer_id AND u.role='customer' AND u.rating IS DISTINCT FROM s.average;
+
 
 CREATE TABLE IF NOT EXISTS checklist_reports (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

@@ -2059,7 +2059,7 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
         await db.query("UPDATE service_orders SET status='completed' WHERE id=$1",[order]);
         assert.equal((await fetch(base+'/reviews',{method:'POST',headers:{Authorization:'Bearer '+outsider,'Content-Type':'application/json'},body:JSON.stringify({orderId:order,rating:5})})).status,403);
         assert.equal((await review(true,6)).status,400);
-        const initialRating=(await db.query('SELECT rating FROM app_users WHERE id=$1',[customer])).rows[0].rating;
+
         const pro=await review(true,4);assert.equal(pro.status,201);assert.equal(pro.json.data.author_role,'cleaner');
         assert.equal((await review(true,4)).status,200);
         const client=await review(false,5);assert.equal(client.status,201);assert.equal(client.json.data.cleaner_id,cleaner);
@@ -2082,7 +2082,12 @@ test('admin operations against real PostgreSQL', {skip:!process.env.DOMLY_INTEGR
 
         assert.equal((await review(false,5)).status,200);
         assert.equal(Number((await db.query('SELECT COUNT(*) AS count FROM reviews WHERE order_id=$1',[order])).rows[0].count),2);
-        assert.equal((await db.query('SELECT rating FROM app_users WHERE id=$1',[customer])).rows[0].rating,initialRating);
+        assert.equal(Number((await db.query('SELECT rating FROM app_users WHERE id=$1',[customer])).rows[0].rating),4);
+        const visit=(await request('/orders','GET',undefined,true)).json.data.find((o:any)=>o.id===order);
+        assert.equal(Number(visit.cleaner_stars),5);
+        assert.equal(Number(visit.customer_stars),4);
+        assert.equal(visit.visit_stars[0].stars,4);
+        assert.deepEqual(Object.keys(visit.visit_stars[0]).sort(),['name','stars']);
         assert.equal(Number((await db.query('SELECT rating FROM app_users WHERE id=$1',[cleaner])).rows[0].rating),5);
       } finally {
         const reviews=(await db.query('SELECT id FROM reviews WHERE order_id=$1',[order])).rows.map((r:any)=>r.id);

@@ -46,7 +46,8 @@ export async function saveOrderReview(db:Database,actor:{id:string;role:string},
       const review=first<any>((await tx.query(existing?`UPDATE reviews SET rating=$1,comment=$2,photo_url=$3,positive_traits=$4,negative_traits=$5 WHERE id=$6 RETURNING *`:
         `INSERT INTO reviews(customer_id,cleaner_id,order_id,rating,comment,photo_url,positive_traits,negative_traits,author_role) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,existing?[rating,input.comment??null,input.photoUrl??null,JSON.stringify(positive),JSON.stringify(negative),existing.id]:params)).rows)!;
       const target=cleaner?order.customer_id:cleanerId,column=cleaner?'customer_id':'cleaner_id';
-      if(!cleaner)await tx.query(`UPDATE app_users SET rating=(SELECT ROUND(AVG(rating)::numeric,2) FROM reviews WHERE ${column}=$1 AND author_role=$2),updated_at=NOW() WHERE id=$1`,[target,actor.role]);
+      await tx.query('SELECT id FROM app_users WHERE id=$1 FOR UPDATE',[target]);
+      await tx.query(`UPDATE app_users SET rating=(SELECT ROUND(AVG(rating)::numeric,2) FROM reviews WHERE ${column}=$1 AND author_role=$2),updated_at=NOW() WHERE id=$1`,[target,actor.role]);
       results.push({review,created:!existing,target});
     }
     return {...results[0],results};

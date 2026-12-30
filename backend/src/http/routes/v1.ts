@@ -690,6 +690,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       [req.user!.id],
     )).rows;
     const safeUser = {...(user as any)};
+    if(req.user!.role==='customer') safeUser.has_reviews=(await deps.db.query("SELECT 1 FROM reviews WHERE customer_id=$1 AND author_role='cleaner' LIMIT 1",[req.user!.id])).rows.length>0;
     delete safeUser.password_hash;
     if (req.user!.role === 'customer') {
       const tierRules = buildRuntimeConfig(await readAppSettings(deps.db)).rules.customerTierRules;
@@ -1164,6 +1165,7 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.get('/cleaner/profile', auth(['cleaner']), asyncHandler(async (req, res) => {
     const profile = first((await deps.db.query(
       `SELECT u.id, u.numeric_id, u.phone, u.full_name, u.email, u.status, u.rating, u.created_at AS registered_at,
+              EXISTS(SELECT 1 FROM reviews r WHERE r.cleaner_id=u.id AND r.author_role='customer') AS has_reviews,
               cp.*,
               (SELECT f.public_url FROM cleaner_documents d JOIN files f ON f.id=d.file_id AND f.owner_id=d.cleaner_id
                 WHERE d.cleaner_id=u.id AND d.type IN ('selfie','selfieUrl','profile_photo') AND d.status='approved'
@@ -2073,9 +2075,17 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
     ok(res, await deps.scheduling.cleanerOffers(req.user!.id));
   }));
 
+  const customerStarsSql=`CASE WHEN EXISTS(SELECT 1 FROM reviews cr WHERE cr.customer_id=o.customer_id AND cr.author_role='cleaner')
+    THEN cu.rating END AS customer_stars`;
+  const cleanerStarsSql=`CASE WHEN EXISTS(SELECT 1 FROM reviews rr WHERE rr.cleaner_id=o.cleaner_id AND rr.author_role='customer')
+    THEN cl.rating END AS cleaner_stars`;
+  // Client-facing projection intentionally contains no review text, tags or private answers.
+  const visitStarsSql=`COALESCE((SELECT jsonb_agg(jsonb_build_object('name',au.full_name,'stars',r.rating)
+    ORDER BY r.created_at,r.id) FROM reviews r JOIN app_users au ON au.id=r.cleaner_id
+    WHERE r.order_id=o.id AND r.customer_id=o.customer_id AND r.author_role='cleaner' AND o.status='completed'),'[]'::jsonb) AS visit_stars`;
   router.get('/cleaner/orders', auth(['cleaner']), asyncHandler(async (req, res) => {
     const rows = (await deps.db.query(
-      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+      `SELECT o.*, ${customerStarsSql}, (SELECT r.rating FROM reviews r WHERE r.order_id=o.id AND r.cleaner_id=$1 AND r.author_role='customer' ORDER BY r.created_at DESC LIMIT 1) AS received_stars, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
         'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
         FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, o.id AS order_id, o.numeric_id AS order_number,
               cu.full_name AS customer_name, cu.phone AS customer_phone,
@@ -2184,7 +2194,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
       `o.customer_id=$1 AND NOT EXISTS(SELECT 1 FROM customer_packages cp WHERE cp.id=o.customer_package_id
         AND cp.status IN ('pending_payment','cancelled') AND cp.purchase_config->>'checkoutOrderId'=o.id::text)`;
     const orders = (await deps.db.query(
-      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+      `SELECT o.*, ${customerStarsSql}, ${cleanerStarsSql}, ${req.user!.role==='customer'?visitStarsSql:'NULL AS visit_stars'}, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+        'stars',CASE WHEN EXISTS(SELECT 1 FROM reviews rr WHERE rr.cleaner_id=tu.id AND rr.author_role='customer') THEN tu.rating END,
         'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
         FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, (SELECT status FROM payments WHERE order_id=o.id ORDER BY created_at DESC LIMIT 1) AS latest_payment_status, p.name_ru AS package_name_ru, p.name_kk AS package_name_kk,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.entrance, ca.area,
@@ -2228,7 +2239,8 @@ export function buildV1Runtime(deps: V1Dependencies, sendBccRecoveryStatus = pos
   router.get('/orders/:id/details', auth(), asyncHandler(async (req, res) => {
     const isAdmin = req.user!.role === 'admin' || req.user!.role === 'superadmin';
     const order = first((await deps.db.query(
-      `SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+      `SELECT o.*, ${customerStarsSql}, ${cleanerStarsSql}, ${req.user!.role==='customer'?visitStarsSql:'NULL AS visit_stars'}, COALESCE((SELECT jsonb_agg(jsonb_build_object('cleaner_id',tm.cleaner_id,'name',tu.full_name,
+        'stars',CASE WHEN EXISTS(SELECT 1 FROM reviews rr WHERE rr.cleaner_id=tu.id AND rr.author_role='customer') THEN tu.rating END,
         'phone',tu.phone,'status',tm.status,'area',tm.allocated_area,'slot',tm.slot_number) ORDER BY tm.slot_number)
         FROM order_team_members tm LEFT JOIN app_users tu ON tu.id=tm.cleaner_id WHERE tm.order_id=o.id),'[]'::jsonb) AS team_members, p.name_ru AS package_name_ru, p.name_kk AS package_name_kk,
               ca.city, ca.settlement, ca.street, ca.house, ca.apartment, ca.entrance, ca.area,

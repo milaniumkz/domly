@@ -1,3 +1,4 @@
+import '../../ui/visit_stars.dart';
 import '../../quality/quality.dart';
 import '../../utils/cleaner_order_history.dart';
 import '../../theme/domly_palette.dart';
@@ -483,6 +484,7 @@ class _CleanerOrdersScreenState extends State<CleanerOrdersScreen>
                     .toString()
               }),
             ),
+          VisitStars(order, pro: true),
           Text("Клиент: {p0}".tr(params: {
             'p0': ((order['customerName'] ?? order['client'] ?? '—')).toString()
           })),
@@ -845,6 +847,7 @@ class _CleanerOrdersScreenState extends State<CleanerOrdersScreen>
               label:'Начать уборку',onPressed:()=>_handlePrimaryAction(slot))),
             const SizedBox(height: 8),
           ],
+          VisitStars(slot, pro: true),
           Text("Клиент: {p0}"
               .tr(params: {'p0': ((slot['customerName'] ?? '—')).toString()})),
           if (customerPhone.isNotEmpty)
