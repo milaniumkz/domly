@@ -7,10 +7,10 @@ from aggregate_health import CODES,check_pair,main
 def verify(raw,scope):
  if len(raw)>8192:raise ValueError('size')
  d=json.loads(raw)
- if not isinstance(d,dict) or any(k not in CODES or type(v) is not int or not 0<=v<=(10**14 if k=='LATEST_PAIR_BYTES' else 1000) for k,v in d.items()):raise ValueError('invalid')
+ if not isinstance(d,dict) or any(k not in CODES or type(v) is not int or not 0<=v<=(10**14 if k in {'LATEST_PAIR_BYTES','DISK_FREE_BYTES','LATEST_PAIR_AGE_SECONDS'} else 10**8) for k,v in d.items()):raise ValueError('invalid')
  if scope=='ai-lab':
   if d!={'SKIP_SCOPE':1}:raise ValueError('scope')
- elif d!={'CHECK_FAILED':1} and (set(d)!=CODES-{'SKIP_SCOPE','CHECK_FAILED'} or d['ELIGIBLE_DELETE']!=0 or d['RESTORE_UNVERIFIED']!=1):raise ValueError('unsafe')
+ elif d!={'CHECK_FAILED':1} and (set(d)!=CODES-{'SKIP_SCOPE','CHECK_FAILED'} or d['BACKUP_RESTORE_UNVERIFIED']!=1):raise ValueError('unsafe')
  return d
 class Tests(unittest.TestCase):
  def test_checksum_pair_valid_and_corrupt(self):
@@ -29,12 +29,12 @@ class Tests(unittest.TestCase):
   with patch('aggregate_health.probe',side_effect=AssertionError('no access')),redirect_stdout(out):self.assertEqual(main('ai-lab','/any'),0)
   self.assertEqual(verify(out.getvalue(),'ai-lab'),{'SKIP_SCOPE':1})
  def test_verify_fail_closed(self):
-  for raw in ('{"path":"confidential"}','{"ELIGIBLE_DELETE":1}','{"CHECK_FAILED":true}','{"SKIP_SCOPE":1}'):
+  for raw in ('{"path":"confidential"}','{"BACKUP_RESTORE_UNVERIFIED":0}','{"CHECK_FAILED":true}','{"SKIP_SCOPE":1}'):
    with self.assertRaises(ValueError):verify(raw,'production')
   self.assertEqual(verify('{"CHECK_FAILED":1}','production'),{'CHECK_FAILED':1})
 if __name__=='__main__':
  if len(sys.argv)==3 and sys.argv[1]=='--verify':
   try:d=verify(sys.stdin.read(8193),sys.argv[2])
   except Exception:sys.exit('invalid archive report')
-  print('ARCHIVE_ELIGIBILITY',json.dumps(d,separators=(',',':')))
+  print('PREDEPLOY_READONLY',json.dumps(d,separators=(',',':')))
  else:unittest.main()
