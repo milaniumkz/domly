@@ -50,7 +50,7 @@ export const openApiSpec = {
     '/gifts/open/{id}': {get:{summary:'Страница перехода в клиентское приложение',parameters:[path('id')],responses:{'200':{description:'Страница DomLY'}}}},
 
     '/admin/certificates': {get:{...secured('Подарочные сертификаты, только администраторы'),parameters:[query('status','awaiting_activation'),query('q','500'),query('offset','0')],responses:okError()}},
-    '/admin/push-campaigns': {get:{...secured('История push-рассылок и обработка очереди, только администраторы'),parameters:[query('limit','20'),query('offset','0')],responses:okError()},post:{...secured('Создать рассылку: audience customer/cleaner/all, title, body, requestKey, expectedRecipients; повтор ключа не дублирует отправку'),responses:okError()}},
+    '/admin/push-campaigns': {get:{...secured('История push-рассылок и обработка очереди, только администраторы'),parameters:[query('limit','20'),query('offset','0')],responses:okError()},post:{...secured('Создать рассылку: audience customer/cleaner/all, title, body, requestKey, expectedRecipients, scheduledAt (необязательно, ISO 8601 с часовым поясом); повтор ключа не дублирует отправку'),responses:okError()}},
     '/admin/push-campaigns/preview': {post:{...secured('Проверить заголовок, текст и число получателей; уведомления не создаются'),responses:okError()}},
     '/admin/calendar/orders/{id}/transfer-candidates': {get:{...secured('Доступные уборщицы для передачи; fromCleanerId — текущая участница'),parameters:[path('id'),query('fromCleanerId','uuid')],responses:okError()}},
     '/admin/calendar/transfer': {post:{...secured('Передать заказ: orderId, fromCleanerId, toCleanerId; с проверкой нагрузки и уведомлениями'),responses:okError()}},

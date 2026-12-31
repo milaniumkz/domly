@@ -2506,3 +2506,13 @@ CREATE TABLE IF NOT EXISTS kaspi_web_config (
  audience TEXT NOT NULL CHECK(audience IN ('off','pilot','web')),
  pilot_id UUID, organization TEXT, changed_by UUID, changed_at timestamptz DEFAULT now()
 );
+
+ALTER TABLE admin_push_campaigns ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ;
+ALTER TABLE admin_push_campaigns ADD COLUMN IF NOT EXISTS released_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_admin_push_due ON admin_push_campaigns(scheduled_at)
+ WHERE scheduled_at IS NOT NULL AND released_at IS NULL;
+CREATE TABLE IF NOT EXISTS admin_push_schedule_users (
+ campaign_id UUID REFERENCES admin_push_campaigns(id) ON DELETE CASCADE,
+ user_id UUID REFERENCES app_users(id) ON DELETE CASCADE,
+ PRIMARY KEY(campaign_id,user_id)
+);

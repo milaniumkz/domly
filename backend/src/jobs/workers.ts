@@ -1,3 +1,4 @@
+import {releaseDueCampaign} from '../modules/adminPushCampaigns';
 import {morningVisits,refreshUpcomingPolicyNotices} from '../modules/visitCutoff';
 import {processInvoiceRevocations} from '../modules/moonRevocation';
 import {checkUnpaidOrders} from '../modules/unpaidOrders';
@@ -243,6 +244,12 @@ void maintenanceQueue.add('cleanup-expired-auth', {}, {
 // Delivery must never hold an HTTP response after its transaction has committed.
 const deliveryAlarms=new Queue('cleaner-alarms',{connection});
 const notificationService=new NotificationService(db,fcm,{cleanerAlarms:deliveryAlarms});
+let scheduledRun:Promise<unknown>|undefined;
+const scheduleTimer=setInterval(()=>{
+  if(!scheduledRun)scheduledRun=releaseDueCampaign(db)
+    .catch(error=>console.warn('[notifications] Scheduled broadcast failed',error instanceof Error?error.name:'unknown'))
+    .finally(()=>{scheduledRun=undefined});
+},2000);
 let deliveryRun:Promise<unknown>|undefined;
 const deliveryTimer=setInterval(()=>{
   if(deliveryRun)return;
@@ -258,6 +265,8 @@ for(const worker of workers)observeWorker(db,worker);
 async function shutdown(signal: string) {
   clearInterval(technicalTimer);
   clearInterval(deliveryTimer);
+  clearInterval(scheduleTimer);
+  await scheduledRun;
   await deliveryRun;
   await deliveryAlarms.close();
   await Promise.all(workers.map((worker) => worker.close().catch(() => undefined)));
