@@ -1,3 +1,4 @@
+import 'admin_schedule.dart';
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
@@ -28,6 +29,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
   final _form = GlobalKey<FormState>();
   final _title = TextEditingController(), _body = TextEditingController();
   final _api = BackendApiService.instance;
+  DateTime? _when;
   String? _audience, _error, _historyError;
   late String _requestKey;
   bool _isPromotion = false;
@@ -98,8 +100,13 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
 
   Future<void> _prepare() async {
     if (_locked || !(_form.currentState?.validate() ?? false)) return;
+    if(_when!=null&&!_when!.isAfter(DateTime.now())){
+      setState(()=>_error='Выберите время в будущем.');
+      return;
+    }
     FocusScope.of(context).unfocus();
     final draft = <String, dynamic>{
+      if(_when!=null)'scheduledAt':_when!.toIso8601String(),
       'audience': _audience,
       'title': _title.text.trim(),
       'body': _body.text.trim(),
@@ -138,6 +145,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                                 'Получатели: ${labels[_audience]} · $recipients',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w700)),
+                            if(_when!=null)Text('Отправка: ${astanaStamp(_when)} · Астана'),
                             if (_audience == 'all')
                               const Text('Клиенты, уборщицы и администраторы.'),
                             if (_isPromotion) const Text('Акция · специальный звук'),
@@ -163,7 +171,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                           dialogClosed = true;
                           Navigator.pop(context, true);
                         },
-                        child: const Text('Отправить'))
+                        child: Text(_when==null?'Отправить':'Запланировать'))
                   ]));
       if (accepted == true && mounted)
         await _send({
@@ -220,12 +228,12 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
     if (!_canRepeat) return;
     if (_result == null &&
         (_title.text.isNotEmpty || _body.text.isNotEmpty ||
-            _audience != null || _isPromotion)) {
+            _when!=null || _audience != null || _isPromotion)) {
       final replace = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
           title: const Text('Заменить текущий черновик?'),
-          content: const Text('Текст и получатели будут взяты из выбранной акции.'),
+          content: const Text('Текст и получатели будут взяты из выбранной рассылки.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, false),
                 child: const Text('Назад')),
@@ -242,7 +250,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
       _title.text = row['title'] as String;
       _body.text = row['body'] as String;
       _audience = row['audience'] as String;
-      _isPromotion = true;
+      _isPromotion = row['is_promotion']==true;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _form.currentContext != null) {
@@ -254,6 +262,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
 
   void _newDraft() => setState(() {
         _isPromotion = false;
+        _when=null;
         _title.clear();
         _body.clear();
         _audience = null;
@@ -341,6 +350,8 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                                               (v ?? '').trim().isEmpty
                                                   ? 'Введите текст'
                                                   : null),
+                                      AdminSchedule('Отправка по Астане',_when,_locked?null:(date)=>setState(()=>_when=date),futureOnly:true),
+                                      if(_when==null)const Text('Без даты отправим сразу после подтверждения.'),
                                       CheckboxListTile(
                                         key: const ValueKey('broadcast-promotion'),
                                         value: _isPromotion,
@@ -369,6 +380,7 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                                                 const Text('Повторить запрос')),
                                       ] else if (_result != null) ...[
                                         Text(
+                                            _result!['scheduled_at']!=null&&_result!['released_at']==null?'В очереди до ${astanaStamp(_result!['scheduled_at'])} · Астана':
                                             'Рассылка сохранена. Получателей: ${_result!['recipient_count']}. Пуши отправляются в фоне.',
                                             style: const TextStyle(
                                                 color: Color(0xFF16745C),
@@ -462,8 +474,9 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                 Text(
                   '${labels[row['audience']] ?? (row['audience'] == 'personal' ? 'Личное уведомление' : 'Системное уведомление')} · ${formatAdminDateTime(row['created_at'])}',
                 ),
+                if(row['scheduled_at']!=null)Text(row['released_at']==null?'В очереди · ${astanaStamp(row['scheduled_at'])} · Астана · ${row['recipient_count']} получателей':'Запущено · ${astanaStamp(row['released_at'])} · Астана'),
                 const SizedBox(height: 6),
-                Wrap(
+                if(row['scheduled_at']==null||row['released_at']!=null)Wrap(
                   spacing: 12,
                   runSpacing: 4,
                   children: [
@@ -474,12 +487,12 @@ class _AdminPushBroadcastState extends State<AdminPushBroadcast> {
                     Text('Непрочитано: ${row['unread_count'] ?? '—'}'),
                   ],
                 ),
-                if (row['is_promotion'] == true && row['is_campaign'] != false &&
+                if ((row['scheduled_at']==null||row['released_at']!=null) && row['is_campaign'] != false &&
                     labels.containsKey(row['audience']) &&
                     row['title'] is String && row['body'] is String)
                   TextButton.icon(
                     icon: const Icon(Icons.replay),
-                    label: const Text('Повторить акцию'),
+                    label: Text(row['is_promotion']==true?'Повторить акцию':'Повторить рассылку'),
                     onPressed: _canRepeat ? () => _repeatPromotion(row) : null,
                   ),
               ],

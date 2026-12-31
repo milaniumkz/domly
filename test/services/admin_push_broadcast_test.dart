@@ -46,6 +46,7 @@ void main() {
     await tester.pumpAndSettle();
     final repeat = find.text('Повторить акцию');
     expect(repeat, findsOneWidget);
+    expect(find.text('Повторить рассылку'), findsOneWidget);
     await tester.ensureVisible(repeat);
     await tester.tap(repeat);
     await tester.pumpAndSettle();

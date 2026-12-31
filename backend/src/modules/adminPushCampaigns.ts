@@ -44,6 +44,9 @@ export async function previewPushCampaign(db:Database,input:any){
  return {...value,recipients};
 }
 export async function createPushCampaign(db:Database,actorId:string,input:any){
+ const raw=input?.scheduledAt;
+ const scheduledAt=raw==null?null:new Date(raw);
+ if(scheduledAt && (typeof raw!=='string'||!/(Z|[+-]\d{2}:\d{2})$/.test(raw)||!Number.isFinite(scheduledAt.getTime())))throw new ApiError(400,'schedule_invalid','Проверьте дату и время.');
  const value=draft(input),key=String(input?.requestKey??'').trim();
  if(!key||key.length>160)throw new ApiError(400,'invalid_request_key','Обновите форму рассылки.');
  if(!Number.isInteger(input?.expectedRecipients)||input.expectedRecipients<1)throw new ApiError(400,'invalid_recipient_count','Сначала проверьте количество получателей.');
@@ -51,27 +54,18 @@ export async function createPushCampaign(db:Database,actorId:string,input:any){
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['admin-push:'+actorId+':'+key]);
   const previous=(await db.query('SELECT * FROM admin_push_campaigns WHERE created_by=$1 AND request_key=$2 FOR UPDATE',[actorId,key])).rows[0];
   if(previous){
-   if(previous.audience!==value.audience||previous.title!==value.title||previous.body!==value.body||previous.is_promotion!==value.isPromotion)throw new ApiError(409,'broadcast_request_changed','Эта отправка уже сохранена с другим текстом. Проверьте историю рассылок.');
+   if((previous.scheduled_at?.getTime()??null)!==(scheduledAt?.getTime()??null)||previous.audience!==value.audience||previous.title!==value.title||previous.body!==value.body||previous.is_promotion!==value.isPromotion)throw new ApiError(409,'broadcast_request_changed','Эта отправка уже сохранена с другим текстом. Проверьте историю рассылок.');
    return {...await campaign(db,previous.id),replayed:true};
   }
-  const id=randomUUID(),dedupe='admin-push:'+id;
-  await db.query('INSERT INTO admin_push_campaigns(id,created_by,request_key,audience,title,body,is_promotion) VALUES($1,$2,$3,$4,$5,$6,$7)',[id,actorId,key,value.audience,value.title,value.body,value.isPromotion]);
-  // Persist the whole cohort and its delivery work in one transaction; no push before commit.
-  const count=Number((await db.query(`WITH recipients AS (
-    SELECT u.id FROM app_users u WHERE ${audienceSql}
-   ), saved AS (
-    INSERT INTO notifications(user_id,title_ru,body_ru,title_kk,body_kk,target_type,target_id,dedupe_key)
-    SELECT id,$2,$3,$2,$3,'info',$4,$5 FROM recipients
-    ON CONFLICT(user_id,dedupe_key) DO NOTHING RETURNING id,user_id
-   ), queued AS (
-    INSERT INTO notification_deliveries(notification_id,payload)
-    SELECT id,jsonb_build_object('userId',user_id,'titleRu',$2::text,'bodyRu',$3::text,'titleKk',$2::text,'bodyKk',$3::text,'targetType','info','targetId',$4::text,'dedupeKey',$5::text,'promotionSound',$6::boolean)
-    FROM saved ON CONFLICT(notification_id) DO NOTHING RETURNING notification_id
-   ) SELECT COUNT(*)::int n FROM queued`,[value.audience,value.title,value.body,id,dedupe,value.isPromotion])).rows[0].n);
+  if(scheduledAt && scheduledAt.getTime()<=Date.now())throw new ApiError(400,'schedule_past','Выберите время в будущем.');
+  const id=randomUUID();
+  await db.query('INSERT INTO admin_push_campaigns(id,created_by,request_key,audience,title,body,is_promotion,scheduled_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[id,actorId,key,value.audience,value.title,value.body,value.isPromotion,scheduledAt]);
+  const count=scheduledAt ? (await db.query(`INSERT INTO admin_push_schedule_users(campaign_id,user_id)
+   SELECT $2,u.id FROM app_users u WHERE ${audienceSql}`,[value.audience,id])).rowCount : await dispatch(db,id,value,false);
   if(!count)throw new ApiError(400,'empty_audience','В выбранной группе нет пользователей.');
   if(count!==input.expectedRecipients)throw new ApiError(409,'audience_changed','Количество получателей изменилось. Проверьте рассылку ещё раз.');
   await db.query('UPDATE admin_push_campaigns SET recipient_count=$2 WHERE id=$1',[id,count]);
-  await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,'notification.broadcast_created','push_campaign',$2,$3::jsonb)",[actorId,id,JSON.stringify({audience:value.audience,recipients:count,isPromotion:value.isPromotion})]);
+  await db.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,payload) VALUES($1,'notification.broadcast_created','push_campaign',$2,$3::jsonb)",[actorId,id,JSON.stringify({audience:value.audience,recipients:count,scheduledAt,isPromotion:value.isPromotion})]);
   return {...await campaign(db,id),replayed:false};
  });
 }
@@ -89,4 +83,34 @@ export function adminPushCampaignRouter(db:Database){
   const result=await createPushCampaign(db,req.user!.id,req.body);ok(res,result,result.replayed?200:201);
  }));
  return router;
+}
+
+async function dispatch(db:Database,id:string,value:Draft,scheduled:boolean){
+  const dedupe='admin-push:'+id;
+  // Persist the whole cohort and its delivery work in one transaction; no push before commit.
+  const count=Number((await db.query(`WITH recipients AS (
+    SELECT u.id FROM app_users u WHERE ${audienceSql}
+    AND (NOT $7::boolean OR EXISTS(SELECT 1 FROM admin_push_schedule_users su WHERE su.campaign_id=$4::text::uuid AND su.user_id=u.id))
+   ), saved AS (
+    INSERT INTO notifications(user_id,title_ru,body_ru,title_kk,body_kk,target_type,target_id,dedupe_key)
+    SELECT id,$2,$3,$2,$3,'info',$4,$5 FROM recipients
+    ON CONFLICT(user_id,dedupe_key) DO NOTHING RETURNING id,user_id
+   ), queued AS (
+    INSERT INTO notification_deliveries(notification_id,payload)
+    SELECT id,jsonb_build_object('userId',user_id,'titleRu',$2::text,'bodyRu',$3::text,'titleKk',$2::text,'bodyKk',$3::text,'targetType','info','targetId',$4::text,'dedupeKey',$5::text,'promotionSound',$6::boolean)
+    FROM saved ON CONFLICT(notification_id) DO NOTHING RETURNING notification_id
+   ) SELECT COUNT(*)::int n FROM queued`,[value.audience,value.title,value.body,id,dedupe,value.isPromotion,scheduled])).rows[0].n);
+
+  return count;
+}
+
+export async function releaseDueCampaign(db:Database){
+ return db.atomic(async()=>{
+  const row=(await db.query(`SELECT * FROM admin_push_campaigns WHERE scheduled_at<=NOW() AND released_at IS NULL
+    ORDER BY scheduled_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
+  if(!row)return;
+  const count=await dispatch(db,row.id,{audience:row.audience,title:row.title,body:row.body,isPromotion:row.is_promotion},true);
+  await db.query('UPDATE admin_push_campaigns SET released_at=NOW(), recipient_count=$2 WHERE id=$1',[row.id,count]);
+  await db.query('DELETE FROM admin_push_schedule_users WHERE campaign_id=$1',[row.id]);
+ });
 }

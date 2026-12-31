@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import '../../ui/admin_reference_planner.dart';
 import '../../ui/admin_reviewed_accounts_notice.dart';
 import '../../ui/admin_push_broadcast.dart';
+import '../../ui/admin_schedule.dart';
 import '../../utils/admin_complaint_data.dart';
 import '../../ui/admin_dashboard_metrics.dart';
 import '../../ui/admin_cleaner_workload.dart';
@@ -10078,6 +10079,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                       separatorBuilder: (_, __) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final promo = promotions[index];
+                        final now = DateTime.now();
+                        final planned = DateTime.tryParse("${promo['startsAt']}")?.isAfter(now) == true;
+                        final expired = DateTime.tryParse("${promo['endsAt']}")?.isBefore(now) == true;
                         final id = (promo['id'] ?? '').toString();
                         final packageName = (promo['packageName'] ??
                                 promo['packageId'] ??
@@ -10119,11 +10123,12 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                             _statusBadge(
                               promo['isActive'] == false
                                   ? 'Выключена'
-                                  : 'Активна',
-                              color: promo['isActive'] == false
-                                  ? const Color(0xFFDC2626)
-                                  : const Color(0xFF047857),
+                                  : expired ? 'Завершена' : planned ? 'Запланирована' : 'Активна',
+                              color: promo['isActive'] == false || expired ? Colors.grey : planned ? Colors.orange : Colors.green,
                             ),
+                            if (promo['startsAt'] != null) _statusBadge("С ${astanaStamp(promo['startsAt'])} · Астана",color: const Color(0xFF1D4ED8)),
+                            if (promo['endsAt'] != null) _statusBadge("До ${astanaStamp(promo['endsAt'])} · Астана",color: const Color(0xFF1D4ED8)),
+
                             _statusBadge(
                               'Лимит ${promo['maxSpendPercent'] ?? 50}%',
                               color: const Color(0xFF1D4ED8),
@@ -13719,24 +13724,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
         TextEditingController(text: '${existing?['notificationBody'] ?? ''}');
     var giftMatchingMonthly = existing?['giftMatchingMonthly'] == true;
     final giftMonthsController = TextEditingController(text: '${existing?['giftMonths'] ?? 1}');
-    String localDate(Object? value) {
-      final date = DateTime.tryParse('$value')?.toUtc().add(const Duration(hours: 5));
-      return date == null ? '' : formatAdminDateInput(date);
-    }
-    final initialStart = localDate(existing?['startsAt']);
-    final initialEnd = localDate(existing?['endsAt']);
-    final startsController = TextEditingController(text: initialStart);
-    final endsController = TextEditingController(text: initialEnd);
-    String? campaignDate(String value, {bool end = false}) {
-      final day = value.trim();
-      if (day.isEmpty) return null;
-      final date = parseAdminDate(day);
-      if (date == null) {
-        throw const FormatException('Введите действительную дату в формате ДД.ММ.ГГГГ.');
-      }
-      final isoDay = date.toIso8601String().split('T').first;
-      return '${isoDay}T${end ? '23:59:59.999' : '00:00:00'}+05:00';
-    }
+    DateTime? starts = DateTime.tryParse("${existing?['startsAt']}")?.toUtc();
+    DateTime? ends = DateTime.tryParse("${existing?['endsAt']}")?.toUtc();
     var packageId = (existing?['packageId'] ?? '').toString();
     var rewardTarget = (existing?['rewardTarget'] ?? 'addons').toString();
     var rewardMode = (existing?['rewardMode'] ?? 'fixed').toString();
@@ -14025,15 +14014,9 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  TextField(
-                    controller: startsController,
-                    decoration: const InputDecoration(labelText: 'Начало акции', hintText: 'ДД.ММ.ГГГГ'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: endsController,
-                    decoration: const InputDecoration(labelText: 'Последний день акции', hintText: 'ДД.ММ.ГГГГ'),
-                  ),
+                  const Text('Время Астаны · без дат включённая акция действует сразу и бессрочно.'),
+                  AdminSchedule('Начало акции', starts, saving ? null : (date) => setSheetState(() => starts = date)),
+                  AdminSchedule('Окончание акции', ends, saving ? null : (date) => setSheetState(() => ends = date), end: true),
                   const SizedBox(height: 12),
                   TextField(
                     controller: maxSpendController,
@@ -14072,6 +14055,10 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                                   titleController.text.trim().isEmpty) {
                                 setSheetState(() =>
                                     errorText = 'Укажите ID и название акции.');
+                                return;
+                              }
+                              if (starts != null && ends != null && !ends!.isAfter(starts!)) {
+                                setSheetState(() => errorText = 'Окончание акции должно быть позже начала.');
                                 return;
                               }
                               setSheetState(() {
@@ -14130,10 +14117,8 @@ class _AdminWebDashboardScreenState extends State<AdminWebDashboardScreen> {
                                     'notificationTitle': notificationTitleController.text.trim(),
                                     'notificationBody': notificationBodyController.text.trim(),
                                   },
-                                  if (startsController.text.trim() != initialStart)
-                                    'startsAt': campaignDate(startsController.text),
-                                  if (endsController.text.trim() != initialEnd)
-                                    'endsAt': campaignDate(endsController.text, end: true),
+                                  'startsAt': starts?.toIso8601String(),
+                                  'endsAt': ends?.toIso8601String(),
                                   'rewardAmount': rewardMode == 'fixed'
                                       ? num.tryParse(
                                             fixedRewardController.text
