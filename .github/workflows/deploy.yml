@@ -13,7 +13,15 @@ on:
         description: Deployment or read-only server inspection
         default: deploy
         type: choice
-        options: [deploy, inspect, import-catalog]
+        options: [deploy, guarded-startup, inspect, import-catalog]
+      expected_previous_sha:
+        description: Exact previous runtime SHA for reviewed guarded startup release
+        type: string
+        required: false
+      expected_candidate_sha:
+        description: Exact approved candidate SHA for reviewed guarded startup release
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -72,11 +80,35 @@ jobs:
     with:
       backend_only: ${{ inputs.reuse_web_from_run != '' }}
 
+  # Proposal interlock: pushes still test, but cannot auto-deploy this change.
+  # A production-capable guarded mutation/rollback driver is not yet verified.
+  # Keep both legacy manual deploy and guarded-startup fail-closed until reviewed.
+  deployment-interlock:
+    if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'deploy' || inputs.mode == 'guarded-startup')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject unguarded or unreviewed production mutation
+        env:
+          MODE: ${{ inputs.mode }}
+          EXPECTED_PREVIOUS: ${{ inputs.expected_previous_sha }}
+          EXPECTED_CANDIDATE: ${{ inputs.expected_candidate_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" != guarded-startup ]]; then
+            echo 'UNGUARDED_DEPLOY_DISABLED'; exit 1
+          fi
+          [[ "$EXPECTED_PREVIOUS" =~ ^[a-f0-9]{40}$ && "$EXPECTED_CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_PREVIOUS" != "$EXPECTED_CANDIDATE" && "$EXPECTED_CANDIDATE" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          echo 'PRODUCTION_ADAPTER_REVIEW_REQUIRED'
+          exit 1
+
   deploy:
     needs: test
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'ubuntu-latest' || fromJSON('["milanium-linux-arm64", "repo-domly"]') }}
     timeout-minutes: 30
-    if: github.ref == 'refs/heads/main'
+    # Hard-disabled in the proposal, including automatic push to main.
+    if: ${{ false }}
     environment: production
     steps:
       - uses: actions/checkout@v4

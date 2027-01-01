@@ -1,0 +1,34 @@
+name: Guarded startup release fixture (isolated only)
+on:
+  push:
+    branches: [fix/domly-guarded-production-proposal-20261230]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: guarded-startup-fixture-ci
+  cancel-in-progress: false
+jobs:
+  fixture:
+    if: github.ref == 'refs/heads/fix/domly-guarded-production-proposal-20261230'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify isolated runner and tools
+        run: |
+          test "${RUNNER_ENVIRONMENT}" = github-hosted
+          docker compose version
+          python3 --version
+      - name: Synthetic negative controls
+        run: |
+          python3 -B -m unittest discover -s scripts/server/tests -p test_guarded_startup_release.py -v
+          python3 -B -m unittest discover -s scripts/server/tests -p test_guarded_production_adapter.py -v
+      - name: Install synthetic QUIC client
+        run: python3 -m pip install --disable-pip-version-check aioquic==1.2.0
+      - name: Real synthetic Docker Compose, PostgreSQL and Caddy rollback
+        env:
+          DOMLY_GUARDED_FIXTURE: '1'
+        run: python3 -B scripts/server/guarded_fixture/run.py

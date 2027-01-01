@@ -1,6 +1,7 @@
 services:
   api:
     environment:
+      DOMLY_MIGRATION_RUN_ID: "${DOMLY_MIGRATION_RUN_ID:-}"
       MTAXI_KASPI_POS_ENABLED: "true"
       DOMLY_KASPI_WEB: "true"
       MTAXI_KASPI_POS_KEY_FILE: /run/domly-kaspi/key
@@ -40,6 +41,8 @@ services:
       start_period: 30s
 
   worker:
+    environment:
+      DOMLY_MIGRATION_RUN_ID: "${DOMLY_MIGRATION_RUN_ID:-}"
     build:
       context: ./backend
       args:

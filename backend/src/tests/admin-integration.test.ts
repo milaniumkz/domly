@@ -1,3 +1,4 @@
+import './schema-deploy-gate-integration';
 import {morningVisits,visitPolicy,refreshUpcomingPolicyNotices} from '../modules/visitCutoff';
 import {earliestSpecialCleaningDate,fullSpecialCleaningDates} from '../modules/bookingValidation';
 import {dispatchWeek} from '../modules/adminDispatch';
